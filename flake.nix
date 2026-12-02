@@ -74,10 +74,15 @@
         nativeBuildInputs = with pkgs; [ pkg-config makeWrapper ];
         buildInputs = runtimeLibraries;
         doCheck = true;
-        # Cargo vendors a git workspace as `rune-0.0.1/`, but `rune-text` includes
-        # `../../../rune/assets/*.ttf`; alias the versioned directory back to `rune`.
+        # Cargo vendors a git workspace member as `<name>-<version>/`, but `rune-text`
+        # includes `../../../rune/assets/*.ttf`; alias whichever `rune-<version>` the
+        # lock resolved back to `rune`.
         preBuild = ''
-          ln -sfn "$NIX_BUILD_TOP/cargo-vendor-dir/rune-0.0.1" "$NIX_BUILD_TOP/cargo-vendor-dir/rune"
+          for dir in "$NIX_BUILD_TOP"/cargo-vendor-dir/rune-[0-9]*; do
+            if [ -d "$dir" ]; then
+              ln -sfn "$dir" "$NIX_BUILD_TOP/cargo-vendor-dir/rune"
+            fi
+          done
         '';
         postFixup = ''
           wrapProgram $out/bin/omn-bar \
