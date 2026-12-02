@@ -1,0 +1,156 @@
+//! The centre group: the date, and a pill with the local time and the focused app.
+//!
+//! The date is two texts that share one baseline row (`Tuesday` in the secondary ink, `01` a
+//! size up in the primary one), and the pill stacks a heavy time beside the app's name, split by
+//! the same hairline the bar uses elsewhere. The pill is a single surface with its own border:
+//! the halves only meet at the divider, never with a gap. Everything here is set in the face
+//! waybar uses for its own bar (`FAMILY`), so the group reads as part of the same desktop.
+
+use rune::text::advance;
+use rune::{Color, El, Family, TextStyle, el, row, text};
+
+use crate::palette;
+
+/// Waybar's own face (`font-family` in its stylesheet), so the centre group sits in the same
+/// family as the bar above it instead of the theme's sans.
+const FAMILY: Family = Family::Named("CaskaydiaMono Nerd Font Propo");
+
+/// `Tuesday`: the smallest text in the group.
+const WEEKDAY: TextStyle = TextStyle::new(9.2, 500.0).family(FAMILY);
+/// `01`: a size up, digits of one width.
+const DAY: TextStyle = TextStyle::new(14.0, 600.0)
+    .family(FAMILY)
+    .features("'tnum' 1");
+/// `23:18`: heavy, the anchor of the pill.
+const TIME: TextStyle = TextStyle::new(18.3, 600.0)
+    .family(FAMILY)
+    .features("'tnum' 1")
+    .tracking(0.7);
+/// The app whose window has the focus: italic, quieter than the time.
+const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY).italic();
+
+/// The pill's height, and the room each half keeps from its edge.
+pub const PILL_H: f32 = 26.0;
+const PILL_RADIUS: f32 = 6.0;
+const HALF_PX: f32 = 10.0;
+/// The divider between the halves: one point wide, so a point either side of it is the centre.
+const DIVIDER_W: f32 = 1.0;
+/// The app's dot and the distance from it to the name.
+const APP_DOT: f32 = 12.0;
+const APP_GAP: f32 = 8.0;
+/// The distance between the weekday and the day, and from the date to the pill.
+const DAY_GAP: f32 = 10.0;
+const DATE_ROOM: f32 = 12.0;
+
+/// The group the centre region draws: `weekday` and `day` as the date, then the pill with `time`
+/// and the focused `app`. `app` is empty when no window has the focus, and the half then shows a
+/// dash so the pill keeps its shape.
+pub fn group(
+    weekday: &str,
+    day: &str,
+    time: &str,
+    app: &str,
+    colors: &palette::Colors,
+    dark: bool,
+) -> El {
+    // A touch lighter than the bar's own fill, so the pill reads as a raised surface without a
+    // second material; the border is the bar's hairline, one step stronger.
+    let fill = if dark {
+        Color::WHITE.alpha(0.05)
+    } else {
+        Color::BLACK.alpha(0.05)
+    };
+    let border = colors.divider;
+    // The whole date takes the app's ink, so the two read as one line beside the pill.
+    let date = row()
+        .items_center()
+        .gap(DAY_GAP)
+        .child(text(weekday.to_owned()).font(WEEKDAY).color(colors.heading))
+        .child(text(day.to_owned()).font(DAY).color(colors.heading));
+    let time = row()
+        .h_full()
+        .items_center()
+        .px(HALF_PX)
+        .child(text(time.to_owned()).font(TIME).color(colors.base));
+    let app = row()
+        .h_full()
+        .items_center()
+        .px(HALF_PX)
+        .gap(APP_GAP)
+        .child(
+            el()
+                .w(APP_DOT)
+                .h(APP_DOT)
+                .radius(APP_DOT / 2.0)
+                .border(1.0, colors.heading),
+        )
+        .child(text(app.to_owned()).font(APP).color(colors.heading));
+    row()
+        .h(PILL_H)
+        .items_center()
+        .gap(DATE_ROOM)
+        .child(date)
+        .child(
+            row()
+                .h(PILL_H)
+                .items_center()
+                .radius(PILL_RADIUS)
+                .border(1.0, border)
+                .fill(fill)
+                .child(time)
+                .child(el().w(DIVIDER_W).h_full().fill(border))
+                .child(app),
+        )
+}
+
+/// The distance from the group's left edge to the middle of the divider, in points: the date,
+/// the room to the pill, the time half up to where the divider starts, and half the divider.
+///
+/// Placing the group at `bar_width / 2 - divider_left` puts that divider exactly on the bar's
+/// midpoint, however wide the date or the app's name grow; the layout never centres the group
+/// itself. The widths come from the same text system that draws them, so they match the cells
+/// the view lays out.
+pub fn divider_left(weekday: &str, day: &str, time: &str) -> f32 {
+    let date = advance(weekday, WEEKDAY) + DAY_GAP + advance(day, DAY);
+    let time_half = HALF_PX + advance(time, TIME) + HALF_PX;
+    date + DATE_ROOM + time_half + DIVIDER_W / 2.0
+}
+
+/// The app's name from its `app_id`: the first letter capitalised, the rest left alone, since
+/// the id is the program's own spelling (`firefox` → `Firefox`, `ai.opencode.desktop` →
+/// `Ai.opencode.desktop`). No focused window shows a dash instead of an empty half.
+pub fn app_name(app_id: &str) -> String {
+    let app_id = app_id.trim();
+    if app_id.is_empty() {
+        return "—".to_owned();
+    }
+    let mut chars = app_id.chars();
+    match chars.next() {
+        Some(first) => {
+            let mut name = String::with_capacity(app_id.len());
+            name.extend(first.to_uppercase());
+            name.push_str(chars.as_str());
+            name
+        }
+        None => "—".to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_app_id_gets_its_first_letter_capitalised() {
+        assert_eq!(app_name("firefox"), "Firefox");
+        assert_eq!(app_name("rio"), "Rio");
+        assert_eq!(app_name("ai.opencode.desktop"), "Ai.opencode.desktop");
+        assert_eq!(app_name("  kitty  "), "Kitty");
+    }
+
+    #[test]
+    fn no_focused_app_shows_a_dash() {
+        assert_eq!(app_name(""), "—");
+        assert_eq!(app_name("   "), "—");
+    }
+}
