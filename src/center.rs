@@ -47,8 +47,9 @@ const DATE_ROOM: f32 = 12.0;
 const ALONE_FILL: &str = "#909da3";
 /// The clock half's fill, fixed for now; it will become a high-contrast palette entry.
 const CLOCK_FILL: &str = "#1c1d1f";
-/// The pill's border, following the clock half's own tone rather than the bar's hairline.
-const PILL_BORDER: &str = "#2c2d2e";
+/// The pill's border, in the same slate as the lone-window mark so the outline reads against
+/// the bar's glass.
+const PILL_BORDER: &str = "#909da3";
 
 /// [`ALONE_FILL`] as a colour; a bad literal keeps the white default rather than panicking.
 fn alone_fill() -> Color {

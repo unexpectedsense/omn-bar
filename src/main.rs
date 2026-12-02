@@ -95,9 +95,9 @@ mod motion;
 mod niri;
 mod palette;
 
-/// Bar height in points, matching waybar's own bar; the glass is exactly this tall, flush with
-/// the display edge.
-const SURFACE: f32 = 31.5;
+/// Bar height in points, a touch taller than waybar's own bar; the glass is exactly this tall,
+/// flush with the display edge.
+const SURFACE: f32 = 33.0;
 /// Room under the bar for tooltips. A Wayland surface clips to its own box, so a tooltip can only
 /// drop below the bar if the surface reaches below it; this tail is transparent and takes no
 /// input (`OverlayInput::Regions`), and the exclusive zone stays [`SURFACE`].
