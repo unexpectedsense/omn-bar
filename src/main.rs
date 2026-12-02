@@ -32,8 +32,8 @@
 //! ```
 //!
 //! ```sh
-//! cargo run -p omn-bar
-//! RUNE_SYSTEM_MATERIAL=off cargo run -p omn-bar   # tint without compositor blur
+//! cargo run
+//! RUNE_SYSTEM_MATERIAL=off cargo run   # tint without compositor blur
 //! ```
 //!
 //! The same binary hides and shows the bar over a socket of its own
