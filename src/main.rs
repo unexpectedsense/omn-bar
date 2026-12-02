@@ -155,6 +155,8 @@ struct Bar {
     hovered: Option<usize>,
     /// This display's device pixels per point, for rasterizing the drawings.
     scale: f32,
+    /// The bar's width in points, as the display sees it: the centre group is placed from it.
+    width: f32,
     /// The overlay's waker, kept so a configuration change can rasterize the new drawings
     /// without waiting for a restart.
     waker: Option<Waker>,
@@ -174,6 +176,7 @@ fn init() -> Bar {
         items: items::Items::default(),
         hovered: None,
         scale: 1.0,
+        width: 1280.0,
         waker: None,
         slide: Live::new([0.0, 0.0]),
         fade: Live::new(1.0),
@@ -245,12 +248,28 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         left = left.child(item_cluster(&s.items.left, s.hovered, &colors, &t).ml(ITEM_INSET));
     }
 
-    // The centre group: the date, and a pill with the local time and the focused app's name.
+    // The centre group is placed by calculation, not by flex: the divider inside the pill has
+    // to land on the bar's midpoint however wide the date or the app's name grow. The group
+    // starts half the bar minus the room from its left edge to that divider, and the middle
+    // row keeps only the configured centre items.
     let app = center::app_name(
         &s.model
             .focused_window_on(s.output.as_deref())
             .map(|w| w.app_id.clone())
             .unwrap_or_default(),
+    );
+    let divider = center::divider_left(&s.clock.weekday, &s.clock.day, &s.clock.time);
+    let group = center::group(
+        &s.clock.weekday,
+        &s.clock.day,
+        &s.clock.time,
+        &app,
+        &colors,
+        dark,
+    )
+    .absolute(
+        s.width / 2.0 - divider,
+        (SURFACE - center::PILL_H) / 2.0,
     );
     let mut center = row()
         .grow(1.0)
@@ -258,17 +277,10 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         .items_center()
         .justify_center()
         .gap(8.0)
-        .px(14.0)
-        .child(center::group(
-            &s.clock.weekday,
-            &s.clock.day,
-            &s.clock.time,
-            &app,
-            &colors,
-            dark,
-        ));
+        .px(14.0);
     if !s.items.center.is_empty() {
-        // Waybar centres a region's modules as one group, so the group shifts by half of it.
+        // Waybar centres a region's modules as one group; the centre items stay in the row,
+        // while the date and pill are pinned over it by `absolute`.
         center = center.child(item_cluster(&s.items.center, s.hovered, &colors, &t));
     }
 
@@ -309,6 +321,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                         .child(center)
                         .child(right),
                 )
+                .child(group)
                 .child(el().key("edge").w_full().h(1.0).fill(hairline)),
         )
 }
@@ -518,6 +531,7 @@ fn main() {
                     items: items::Items::default(),
                     hovered: None,
                     scale: display.scale as f32,
+                    width,
                     waker: None,
                     slide: Live::new([0.0, 0.0]),
                     fade: Live::new(1.0),

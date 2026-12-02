@@ -6,6 +6,7 @@
 //! the halves only meet at the divider, never with a gap. Everything here is set in the face
 //! waybar uses for its own bar (`FAMILY`), so the group reads as part of the same desktop.
 
+use rune::text::advance;
 use rune::{Color, El, Family, TextStyle, el, row, text};
 
 use crate::palette;
@@ -29,9 +30,11 @@ const TIME: TextStyle = TextStyle::new(18.3, 600.0)
 const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY).italic();
 
 /// The pill's height, and the room each half keeps from its edge.
-const PILL_H: f32 = 26.0;
+pub const PILL_H: f32 = 26.0;
 const PILL_RADIUS: f32 = 6.0;
 const HALF_PX: f32 = 10.0;
+/// The divider between the halves: one point wide, so a point either side of it is the centre.
+const DIVIDER_W: f32 = 1.0;
 /// The app's dot and the distance from it to the name.
 const APP_DOT: f32 = 12.0;
 const APP_GAP: f32 = 8.0;
@@ -83,6 +86,7 @@ pub fn group(
         )
         .child(text(app.to_owned()).font(APP).color(colors.heading));
     row()
+        .h(PILL_H)
         .items_center()
         .gap(DATE_ROOM)
         .child(date)
@@ -94,9 +98,22 @@ pub fn group(
                 .border(1.0, border)
                 .fill(fill)
                 .child(time)
-                .child(el().w(1.0).h_full().fill(border))
+                .child(el().w(DIVIDER_W).h_full().fill(border))
                 .child(app),
         )
+}
+
+/// The distance from the group's left edge to the middle of the divider, in points: the date,
+/// the room to the pill, the time half up to where the divider starts, and half the divider.
+///
+/// Placing the group at `bar_width / 2 - divider_left` puts that divider exactly on the bar's
+/// midpoint, however wide the date or the app's name grow; the layout never centres the group
+/// itself. The widths come from the same text system that draws them, so they match the cells
+/// the view lays out.
+pub fn divider_left(weekday: &str, day: &str, time: &str) -> f32 {
+    let date = advance(weekday, WEEKDAY) + DAY_GAP + advance(day, DAY);
+    let time_half = HALF_PX + advance(time, TIME) + HALF_PX;
+    date + DATE_ROOM + time_half + DIVIDER_W / 2.0
 }
 
 /// The app's name from its `app_id`: the first letter capitalised, the rest left alone, since
