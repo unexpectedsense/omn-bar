@@ -1,0 +1,763 @@
+//! `omn-bar`: a frosted top bar for the niri compositor.
+//!
+//! Workspaces come from `niri msg --json event-stream` and are clickable, the bar's left corner
+//! holds the desktop menu and Walker (`omynix-menu` and `walker`) beside them, the focused
+//! window's title sits in the middle, and the wall clock is on the right. Nothing polls: niri's
+//! events wake the bar through its `OverlayHandle`, and the clock wakes itself at the next
+//! minute.
+//!
+//! Wayland: one `wlr-layer-shell` overlay per display, anchored to the top edge, taking clicks
+//! only where a workspace line or an icon is (`.hit()`), never keyboard focus. The bar is flush
+//! with the edge and full width, sits on `WaylandLayer::Top`, and reserves its height
+//! (`exclusive_zone(ExclusiveZone::Reserve(SURFACE))`), so maximized windows stop below it. It
+//! asks the compositor to blur what is behind it
+//! (`SystemMaterial::Glass` over `ext_background_effect_manager_v1`) under a translucent tint,
+//! the same frosted glass as `frosted-bar`. Compositors without behind-window blur draw the
+//! tint alone, a little denser so content stays readable.
+//!
+//! niri turns on xray as soon as a surface blurs (it blurs the wallpaper instead of the windows
+//! underneath) and adds grain over the blur (`noise 0.02` by default), which reads as static on
+//! a bar. A layer rule matching the surface namespace fixes both; `blur true` stays out so the
+//! bar keeps deciding whether to ask for the effect:
+//!
+//! ```kdl
+//! layer-rule {
+//!     match namespace="^omn-bar$"
+//!
+//!     background-effect {
+//!         xray false
+//!         noise 0.0
+//!     }
+//! }
+//! ```
+//!
+//! ```sh
+//! cargo run -p omn-bar
+//! RUNE_SYSTEM_MATERIAL=off cargo run -p omn-bar   # tint without compositor blur
+//! ```
+//!
+//! The same binary hides and shows the bar over a socket of its own
+//! (`$XDG_RUNTIME_DIR/omn-bar.sock`, or `$OMN_BAR_SOCKET`), so a compositor binding is one line
+//! and no second process: `omn-bar toggle` reaches the bar that is already running (also `show`,
+//! `hide` and `status`) and moves every display together. Hiding first fades and lifts the bar as
+//! one block, then unmaps each surface, which is what makes the compositor drop the reserved
+//! height; showing it again reserves the same height and brings it back the same way, drawing the
+//! current palette, items and workspaces. The fade is a quick ease-out ([`motion`]); the reserved
+//! height returns when it ends, about a tenth of a second after the key. The binary has to be on
+//! the `PATH` the compositor gives its children:
+//!
+//! ```kdl
+//! Mod+Shift+ArrowUp { spawn "omn-bar" "toggle"; }   // Ctrl+Shift+ArrowUp where waybar's key is
+//! ```
+//!
+//! Every command prints the state it left (`shown` or `hidden`), so a script can read it; no bar
+//! listening is exit `1` with a line on stderr, and an unknown command exit `2`, so a binding
+//! that changes nothing fails visibly rather than in silence. See [`control`].
+//!
+//! Colours come from `~/.config/omynix/apps/omn-bar/colors.json` (or `$OMN_BAR_COLORS`), written
+//! on the first run and followed while the bar runs: `background`, `base`, `accent`, `variant`
+//! and an optional `heading` in `#rgb`, `#rrggbb` or `#rrggbbaa`, so matugen can generate them
+//! from the desktop's theme. Anything the file leaves out keeps the theme's own colour; see
+//! [`palette`].
+//!
+//! The items each region draws beyond the bar's own content come from
+//! `~/.config/omynix/apps/omn-bar/items.jsonc` (or `$OMN_BAR_ITEMS`), also written on the first
+//! run and followed while the bar runs: a `left`, `center` and `right` list of drawings, each
+//! naming a `builtin` compiled into the bar or an `svg` of your own, with the palette colour it
+//! takes (`ink`), the command a click runs (`on_click`) and an optional `tooltip`; see
+//! [`items_json`].
+//!
+//! It runs windowless, so quit it with Ctrl+C. niri resolves a workspace *index* on the focused
+//! output (a named workspace resolves anywhere), so clicking a line on the bar of an unfocused
+//! display only works for named workspaces.
+
+#![forbid(unsafe_code)]
+
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, UNIX_EPOCH};
+
+use rune::time::LocalTime;
+use rune::tok::{self, type_};
+use rune::{
+    Align, App, AppSpec, Color, Cx, Display, DisplayTarget, El, ExclusiveZone, Family, HelpLook,
+    Live, OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, RunOptions, ScreenEdge,
+    SystemMaterial, TextStyle, Tx, Waker, WaylandLayer, WindowBackdrop, WindowSpec, col, el, oklcha,
+    row, text,
+};
+
+mod control;
+mod items;
+mod items_json;
+mod motion;
+mod niri;
+mod palette;
+
+/// Bar height in points; the glass is exactly this tall, flush with the display edge.
+const SURFACE: f32 = 38.0;
+/// Room under the bar for tooltips. A Wayland surface clips to its own box, so a tooltip can only
+/// drop below the bar if the surface reaches below it; this tail is transparent and takes no
+/// input (`OverlayInput::Regions`), and the exclusive zone stays [`SURFACE`].
+const TIP_ROOM: f32 = 76.0;
+/// The overlay surface: the bar plus the tooltip tail.
+const WINDOW_H: f32 = SURFACE + TIP_ROOM;
+
+const CLOCK: TextStyle = TextStyle::new(12.5, 600.0).features("'tnum' 1");
+/// The launcher's glyph (U+F108, a desktop) comes from a Nerd Font: name the families that carry
+/// it, or Rune draws its missing-glyph box with the code point. The list is tried in order and
+/// falls back to the sans slot when none is installed.
+const ICON: TextStyle = TextStyle::new(13.5, 400.0)
+    .family(Family::Named("CaskaydiaMono Nerd Font, Symbols Nerd Font"));
+/// The desktop glyph covers its square more than the others do, so the first icon sets it a touch
+/// smaller to match their weight, while Walker's mark carries less ink and can run a touch larger.
+const ICON_FIRST: TextStyle = TextStyle { size: 12.0, ..ICON };
+const ICON_WALKER: TextStyle = TextStyle { size: 16.0, ..ICON };
+/// The bar's horizontal inset, shared by the first icon and the clock so both edges line up.
+const EDGE_X: f32 = 12.0;
+/// The focused window's title, a third smaller than body text so it reads as a hint.
+const TITLE: TextStyle = TextStyle::new(9.5, 500.0);
+/// Workspaces are waybar's thin rounded lines: one per workspace, next to each other, narrow
+/// when idle and about four times wider when that workspace holds the focus. The number is only
+/// in the accessible name; a workspace line never shows one.
+const WS_LINE_H: f32 = 4.5;
+const WS_LINE_W: f32 = 12.0;
+const WS_LINE_W_FOCUSED: f32 = 46.0;
+/// Idle lines are the focused line's accent at a quieter alpha: one for workspaces with windows,
+/// one for empty ones.
+const WS_ALPHA_ACTIVE: f32 = 0.6;
+const WS_ALPHA_EMPTY: f32 = 0.35;
+/// Extra room on either side of the workspaces, on top of the row's own gap. The right side runs
+/// wider on purpose: the group sits closer to the first icon than to Walker.
+const WS_ROOM_L: f32 = 3.0;
+const WS_ROOM_R: f32 = 13.5;
+/// The invisible click area around a line, so a line a few points thin is still easy to hit.
+const WS_HIT_H: f32 = 23.0;
+/// Distance between two drawn items: about a quarter of the 21 pt the font icons keep from
+/// drawing to drawing (6 pt of padding each side plus the row's 9 pt gap), so the three read as
+/// one cluster while each keeps a comfortable target of its own.
+const ITEM_GAP: f32 = 7.75;
+/// What keeps Walker's drawing 21 pt from the first item's now that the items carry no padding of
+/// their own: the row's 9 pt gap plus Walker's 6 pt padding, and this 6 pt on the cluster's side.
+const ITEM_INSET: f32 = 6.0;
+
+struct Bar {
+    model: Arc<niri::Model>,
+    /// The display's output name; `None` shows every workspace.
+    output: Option<String>,
+    clock: Clock,
+    palette: palette::Palette,
+    /// The items each region draws, as `items.jsonc` describes them; shared across displays.
+    specs: Arc<items::Specs>,
+    /// The configured drawings, rasterized once per display in [`items::Items::load`].
+    items: items::Items,
+    /// Which item the pointer is over, so its tint turns to `accent` on the next view.
+    hovered: Option<usize>,
+    /// This display's device pixels per point, for rasterizing the drawings.
+    scale: f32,
+    /// The overlay's waker, kept so a configuration change can rasterize the new drawings
+    /// without waiting for a restart.
+    waker: Option<Waker>,
+    /// Where the bar sits: `[0, 0]` shown, lifted by `motion::LIFT` when hidden.
+    slide: Live<[f32; 2]>,
+    /// The bar's alpha: `1.0` shown, `0.0` hidden.
+    fade: Live<f32>,
+}
+
+fn init() -> Bar {
+    Bar {
+        model: Arc::new(niri::Model::default()),
+        output: None,
+        clock: Clock::now(),
+        palette: palette::Palette::default(),
+        specs: Arc::new(items::Specs::shipped()),
+        items: items::Items::default(),
+        hovered: None,
+        scale: 1.0,
+        waker: None,
+        slide: Live::new([0.0, 0.0]),
+        fade: Live::new(1.0),
+    }
+}
+
+fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
+    let dark = cx.system_dark();
+    let t = tok::theme(dark);
+    let colors = s.palette.colors(dark);
+    let accent = colors.accent;
+    // Without compositor blur the tint alone has to hold the text, so it goes denser.
+    let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let tint = s.palette.tint(dark, blur);
+    let hairline = if dark {
+        Color::WHITE.alpha(0.10)
+    } else {
+        Color::BLACK.alpha(0.08)
+    };
+    // The tooltip is a speech bubble: its triangle points up at the icon, since it opens below.
+    cx.help_look(HelpLook::system(dark).arrow(7.0));
+
+    let workspaces = s.model.for_output(s.output.as_deref());
+    let mut left = row()
+        .h_full()
+        .items_center()
+        .gap(9.0)
+        .child(icon_button(
+            '\u{f108}',
+            ICON_FIRST,
+            Some("SUPER + ESCAPE"),
+            "omynix-menu",
+            colors.base,
+            t.hover,
+        ));
+    if !workspaces.is_empty() {
+        // The divider and the lines read as one region, so the extra room goes on its outside:
+        // a little towards the first icon and a lot towards Walker.
+        left = left.child(
+            row()
+                .h_full()
+                .items_center()
+                .gap(9.0)
+                .pl(WS_ROOM_L)
+                .pr(WS_ROOM_R)
+                .child(el().w(1.0).h(15.0).fill(colors.divider))
+                .child(
+                    row()
+                        .h_full()
+                        .items_center()
+                        .children(workspaces.into_iter().map(|w| pill(w, dark, accent))),
+                ),
+        );
+    }
+    // The shortcut that opens Walker, named the way waybar names the other one.
+    left = left.child(icon_button(
+        '\u{f035c}',
+        ICON_WALKER,
+        Some("CTRL + SPACE"),
+        "walker",
+        colors.base,
+        t.hover,
+    ));
+    // The left region's configured items: drawn outlines, tinted from the palette rather than a
+    // font, so they follow a theme change like everything else on the bar. They sit closer to
+    // each other than the row's gap, so the group reads as one cluster; the inset on the outside
+    // keeps the distance from Walker exactly as it was.
+    if !s.items.left.is_empty() {
+        left = left.child(item_cluster(&s.items.left, s.hovered, &colors, &t).ml(ITEM_INSET));
+    }
+
+    let title = s
+        .model
+        .focused_window_on(s.output.as_deref())
+        .map(|w| w.title.clone())
+        .unwrap_or_default();
+    // The title keeps its own ink (`heading`), quieter than the rest of the bar.
+    let mut center = row()
+        .grow(1.0)
+        .h_full()
+        .items_center()
+        .justify_center()
+        .gap(8.0)
+        .px(14.0)
+        .child(text(title).font(TITLE).color(colors.heading).truncate());
+    if !s.items.center.is_empty() {
+        // Waybar centres a region's modules as one group, so the title shifts by half the group.
+        center = center.child(item_cluster(&s.items.center, s.hovered, &colors, &t));
+    }
+
+    let mut right = row().h_full().items_center().gap(8.0);
+    if !s.items.right.is_empty() {
+        right = right.child(item_cluster(&s.items.right, s.hovered, &colors, &t));
+    }
+    let right = right
+        .child(text(s.clock.time.clone()).font(CLOCK).color(colors.base))
+        .child(el().w(1.0).h(13.0).fill(colors.divider))
+        .child(
+            text(s.clock.date.clone())
+                .font(type_::LABEL)
+                .color(colors.variant),
+        );
+
+    // The whole bar fades and lifts as one block when it hides or shows. The tooltip tail below
+    // rides along, invisible, and the glass fades with the tint (a fully transparent material is
+    // not drawn), so no blur patch is left behind.
+    el().w_full()
+        .h_full()
+        .live_offset(s.slide.smooth_with(motion::anim()))
+        .live_opacity(s.fade.smooth_with(motion::anim()))
+        .child(
+            col()
+                .key("bar")
+                .w_full()
+                .h(SURFACE)
+                .fill(tint)
+                .system_material(SystemMaterial::Glass)
+                .child(
+                    row()
+                        .w_full()
+                        .grow(1.0)
+                        .px(EDGE_X)
+                        .gap(10.0)
+                        .child(left)
+                        .child(center)
+                        .child(right),
+                )
+                .child(el().key("edge").w_full().h(1.0).fill(hairline)),
+        )
+}
+
+/// An icon that runs a program: waybar's `custom/*` blocks. `help` is the tooltip naming its
+/// shortcut, or `None` for the blocks that show none.
+fn icon_button(
+    glyph: char,
+    font: TextStyle,
+    help: Option<&'static str>,
+    program: &'static str,
+    ink: Color,
+    hover: Color,
+) -> El {
+    let mut button = row()
+        .role("button")
+        .label(program)
+        .h(26.0)
+        .px(6.0)
+        .center()
+        .radius(6.0)
+        .hover(hover)
+        .hit()
+        .on_press(move |_: &mut Bar| launch(vec![program.to_owned()]));
+    if let Some(help) = help {
+        button = button.help(help);
+    }
+    button.child(text(glyph).font(font).color(ink))
+}
+
+/// Rasterizes this display's configured drawings and keeps the overlay's waker, so a later change
+/// to `items.jsonc` can rasterize the new drawings without a restart.
+fn items_setup(bar: &mut Bar, waker: Waker) {
+    bar.items.load(waker.clone(), bar.scale, (*bar.specs).clone());
+    bar.waker = Some(waker);
+}
+
+/// One region's items, side by side at the cluster's own gap.
+fn item_cluster(
+    items: &[items::Item],
+    hovered: Option<usize>,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+) -> El {
+    let mut cluster = row().h_full().items_center().gap(ITEM_GAP);
+    for item in items {
+        cluster = cluster.child(item_button(item, hovered, colors, t));
+    }
+    cluster
+}
+
+/// One configured item as a button: its `ink` at rest and `accent` while the pointer is over it,
+/// which also grows the drawing; a click runs the item's command on its own thread.
+fn item_button(
+    item: &items::Item,
+    hovered: Option<usize>,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+) -> El {
+    let id = item.id;
+    let ink = if hovered == Some(id) {
+        colors.accent
+    } else {
+        item.spec.ink.color(colors)
+    };
+    let command = item.spec.click.clone();
+    let mut button = row()
+        .key(format!("item-{id}"))
+        .role("button")
+        .label(item.spec.label())
+        .h(26.0)
+        .center()
+        .radius(6.0)
+        .hover(t.hover)
+        .hit()
+        .on_press(move |_: &mut Bar| launch(command.clone()))
+        .on_hover_change(move |s: &mut Bar, inside, _tx| {
+            s.hovered = inside.then_some(id);
+            s.items.set_hovered(id, inside);
+        });
+    if let Some(tooltip) = &item.spec.tooltip {
+        button = button.help(tooltip.clone());
+    }
+    button.child(item.el(ink))
+}
+
+/// Runs a command and reaps it on its own thread, so a click never forks on the UI thread and the
+/// child leaves no zombie behind. The child sees the `PATH` the bar was started with.
+fn launch(command: Vec<String>) {
+    let Some((program, args)) = command.split_first() else {
+        return;
+    };
+    let program = program.clone();
+    let args = args.to_vec();
+    std::thread::spawn(move || {
+        drop(
+            Command::new(program)
+                .args(args)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status(),
+        );
+    });
+}
+
+fn pill(w: &niri::Workspace, dark: bool, accent: Color) -> El {
+    let t = tok::theme(dark);
+    // A workspace's name is a label the user gave it and is often an application's ("rio"), so
+    // the line carries no text: the name stays in the announcement and in the click, since a
+    // name resolves on any output while an index only does on the focused one.
+    let announcement = match &w.name {
+        Some(name) => format!("Workspace {} ({name})", w.idx),
+        None => format!("Workspace {}", w.idx),
+    };
+    // Every state is the same accent blue; only how much of it shows changes, so the group reads
+    // as one set. Urgent keeps its own red to stand out.
+    let fill = if w.urgent {
+        oklcha(0.62, 0.19, 25.0, 0.9)
+    } else if w.focused {
+        accent
+    } else if w.active {
+        accent.alpha(WS_ALPHA_ACTIVE)
+    } else {
+        accent.alpha(WS_ALPHA_EMPTY)
+    };
+    let width = if w.focused { WS_LINE_W_FOCUSED } else { WS_LINE_W };
+    let (idx, name) = (w.idx, w.name.clone());
+    row()
+        .key(format!("ws-{}", w.id))
+        .role("button")
+        .label(announcement)
+        .h(WS_HIT_H)
+        .px(3.0)
+        .center()
+        .radius(7.0)
+        .hover(t.hover)
+        .hit()
+        .on_press(move |_: &mut Bar| niri::focus_workspace(idx, name.clone()))
+        .child(el().w(width).h(WS_LINE_H).radius(WS_LINE_H / 2.0).fill(fill))
+}
+
+fn poll(s: &mut Bar, _t: f64, tx: &mut Tx) -> bool {
+    let ms = epoch_ms();
+    let minute = ms.div_euclid(60_000);
+    let changed = minute != s.clock.minute;
+    if changed {
+        s.clock = Clock::at(minute);
+    }
+    tx.wake_after(Duration::from_millis(
+        (60_000 - ms.rem_euclid(60_000)).max(1) as u64,
+    ));
+    changed
+}
+
+fn main() {
+    if let Some(command) = std::env::args().nth(1) {
+        std::process::exit(client_mode(&command));
+    }
+    let (palette, warnings) = palette::load();
+    let (specs, items_warnings) = items_json::load();
+    for warning in warnings.into_iter().chain(items_warnings) {
+        eprintln!("omn-bar: {warning}");
+    }
+    let specs = Arc::new(specs);
+    rune::run_windows_with(RunOptions { accessory: true }, move |displays| {
+        let model = Arc::new(niri::Model::default());
+        let mut app = App::new(AppSpec {
+            poll: Some(poll),
+            ..AppSpec::new("omn-bar", (1280.0, WINDOW_H), init, view)
+        })
+        .windowless();
+        let mut bars: Vec<OverlayHandle<Bar>> = Vec::new();
+        for display in displays {
+            let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
+            let handle = app.overlay(
+                OverlaySpec {
+                    name: "omn-bar",
+                    size: (width, WINDOW_H),
+                    edge: ScreenEdge::Top,
+                    margin: 0.0,
+                    align: Align::Start,
+                    inset: 0.0,
+                    interactive: true,
+                    view,
+                }
+                .options(OverlayOptions {
+                    display: target(display),
+                    input: OverlayInput::Regions,
+                    prewarm: true,
+                    ..Default::default()
+                })
+                // Maximized windows start below the bar instead of under it.
+                .wayland_layer(WaylandLayer::Top)
+                .exclusive_zone(ExclusiveZone::Reserve(SURFACE as u32))
+                .span_edge(true)
+                // Rasterizes the configured drawings with this display's scale, before the first
+                // frame, and hands the overlay's waker to the image cache so a late decode
+                // redraws the bar.
+                .setup(items_setup)
+                .poll(poll),
+                Bar {
+                    model: model.clone(),
+                    output: display.name.clone(),
+                    clock: Clock::now(),
+                    palette,
+                    specs: specs.clone(),
+                    items: items::Items::default(),
+                    hovered: None,
+                    scale: display.scale as f32,
+                    waker: None,
+                    slide: Live::new([0.0, 0.0]),
+                    fade: Live::new(1.0),
+                },
+            );
+            handle.show();
+            bars.push(handle);
+        }
+        // One socket for every display: the binding hides and shows all of them together. Showing
+        // remaps the surfaces at once and animates them back in; hiding fades first and unmaps only
+        // when the fade ends, on a thread of its own so the socket keeps answering. A ticket
+        // guards a stale unmap: showing again bumps it, so a fade still in flight leaves the bar
+        // alone instead of unmapping the bar that just came back.
+        if let Some(path) = control::path() {
+            let bars = bars.clone();
+            let tickets = Arc::new(AtomicU64::new(0));
+            let apply = move |command: control::Command| match command {
+                control::Command::Show => {
+                    tickets.fetch_add(1, Ordering::SeqCst);
+                    for bar in &bars {
+                        bar.show();
+                        bar.update(motion::show_target);
+                    }
+                }
+                control::Command::Hide => {
+                    let ticket = tickets.fetch_add(1, Ordering::SeqCst) + 1;
+                    for bar in &bars {
+                        bar.update(motion::hide_target);
+                    }
+                    let bars = bars.clone();
+                    let tickets = Arc::clone(&tickets);
+                    std::thread::spawn(move || {
+                        std::thread::sleep(motion::SETTLE);
+                        if tickets.load(Ordering::SeqCst) != ticket {
+                            return;
+                        }
+                        for bar in &bars {
+                            bar.hide();
+                        }
+                    });
+                }
+                // `serve` resolves `Toggle` itself, so it never arrives here.
+                control::Command::Toggle | control::Command::Status => {}
+            };
+            if let Err(err) = control::serve(&path, apply) {
+                eprintln!("omn-bar: no control socket at {}: {err}", path.display());
+            }
+        }
+        watch_config(bars.clone());
+        let feeds = bars;
+        niri::watch(move |model| {
+            for bar in &feeds {
+                let model = model.clone();
+                bar.update(move |s, _| s.model = model.clone());
+            }
+        });
+        vec![WindowSpec::from_app("omn-bar", app)]
+    });
+}
+
+/// `omn-bar <command>`: sends one command to the bar that is listening and returns the exit code —
+/// `0` when it answered, `1` when nothing was listening or there is no socket to reach, `2` for a
+/// command that does not exist. A niri binding sees the code, so a shortcut that changes nothing
+/// fails out loud instead of in silence.
+fn client_mode(name: &str) -> i32 {
+    let Some(command) = control::Command::from_name(name) else {
+        eprintln!(
+            "omn-bar: unknown command `{name}`; try one of {}",
+            control::Command::NAMES.join(", ")
+        );
+        return 2;
+    };
+    let Some(path) = control::path() else {
+        eprintln!("omn-bar: no control socket: set $XDG_RUNTIME_DIR or $OMN_BAR_SOCKET");
+        return 1;
+    };
+    match control::client(&path, command) {
+        Ok(reply) => {
+            println!("{reply}");
+            0
+        }
+        Err(err) => {
+            eprintln!("omn-bar: no bar listening at {}: {err}", path.display());
+            1
+        }
+    }
+}
+
+/// Follows the bar's two configuration files and repaints every bar when either changes, so a
+/// generator can retheme the desktop — or a developer add an item — while the bar runs. The stats
+/// run on this thread, never in the frame loop, and a half-written or broken file keeps what is
+/// already on screen.
+fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
+    let colours = palette::path();
+    let items_path = items_json::path();
+    if colours.is_none() && items_path.is_none() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let mut last_colours = palette::stamp(colours.as_deref());
+        let mut last_items = palette::stamp(items_path.as_deref());
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            let stamp = palette::stamp(colours.as_deref());
+            if stamp != last_colours {
+                last_colours = stamp;
+                reload_colours(&bars);
+            }
+            let stamp = palette::stamp(items_path.as_deref());
+            if stamp != last_items {
+                last_items = stamp;
+                reload_items(&bars);
+            }
+        }
+    });
+}
+
+/// Repaints every bar with the palette file's colours, or the theme's when the file is gone.
+fn reload_colours(bars: &[OverlayHandle<Bar>]) {
+    match palette::read() {
+        Ok((next, warnings)) => {
+            for warning in warnings {
+                eprintln!("omn-bar: {warning}");
+            }
+            for bar in bars {
+                bar.update(move |s, _| s.palette = next);
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            // Removed while running: fall back to the theme's colours, but do not write the file
+            // again behind the user's back.
+            for bar in bars {
+                bar.update(move |s, _| s.palette = palette::Palette::default());
+            }
+        }
+        Err(err) => eprintln!("omn-bar: {err}"),
+    }
+}
+
+/// Re-rasterizes every bar's items from the file, or the shipped ones when the file is gone.
+fn reload_items(bars: &[OverlayHandle<Bar>]) {
+    let specs = match items_json::read() {
+        Ok((specs, warnings)) => {
+            for warning in warnings {
+                eprintln!("omn-bar: {warning}");
+            }
+            specs
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => items::Specs::shipped(),
+        Err(err) => {
+            eprintln!("omn-bar: {err}");
+            return;
+        }
+    };
+    let specs = Arc::new(specs);
+    for bar in bars {
+        let specs = specs.clone();
+        bar.update(move |s, _| {
+            // The new list numbers its items from zero again, so the pointer state is stale.
+            s.hovered = None;
+            if let Some(waker) = s.waker.clone() {
+                s.items.load(waker, s.scale, (*specs).clone());
+            }
+            s.specs = specs.clone();
+        });
+    }
+}
+
+fn target(display: &Display) -> DisplayTarget {
+    match &display.id {
+        Some(id) => DisplayTarget::Id(id.clone()),
+        None => DisplayTarget::Primary,
+    }
+}
+
+fn epoch_ms() -> i64 {
+    rune::time::system_now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or_default()
+}
+
+/// The wall clock as the OS time zone reads it, kept as the strings the bar draws.
+struct Clock {
+    minute: i64,
+    time: String,
+    date: String,
+}
+
+impl Clock {
+    fn now() -> Clock {
+        Clock::at(epoch_ms().div_euclid(60_000))
+    }
+
+    fn at(minute: i64) -> Clock {
+        Clock::from(minute, LocalTime::at(minute * 60_000))
+    }
+
+    fn from(minute: i64, local: LocalTime) -> Clock {
+        Clock {
+            minute,
+            time: format!("{:02}:{:02}", local.hour, local.minute),
+            date: format!(
+                "{} {} {}",
+                WEEKDAYS[weekday(&local) as usize],
+                local.day,
+                MONTHS[local.month as usize - 1]
+            ),
+        }
+    }
+}
+
+const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// 0 = Sunday, from the date alone (1970-01-01 was a Thursday).
+fn weekday(local: &LocalTime) -> i64 {
+    let (mut year, month, day) = (local.year as i64, local.month as i64, local.day as i64);
+    if month <= 2 {
+        year -= 1;
+    }
+    let era = year.div_euclid(400);
+    let yoe = year - era * 400;
+    let doy = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    (era * 146_097 + doe - 719_468 + 4).rem_euclid(7)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_clock_reads_the_zone_offset_it_is_given() {
+        // 2026-12-01T09:41:00Z read two hours east.
+        let clock = Clock::from(29_935_301, LocalTime::at_offset(1_796_118_060_000, 7_200));
+        assert_eq!(clock.time, "11:41");
+        assert_eq!(clock.date, "Tue 1 Dec");
+    }
+
+    #[test]
+    fn weekday_matches_known_dates() {
+        let weekday_of = |ms| weekday(&LocalTime::at_offset(ms, 0));
+        assert_eq!(weekday_of(0), 4, "1970-01-01 was a Thursday");
+        assert_eq!(weekday_of(1_796_083_200_000), 2, "2026-12-01 was a Tuesday");
+        assert_eq!(weekday_of(951_782_400_000), 2, "2000-02-29 was a Tuesday");
+        assert_eq!(weekday_of(1_709_251_200_000), 5, "2024-03-01 was a Friday");
+    }
+}
