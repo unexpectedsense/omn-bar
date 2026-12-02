@@ -46,7 +46,7 @@ const DATE_ROOM: f32 = 12.0;
 /// reads on, so the bar marks a lone app at a glance.
 const ALONE_FILL: &str = "#909da3";
 /// The clock half's fill, fixed for now; it will become a high-contrast palette entry.
-const CLOCK_FILL: &str = "#23272e";
+const CLOCK_FILL: &str = "#1c1d1f";
 
 /// [`ALONE_FILL`] as a colour; a bad literal keeps the white default rather than panicking.
 fn alone_fill() -> Color {
