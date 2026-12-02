@@ -47,6 +47,8 @@ const DATE_ROOM: f32 = 12.0;
 const ALONE_FILL: &str = "#909da3";
 /// The clock half's fill, fixed for now; it will become a high-contrast palette entry.
 const CLOCK_FILL: &str = "#1c1d1f";
+/// The pill's border, following the clock half's own tone rather than the bar's hairline.
+const PILL_BORDER: &str = "#2c2d2e";
 
 /// [`ALONE_FILL`] as a colour; a bad literal keeps the white default rather than panicking.
 fn alone_fill() -> Color {
@@ -56,6 +58,11 @@ fn alone_fill() -> Color {
 /// [`CLOCK_FILL`] as a colour; a bad literal keeps the black default rather than panicking.
 fn clock_fill() -> Color {
     rune::color::hex(CLOCK_FILL).unwrap_or(Color::BLACK)
+}
+
+/// [`PILL_BORDER`] as a colour; a bad literal keeps the palette's divider rather than panicking.
+fn pill_border(colors: &palette::Colors) -> Color {
+    rune::color::hex(PILL_BORDER).unwrap_or(colors.divider)
 }
 
 /// The group the centre region draws: `weekday` and `day` as the date, then the pill with `time`
@@ -120,7 +127,7 @@ pub fn group(
                 .h(PILL_H)
                 .items_center()
                 .radius(PILL_RADIUS)
-                .border(1.0, border)
+                .border(1.0, pill_border(colors))
                 .fill(fill)
                 .child(time)
                 .child(el().w(DIVIDER_W).h_full().fill(border))
