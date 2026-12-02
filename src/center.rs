@@ -42,14 +42,32 @@ const APP_GAP: f32 = 8.0;
 const DAY_GAP: f32 = 10.0;
 const DATE_ROOM: f32 = 12.0;
 
+/// The app half's fill when its workspace holds only that window: a light slate the black ink
+/// reads on, so the bar marks a lone app at a glance.
+const ALONE_FILL: &str = "#909da3";
+/// The clock half's fill, fixed for now; it will become a high-contrast palette entry.
+const CLOCK_FILL: &str = "#23272e";
+
+/// [`ALONE_FILL`] as a colour; a bad literal keeps the white default rather than panicking.
+fn alone_fill() -> Color {
+    rune::color::hex(ALONE_FILL).unwrap_or(Color::WHITE)
+}
+
+/// [`CLOCK_FILL`] as a colour; a bad literal keeps the black default rather than panicking.
+fn clock_fill() -> Color {
+    rune::color::hex(CLOCK_FILL).unwrap_or(Color::BLACK)
+}
+
 /// The group the centre region draws: `weekday` and `day` as the date, then the pill with `time`
 /// and the focused `app`. `app` is empty when no window has the focus, and the half then shows a
-/// dash so the pill keeps its shape.
+/// dash so the pill keeps its shape. `alone` paints the app's half when that window is the only
+/// one on its workspace.
 pub fn group(
     weekday: &str,
     day: &str,
     time: &str,
     app: &str,
+    alone: bool,
     colors: &palette::Colors,
     dark: bool,
 ) -> El {
@@ -71,20 +89,27 @@ pub fn group(
         .h_full()
         .items_center()
         .px(HALF_PX)
+        .fill(clock_fill())
+        .corners([PILL_RADIUS, 0.0, 0.0, PILL_RADIUS])
         .child(text(time.to_owned()).font(TIME).color(colors.base));
-    let app = row()
-        .h_full()
-        .items_center()
-        .px(HALF_PX)
-        .gap(APP_GAP)
+    // The app half carries its own ink, and, when the window is alone on its workspace, the light
+    // slate with black ink. Its fill keeps the pill's right corners, so the divider stays square.
+    let app_ink = if alone { Color::BLACK } else { colors.heading };
+    let mut app_half = row().h_full().items_center().px(HALF_PX).gap(APP_GAP);
+    if alone {
+        app_half = app_half
+            .fill(alone_fill())
+            .corners([0.0, PILL_RADIUS, PILL_RADIUS, 0.0]);
+    }
+    let app_half = app_half
         .child(
             el()
                 .w(APP_DOT)
                 .h(APP_DOT)
                 .radius(APP_DOT / 2.0)
-                .border(1.0, colors.heading),
+                .border(1.0, app_ink),
         )
-        .child(text(app.to_owned()).font(APP).color(colors.heading));
+        .child(text(app.to_owned()).font(APP).color(app_ink));
     row()
         .h(PILL_H)
         .items_center()
@@ -99,7 +124,7 @@ pub fn group(
                 .fill(fill)
                 .child(time)
                 .child(el().w(DIVIDER_W).h_full().fill(border))
-                .child(app),
+                .child(app_half),
         )
 }
 

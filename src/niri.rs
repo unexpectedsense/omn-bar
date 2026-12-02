@@ -30,6 +30,8 @@ pub struct Workspace {
 pub struct Window {
     pub title: String,
     pub app_id: String,
+    /// The workspace the window lives on, when niri reports one.
+    pub workspace_id: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -69,6 +71,15 @@ impl Model {
             return Some(window);
         };
         (!matches!(output, Some(name) if name != workspace.output)).then_some(window)
+    }
+
+    /// How many windows the workspace `workspace_id` holds. A window niri did not place (no
+    /// `workspace_id`) belongs to none, so it never counts here.
+    pub fn windows_in(&self, workspace_id: u64) -> usize {
+        self.windows
+            .values()
+            .filter(|w| w.workspace_id == Some(workspace_id))
+            .count()
     }
 }
 
@@ -228,6 +239,7 @@ fn window(value: &Value) -> Option<Window> {
             .and_then(Value::as_str)
             .unwrap_or_default()
             .to_owned(),
+        workspace_id: value.get("workspace_id").and_then(Value::as_u64),
     })
 }
 
@@ -387,6 +399,22 @@ mod tests {
             &event(json!({"WindowClosed": {"id": 7}}))
         ));
         assert_eq!(title(&model), None);
+    }
+
+    #[test]
+    fn a_workspace_counts_its_windows() {
+        let mut model = Model::default();
+        assert!(apply(
+            &mut model,
+            &event(json!({"WindowsChanged": {"windows": [
+                {"id": 7, "title": "a", "app_id": "rio", "workspace_id": 2, "is_focused": false},
+                {"id": 8, "title": "b", "app_id": "rio", "workspace_id": 2, "is_focused": false},
+                {"id": 9, "title": "c", "app_id": "rio", "workspace_id": 3, "is_focused": true},
+            ]}}))
+        ));
+        assert_eq!(model.windows_in(2), 2);
+        assert_eq!(model.windows_in(3), 1);
+        assert_eq!(model.windows_in(4), 0);
     }
 
     #[test]

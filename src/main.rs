@@ -252,18 +252,19 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     // to land on the bar's midpoint however wide the date or the app's name grow. The group
     // starts half the bar minus the room from its left edge to that divider, and the middle
     // row keeps only the configured centre items.
-    let app = center::app_name(
-        &s.model
-            .focused_window_on(s.output.as_deref())
-            .map(|w| w.app_id.clone())
-            .unwrap_or_default(),
-    );
+    let focused = s.model.focused_window_on(s.output.as_deref());
+    let app = center::app_name(focused.map_or("", |w| w.app_id.as_str()));
+    // A window alone on its workspace marks the bar: the app half takes its light slate.
+    let alone = focused
+        .and_then(|w| w.workspace_id)
+        .is_some_and(|workspace| s.model.windows_in(workspace) == 1);
     let divider = center::divider_left(&s.clock.weekday, &s.clock.day, &s.clock.time);
     let group = center::group(
         &s.clock.weekday,
         &s.clock.day,
         &s.clock.time,
         &app,
+        alone,
         &colors,
         dark,
     )
