@@ -47,6 +47,9 @@ const DATE_ROOM: f32 = 12.0;
 const ALONE_FILL: &str = "#909da3";
 /// The clock half's fill, fixed for now; it will become a high-contrast palette entry.
 const CLOCK_FILL: &str = "#1c1d1f";
+/// The pill's outline width: one point lands on a single device pixel at 1x and snaps away at
+/// fractional scales, so it takes a point and a half to read as a real line.
+const PILL_BORDER_W: f32 = 1.5;
 /// The pill's border, in the same slate as the lone-window mark so the outline reads against
 /// the bar's glass.
 const PILL_BORDER: &str = "#909da3";
@@ -128,7 +131,7 @@ pub fn group(
                 .h(PILL_H)
                 .items_center()
                 .radius(PILL_RADIUS)
-                .border(1.0, pill_border(colors))
+                .border(PILL_BORDER_W, pill_border(colors))
                 .fill(fill)
                 .child(time)
                 .child(el().w(DIVIDER_W).h_full().fill(border))
