@@ -1,10 +1,10 @@
 //! `omn-bar`: a frosted top bar for the niri compositor.
 //!
 //! Workspaces come from `niri msg --json event-stream` and are clickable, the bar's left corner
-//! holds the desktop menu and Walker (`omynix-menu` and `walker`) beside them, the focused
-//! window's title sits in the middle, and the wall clock is on the right. Nothing polls: niri's
-//! events wake the bar through its `OverlayHandle`, and the clock wakes itself at the next
-//! minute.
+//! holds the desktop menu and Walker (`omynix-menu` and `walker`) beside them, the middle shows
+//! the date and a pill with the local time and the focused app, and the wall clock is on the
+//! right. Nothing polls: niri's events wake the bar through its `OverlayHandle`, and the clock
+//! wakes itself at the next minute.
 //!
 //! Wayland: one `wlr-layer-shell` overlay per display, anchored to the top edge, taking clicks
 //! only where a workspace line or an icon is (`.hit()`), never keyboard focus. The bar is flush
@@ -87,6 +87,7 @@ use rune::{
     row, text,
 };
 
+mod center;
 mod control;
 mod items;
 mod items_json;
@@ -94,8 +95,9 @@ mod motion;
 mod niri;
 mod palette;
 
-/// Bar height in points; the glass is exactly this tall, flush with the display edge.
-const SURFACE: f32 = 38.0;
+/// Bar height in points, matching waybar's own bar; the glass is exactly this tall, flush with
+/// the display edge.
+const SURFACE: f32 = 31.5;
 /// Room under the bar for tooltips. A Wayland surface clips to its own box, so a tooltip can only
 /// drop below the bar if the surface reaches below it; this tail is transparent and takes no
 /// input (`OverlayInput::Regions`), and the exclusive zone stays [`SURFACE`].
@@ -115,8 +117,6 @@ const ICON_FIRST: TextStyle = TextStyle { size: 12.0, ..ICON };
 const ICON_WALKER: TextStyle = TextStyle { size: 16.0, ..ICON };
 /// The bar's horizontal inset, shared by the first icon and the clock so both edges line up.
 const EDGE_X: f32 = 12.0;
-/// The focused window's title, a third smaller than body text so it reads as a hint.
-const TITLE: TextStyle = TextStyle::new(9.5, 500.0);
 /// Workspaces are waybar's thin rounded lines: one per workspace, next to each other, narrow
 /// when idle and about four times wider when that workspace holds the focus. The number is only
 /// in the accessible name; a workspace line never shows one.
@@ -245,12 +245,13 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         left = left.child(item_cluster(&s.items.left, s.hovered, &colors, &t).ml(ITEM_INSET));
     }
 
-    let title = s
-        .model
-        .focused_window_on(s.output.as_deref())
-        .map(|w| w.title.clone())
-        .unwrap_or_default();
-    // The title keeps its own ink (`heading`), quieter than the rest of the bar.
+    // The centre group: the date, and a pill with the local time and the focused app's name.
+    let app = center::app_name(
+        &s.model
+            .focused_window_on(s.output.as_deref())
+            .map(|w| w.app_id.clone())
+            .unwrap_or_default(),
+    );
     let mut center = row()
         .grow(1.0)
         .h_full()
@@ -258,9 +259,16 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         .justify_center()
         .gap(8.0)
         .px(14.0)
-        .child(text(title).font(TITLE).color(colors.heading).truncate());
+        .child(center::group(
+            &s.clock.weekday,
+            &s.clock.day,
+            &s.clock.time,
+            &app,
+            &colors,
+            dark,
+        ));
     if !s.items.center.is_empty() {
-        // Waybar centres a region's modules as one group, so the title shifts by half the group.
+        // Waybar centres a region's modules as one group, so the group shifts by half of it.
         center = center.child(item_cluster(&s.items.center, s.hovered, &colors, &t));
     }
 
@@ -695,8 +703,14 @@ fn epoch_ms() -> i64 {
 /// The wall clock as the OS time zone reads it, kept as the strings the bar draws.
 struct Clock {
     minute: i64,
+    /// `11:41`, in the right region and in the centre pill.
     time: String,
+    /// `Tue 1 Dec`, in the right region.
     date: String,
+    /// `Tuesday`, in the centre group.
+    weekday: String,
+    /// `01`, in the centre group.
+    day: String,
 }
 
 impl Clock {
@@ -709,20 +723,32 @@ impl Clock {
     }
 
     fn from(minute: i64, local: LocalTime) -> Clock {
+        let weekday_idx = weekday(&local);
         Clock {
             minute,
             time: format!("{:02}:{:02}", local.hour, local.minute),
             date: format!(
                 "{} {} {}",
-                WEEKDAYS[weekday(&local) as usize],
+                WEEKDAYS[weekday_idx as usize],
                 local.day,
                 MONTHS[local.month as usize - 1]
             ),
+            weekday: WEEKDAYS_LONG[weekday_idx as usize].to_owned(),
+            day: format!("{:02}", local.day),
         }
     }
 }
 
 const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAYS_LONG: [&str; 7] = [
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+];
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
@@ -750,6 +776,8 @@ mod tests {
         let clock = Clock::from(29_935_301, LocalTime::at_offset(1_796_118_060_000, 7_200));
         assert_eq!(clock.time, "11:41");
         assert_eq!(clock.date, "Tue 1 Dec");
+        assert_eq!(clock.weekday, "Tuesday");
+        assert_eq!(clock.day, "01");
     }
 
     #[test]
