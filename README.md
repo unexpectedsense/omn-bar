@@ -98,6 +98,28 @@ title draw with it. A missing key or a colour that does not parse keeps that par
 and prints one warning. A palette generator (matugen, pywal) can write the file from the desktop's
 theme and the bar follows without a rebuild.
 
+### App names
+
+`~/.config/omynix/apps/omn-bar/apps.jsonc`, or `$OMN_BAR_APPS`. The pill's title goes through an
+ordered rule list: the first glob that matches the whole `app_id` wins, `*` stands for any run of
+characters, and matching ignores case. A rule sets the name, and `italic` opts that one into the
+italic face; every other name stays upright.
+
+```jsonc
+{
+  "rules": [
+    { "match": "ai.opencode.desktop", "name": "Opencode Desktop" },
+    { "match": "*firefox*", "name": "Firefox", "italic": true }
+  ]
+}
+```
+
+Put a specific rule before a general one, or the general one claims the id. Without a matching
+rule the name is derived from the id: a `.desktop` suffix, the domain-like segments and a generic
+last word (`Client`, `Desktop`) drop, `-` and `_` become spaces, and each word keeps its
+capitalisation. So `com.mitchellh.ghostty` reads `Ghostty`, `dev.zed.Zed` reads `Zed`, and
+`ai.opencode.desktop` reads `Opencode`.
+
 ### Items
 
 `~/.config/omynix/apps/omn-bar/items.jsonc`, or `$OMN_BAR_ITEMS`. JSONC: `//` and `/* */`

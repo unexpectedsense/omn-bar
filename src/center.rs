@@ -10,6 +10,7 @@
 use rune::text::advance;
 use rune::{El, Family, TextStyle, row, text};
 
+use crate::apps;
 use crate::palette;
 
 /// Waybar's own face (`font-family` in its stylesheet), so the centre group sits in the same
@@ -27,10 +28,11 @@ const TIME: TextStyle = TextStyle::new(18.3, 600.0)
     .family(FAMILY)
     .features("'tnum' 1")
     .tracking(0.7);
-/// The app whose window has the focus: italic, quieter than the time.
-const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY).italic();
+/// The app whose window has the focus: upright by default, quieter than the time. A rule in
+/// `apps.jsonc` can ask for the italic face, and [`group`] then draws the name with it.
+const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY);
 /// The empty workspace's greeting: Inter at a size up, black and upright, so it reads as a
-/// message rather than as an app name, which is the bar's mono face in italic.
+/// message rather than as an app name, which is the bar's mono face.
 const HELLO: TextStyle = TextStyle::new(16.0, 900.0).family(Family::Named("Inter"));
 
 /// The pill's height, and the room each half keeps from its edge.
@@ -64,12 +66,13 @@ pub enum AppState {
 
 /// The group the centre region draws: `weekday` and `day` as the date, then the pill with `time`
 /// and the focused `app`. `state` picks the title half's face, and with it the fill, outline and
-/// ink the palette gives that state; an empty workspace shows [`HELLO`] instead of a name.
+/// ink the palette gives that state; an empty workspace shows [`HELLO`] instead of a name. The
+/// label carries whether its rule asked for the italic face.
 pub fn group(
     weekday: &str,
     day: &str,
     time: &str,
-    app: &str,
+    app: &apps::Label,
     state: AppState,
     colors: &palette::Colors,
 ) -> El {
@@ -110,10 +113,14 @@ pub fn group(
         ),
     };
     // With no window in the workspace there is no name to show: the half greets instead of
-    // carrying the dash that `app_name` gives an empty focus.
+    // carrying the dash that an empty focus gives. Only a name with a matching rule can ask
+    // for italic; every other name, and the greeting, stays upright.
     let (label, font) = match state {
         AppState::Empty => ("Hello", HELLO),
-        AppState::Normal | AppState::Alone => (app, APP),
+        AppState::Normal | AppState::Alone => (
+            app.text.as_str(),
+            if app.italic { APP.italic() } else { APP },
+        ),
     };
     let app_half = row()
         .h_full()
@@ -149,43 +156,4 @@ pub fn divider_left(weekday: &str, day: &str, time: &str) -> f32 {
     let date = advance(weekday, WEEKDAY) + DAY_GAP + advance(day, DAY);
     let time_half = HALF_PX + advance(time, TIME) + HALF_PX;
     date + DATE_ROOM + time_half + APP_BORDER_W / 2.0
-}
-
-/// The app's name from its `app_id`: the first letter capitalised, the rest left alone, since
-/// the id is the program's own spelling (`firefox` → `Firefox`, `ai.opencode.desktop` →
-/// `Ai.opencode.desktop`). No focused window shows a dash instead of an empty half.
-pub fn app_name(app_id: &str) -> String {
-    let app_id = app_id.trim();
-    if app_id.is_empty() {
-        return "—".to_owned();
-    }
-    let mut chars = app_id.chars();
-    match chars.next() {
-        Some(first) => {
-            let mut name = String::with_capacity(app_id.len());
-            name.extend(first.to_uppercase());
-            name.push_str(chars.as_str());
-            name
-        }
-        None => "—".to_owned(),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn an_app_id_gets_its_first_letter_capitalised() {
-        assert_eq!(app_name("firefox"), "Firefox");
-        assert_eq!(app_name("rio"), "Rio");
-        assert_eq!(app_name("ai.opencode.desktop"), "Ai.opencode.desktop");
-        assert_eq!(app_name("  kitty  "), "Kitty");
-    }
-
-    #[test]
-    fn no_focused_app_shows_a_dash() {
-        assert_eq!(app_name(""), "—");
-        assert_eq!(app_name("   "), "—");
-    }
 }

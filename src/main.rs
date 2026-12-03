@@ -61,6 +61,11 @@
 //! `#rrggbbaa`, so matugen can generate them from the desktop's theme. Anything the file leaves
 //! out keeps the theme's own colour; see [`palette`].
 //!
+//! The title's names come from `~/.config/omynix/apps/omn-bar/apps.jsonc` (or `$OMN_BAR_APPS`):
+//! an ordered list of globs over the window's `app_id`, the first match winning, each rule
+//! optionally asking for `italic`; an id with no rule is tidied into a readable name. See
+//! [`apps`].
+//!
 //! The items each region draws beyond the bar's own content come from
 //! `~/.config/omynix/apps/omn-bar/items.jsonc` (or `$OMN_BAR_ITEMS`), also written on the first
 //! run and followed while the bar runs: a `left`, `center` and `right` list of drawings, each
@@ -88,6 +93,7 @@ use rune::{
     row, text,
 };
 
+mod apps;
 mod center;
 mod control;
 mod items;
@@ -149,6 +155,8 @@ struct Bar {
     output: Option<String>,
     clock: Clock,
     palette: palette::Palette,
+    /// The rules that translate window ids into title names, as `apps.jsonc` describes them.
+    names: Arc<apps::Names>,
     /// The items each region draws, as `items.jsonc` describes them; shared across displays.
     specs: Arc<items::Specs>,
     /// The configured drawings, rasterized once per display in [`items::Items::load`].
@@ -174,6 +182,7 @@ fn init() -> Bar {
         output: None,
         clock: Clock::now(),
         palette: palette::Palette::default(),
+        names: Arc::new(apps::Names::default()),
         specs: Arc::new(items::Specs::shipped()),
         items: items::Items::default(),
         hovered: None,
@@ -255,7 +264,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     // starts half the bar minus the room from its left edge to that divider, and the middle
     // row keeps only the configured centre items.
     let focused = s.model.focused_window_on(s.output.as_deref());
-    let app = center::app_name(focused.map_or("", |w| w.app_id.as_str()));
+    let app = s.names.label(focused.map_or("", |w| w.app_id.as_str()));
     // The title half's face follows this display's workspace: white when it holds no window,
     // the lone-app slate when the focused window is its only one, the ordinary raised half
     // otherwise. A display with no workspace reported keeps the ordinary face.
@@ -497,10 +506,16 @@ fn main() {
     }
     let (palette, warnings) = palette::load();
     let (specs, items_warnings) = items_json::load();
-    for warning in warnings.into_iter().chain(items_warnings) {
+    let (names, names_warnings) = apps::load();
+    for warning in warnings
+        .into_iter()
+        .chain(items_warnings)
+        .chain(names_warnings)
+    {
         eprintln!("omn-bar: {warning}");
     }
     let specs = Arc::new(specs);
+    let names = Arc::new(names);
     rune::run_windows_with(RunOptions { accessory: true }, move |displays| {
         let model = Arc::new(niri::Model::default());
         let mut app = App::new(AppSpec {
@@ -542,6 +557,7 @@ fn main() {
                     output: display.name.clone(),
                     clock: Clock::now(),
                     palette,
+                    names: names.clone(),
                     specs: specs.clone(),
                     items: items::Items::default(),
                     hovered: None,
@@ -642,12 +658,14 @@ fn client_mode(name: &str) -> i32 {
 fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
     let colours = palette::path();
     let items_path = items_json::path();
-    if colours.is_none() && items_path.is_none() {
+    let names_path = apps::path();
+    if colours.is_none() && items_path.is_none() && names_path.is_none() {
         return;
     }
     std::thread::spawn(move || {
         let mut last_colours = palette::stamp(colours.as_deref());
         let mut last_items = palette::stamp(items_path.as_deref());
+        let mut last_names = palette::stamp(names_path.as_deref());
         loop {
             std::thread::sleep(Duration::from_secs(2));
             let stamp = palette::stamp(colours.as_deref());
@@ -659,6 +677,11 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
             if stamp != last_items {
                 last_items = stamp;
                 reload_items(&bars);
+            }
+            let stamp = palette::stamp(names_path.as_deref());
+            if stamp != last_names {
+                last_names = stamp;
+                reload_names(&bars);
             }
         }
     });
@@ -680,6 +703,28 @@ fn reload_colours(bars: &[OverlayHandle<Bar>]) {
             // again behind the user's back.
             for bar in bars {
                 bar.update(move |s, _| s.palette = palette::Palette::default());
+            }
+        }
+        Err(err) => eprintln!("omn-bar: {err}"),
+    }
+}
+
+/// Repaints every bar with the names file's rules, or the derived names when the file is gone.
+fn reload_names(bars: &[OverlayHandle<Bar>]) {
+    match apps::read() {
+        Ok((next, warnings)) => {
+            for warning in warnings {
+                eprintln!("omn-bar: {warning}");
+            }
+            let next = Arc::new(next);
+            for bar in bars {
+                let next = next.clone();
+                bar.update(move |s, _| s.names = next.clone());
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            for bar in bars {
+                bar.update(|s, _| s.names = Arc::new(apps::Names::default()));
             }
         }
         Err(err) => eprintln!("omn-bar: {err}"),
