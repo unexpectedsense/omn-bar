@@ -90,27 +90,36 @@ pub fn group(
         Color::BLACK.alpha(0.05)
     };
     let border = colors.divider;
+    let ring = pill_border(colors);
     // The whole date takes the app's ink, so the two read as one line beside the pill.
     let date = row()
         .items_center()
         .gap(DAY_GAP)
         .child(text(weekday.to_owned()).font(WEEKDAY).color(colors.heading))
         .child(text(day.to_owned()).font(DAY).color(colors.heading));
+    // Each half carries its own ring: a box's border draws over its own fill, while the pill's
+    // border draws *under* its children, which is what hid it behind this fill. The sides that
+    // meet at the divider are left open, so no line doubles up there.
     let time = row()
         .h_full()
         .items_center()
         .px(HALF_PX)
         .fill(clock_fill())
         .corners([PILL_RADIUS, 0.0, 0.0, PILL_RADIUS])
+        .border_sides([PILL_BORDER_W, 0.0, PILL_BORDER_W, PILL_BORDER_W], ring)
         .child(text(time.to_owned()).font(TIME).color(colors.base));
     // The app half carries its own ink, and, when the window is alone on its workspace, the light
-    // slate with black ink. Its fill keeps the pill's right corners, so the divider stays square.
+    // slate with black ink. Its ring keeps the pill's right corners and stops at the divider.
     let app_ink = if alone { Color::BLACK } else { colors.heading };
-    let mut app_half = row().h_full().items_center().px(HALF_PX).gap(APP_GAP);
+    let mut app_half = row()
+        .h_full()
+        .items_center()
+        .px(HALF_PX)
+        .gap(APP_GAP)
+        .corners([0.0, PILL_RADIUS, PILL_RADIUS, 0.0])
+        .border_sides([PILL_BORDER_W, PILL_BORDER_W, PILL_BORDER_W, 0.0], ring);
     if alone {
-        app_half = app_half
-            .fill(alone_fill())
-            .corners([0.0, PILL_RADIUS, PILL_RADIUS, 0.0]);
+        app_half = app_half.fill(alone_fill());
     }
     let app_half = app_half
         .child(
@@ -131,7 +140,6 @@ pub fn group(
                 .h(PILL_H)
                 .items_center()
                 .radius(PILL_RADIUS)
-                .border(PILL_BORDER_W, pill_border(colors))
                 .fill(fill)
                 .child(time)
                 .child(el().w(DIVIDER_W).h_full().fill(border))
