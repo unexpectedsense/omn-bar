@@ -33,8 +33,6 @@ const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY).italic();
 pub const PILL_H: f32 = 26.0;
 const PILL_RADIUS: f32 = 6.0;
 const HALF_PX: f32 = 10.0;
-/// The divider between the halves: one point wide, so a point either side of it is the centre.
-const DIVIDER_W: f32 = 1.0;
 /// The app's dot and the distance from it to the name.
 const APP_DOT: f32 = 12.0;
 const APP_GAP: f32 = 8.0;
@@ -47,9 +45,12 @@ const DATE_ROOM: f32 = 12.0;
 const ALONE_FILL: &str = "#909da3";
 /// The clock half's fill, fixed for now; it will become a high-contrast palette entry.
 const CLOCK_FILL: &str = "#1c1d1f";
-/// The pill's outline width: one point lands on a single device pixel at 1x and snaps away at
-/// fractional scales, so it takes a point and a half to read as a real line.
+/// The pill's outline width, left half: one point lands on a single device pixel at 1x and
+/// snaps away at fractional scales, so it takes a point and a half to read as a real line.
 const PILL_BORDER_W: f32 = 1.5;
+/// The app half's outline, thicker than the clock half's and closing its left side too, so the
+/// title side reads as the weightier piece.
+const APP_BORDER_W: f32 = 2.5;
 /// The pill's border, in the same slate as the lone-window mark so the outline reads against
 /// the bar's glass.
 const PILL_BORDER: &str = "#909da3";
@@ -89,7 +90,6 @@ pub fn group(
     } else {
         Color::BLACK.alpha(0.05)
     };
-    let border = colors.divider;
     let ring = pill_border(colors);
     // The whole date takes the app's ink, so the two read as one line beside the pill.
     let date = row()
@@ -109,7 +109,8 @@ pub fn group(
         .border_sides([PILL_BORDER_W, 0.0, PILL_BORDER_W, PILL_BORDER_W], ring)
         .child(text(time.to_owned()).font(TIME).color(colors.base));
     // The app half carries its own ink, and, when the window is alone on its workspace, the light
-    // slate with black ink. Its ring keeps the pill's right corners and stops at the divider.
+    // slate with black ink. Its ring keeps the pill's right corners and, unlike the clock half,
+    // closes its left side: a thicker outline all round the title.
     let app_ink = if alone { Color::BLACK } else { colors.heading };
     let mut app_half = row()
         .h_full()
@@ -117,7 +118,7 @@ pub fn group(
         .px(HALF_PX)
         .gap(APP_GAP)
         .corners([0.0, PILL_RADIUS, PILL_RADIUS, 0.0])
-        .border_sides([PILL_BORDER_W, PILL_BORDER_W, PILL_BORDER_W, 0.0], ring);
+        .border_sides([APP_BORDER_W; 4], ring);
     if alone {
         app_half = app_half.fill(alone_fill());
     }
@@ -142,13 +143,12 @@ pub fn group(
                 .radius(PILL_RADIUS)
                 .fill(fill)
                 .child(time)
-                .child(el().w(DIVIDER_W).h_full().fill(border))
                 .child(app_half),
         )
 }
 
-/// The distance from the group's left edge to the middle of the divider, in points: the date,
-/// the room to the pill, the time half up to where the divider starts, and half the divider.
+/// The distance from the group's left edge to the middle of the seam, in points: the date, the
+/// room to the pill, the time half, and half the app half's left border, which draws that seam.
 ///
 /// Placing the group at `bar_width / 2 - divider_left` puts that divider exactly on the bar's
 /// midpoint, however wide the date or the app's name grow; the layout never centres the group
@@ -157,7 +157,7 @@ pub fn group(
 pub fn divider_left(weekday: &str, day: &str, time: &str) -> f32 {
     let date = advance(weekday, WEEKDAY) + DAY_GAP + advance(day, DAY);
     let time_half = HALF_PX + advance(time, TIME) + HALF_PX;
-    date + DATE_ROOM + time_half + DIVIDER_W / 2.0
+    date + DATE_ROOM + time_half + APP_BORDER_W / 2.0
 }
 
 /// The app's name from its `app_id`: the first letter capitalised, the rest left alone, since
