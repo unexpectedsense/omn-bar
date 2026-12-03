@@ -1,10 +1,13 @@
 //! The bar's colours: `~/.config/omynix/apps/omn-bar/colors.json`, or `$OMN_BAR_COLORS`.
 //!
 //! The file holds sRGB colours, so a palette generator (matugen, pywal) can write it from the
-//! rest of the desktop's theme and the bar follows without a rebuild:
+//! rest of the desktop's theme and the bar follows without a rebuild. It is read as JSONC:
+//! `//` and `/* */` comments and trailing commas are accepted, so the shipped file can document
+//! each key where it sits:
 //!
-//! ```json
+//! ```jsonc
 //! {
+//!   // Without alpha the tint takes the glass alpha (0.42 with blur, 0.78 without).
 //!   "background": "#151619",
 //!   "base": "#eff0f2",
 //!   "accent": "#4392f7",
@@ -24,11 +27,11 @@
 //! }
 //! ```
 //!
-//! `background` is the bar's fill: an eight-digit value keeps its own alpha, and a six-digit one
-//! takes the glass alpha for the current mode, so the blur still shows through. `base` is the
-//! primary ink (clock, icons), `accent` the workspace lines, and `variant` the secondary ink
-//! (date, dividers). `heading`, when present, is the window title's own ink, so it can sit
-//! quieter than the rest of the bar; without it the title uses `base`.
+//! `background` is the bar's fill: a value without alpha takes the glass alpha for the current
+//! mode, so the blur still shows through, while an eight-digit one keeps its own. `base` is the
+//! primary ink (clock, icons, and items that name no other), `accent` the workspace lines and a
+//! hovered item, and `variant` the secondary ink (the right-hand date, and the hairlines drawn
+//! from it). `heading` is the centre date and, unless `app_ink` says otherwise, the title's ink.
 //!
 //! The centre pill's two halves have their own keys: `clock_fill` and `clock_border` for the time
 //! side, `app_fill`, `app_border` and `app_ink` for the title side. The title side has three
@@ -51,23 +54,49 @@ use rune::tok;
 use rune::{Color, oklcha};
 use serde_json::Value;
 
-/// The file the first run writes, the theme's colours as hex.
+use crate::jsonc;
+
+/// The file the first run writes, the theme's colours as hex, with a note on where each key shows.
 const FIRST_RUN: &str = r##"{
+  // The bar's glass tint. A value without alpha takes the glass alpha for the current
+  // mode (0.42 with blur, 0.78 without); an #rrggbbaa value keeps its own.
   "background": "#151619",
+
+  // Primary ink: the clock, the menu and Walker icons, and items that name no other ink.
   "base": "#eff0f2",
+
+  // The active workspace's line, and the ink of a hovered item.
   "accent": "#4392f7",
+
+  // Secondary ink: the date on the right and the hairlines beside the workspace lines and the
+  // right-hand clock (this colour at 35% alpha).
   "variant": "#a2a5aa",
+
+  // The centre date and, unless app_ink says otherwise, the window title's ink. Falls back to
+  // base when omitted.
   "heading": "#becdd4",
+
+  // The pill's left half, behind the time, and its ring. The ring draws its top, left and
+  // bottom sides only; the title half's thicker ring closes the seam.
   "clock_fill": "#1c1d1f",
   "clock_border": "#909da3",
+
+  // The pill's right half when the focused window shares its workspace: fill, ring and name.
+  // app_border is also the fallback ring for the two states below.
   "app_fill": "#121d23",
   "app_border": "#909da3",
+  "app_ink": "#becdd4",
+
+  // The title half when the focused window is the only one on its workspace: light slate with
+  // a black name.
   "app_fill_alone": "#909da3",
   "app_border_alone": "#909da3",
+  "app_ink_alone": "#000000",
+
+  // The title half when the display's workspace holds no window: white, border included, and a
+  // black "Hello".
   "app_fill_empty": "#ffffff",
   "app_border_empty": "#ffffff",
-  "app_ink": "#becdd4",
-  "app_ink_alone": "#000000",
   "app_ink_empty": "#000000"
 }
 "##;
@@ -291,7 +320,8 @@ fn write_default(path: &std::path::Path) -> std::io::Result<()> {
 
 /// Every key read, unknown ones ignored so a richer palette file still loads.
 fn from_json(text: &str) -> Result<(Palette, Vec<String>), String> {
-    let value: Value = serde_json::from_str(text)
+    let normalized = jsonc::normalize(text);
+    let value: Value = serde_json::from_str(&normalized)
         .map_err(|err| format!("not valid JSON ({err}); keeping the last colours"))?;
     let Some(object) = value.as_object() else {
         return Err("the top level is not an object; keeping the last colours".to_owned());
@@ -416,6 +446,17 @@ mod tests {
     }
 
     #[test]
+    fn comments_are_accepted() {
+        let (palette, warnings) = from_json(
+            "{\n  // the bar's glass\n  \"background\": \"#101418\", /* the rest\n  stays built-in */\n  \"accent\": \"#ff0000\",\n}",
+        )
+        .expect("valid JSONC");
+        assert!(warnings.is_empty());
+        assert!(palette.background.is_some());
+        assert_eq!(palette.accent, rune::color::hex("#ff0000"));
+    }
+
+    #[test]
     fn broken_json_is_an_error() {
         let why = from_json("{").expect_err("not JSON");
         assert!(why.contains("not valid JSON"), "{why}");
@@ -445,7 +486,7 @@ mod tests {
 
     #[test]
     fn the_first_run_file_parses_cleanly() {
-        let (palette, warnings) = from_json(FIRST_RUN).expect("the default file is valid JSON");
+        let (palette, warnings) = from_json(FIRST_RUN).expect("the default file is valid JSONC");
         assert!(warnings.is_empty());
         assert!(palette.base.is_some() && palette.accent.is_some() && palette.variant.is_some());
         assert_eq!(palette.heading, rune::color::hex("#becdd4"));

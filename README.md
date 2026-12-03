@@ -76,10 +76,13 @@ runs. Deleting `items.jsonc` falls back to the three items compiled into the bar
 
 ### Colours
 
-`~/.config/omynix/apps/omn-bar/colors.json`, or `$OMN_BAR_COLORS`:
+`~/.config/omynix/apps/omn-bar/colors.json`, or `$OMN_BAR_COLORS`. The file is read as JSONC:
+`//` and `/* */` comments and trailing commas are accepted, and the shipped file documents each
+key where it sits.
 
-```json
+```jsonc
 {
+  // The bar's glass tint; without alpha it takes the glass alpha (0.42 with blur, 0.78 without).
   "background": "#151619",
   "base": "#eff0f2",
   "accent": "#4392f7",
@@ -88,10 +91,11 @@ runs. Deleting `items.jsonc` falls back to the three items compiled into the bar
 }
 ```
 
-`#rgb`, `#rrggbb` and `#rrggbbaa` all parse. A six-digit `background` takes the glass alpha for the
-current mode, so the blur still shows through. `heading` is optional: without it the window title
-uses `base`. A missing key or a colour that does not parse keeps that part's built-in colour and
-prints one warning. A palette generator (matugen, pywal) can write the file from the desktop's
+`#rgb`, `#rrggbb` and `#rrggbbaa` all parse. A `background` without alpha takes the glass alpha for
+the current mode, so the blur still shows through; an `#rrggbbaa` one keeps its own. `heading` is
+optional and falls back to `base`; the centre date and, unless `app_ink` overrides it, the window
+title draw with it. A missing key or a colour that does not parse keeps that part's built-in colour
+and prints one warning. A palette generator (matugen, pywal) can write the file from the desktop's
 theme and the bar follows without a rebuild.
 
 ### Items

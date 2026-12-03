@@ -27,6 +27,7 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use crate::items::{self, Drawing, Spec, Specs};
+use crate::jsonc;
 
 /// The file the first run writes, and a test keeps it in step with [`Specs::shipped`].
 const FIRST_RUN: &str = r##"{
@@ -112,7 +113,7 @@ fn write_default(path: &std::path::Path) -> std::io::Result<()> {
 
 /// The items a JSONC document describes, with a warning for each one it had to skip.
 fn from_jsonc(text: &str) -> Result<(Specs, Vec<String>), String> {
-    let normalized = strip_trailing_commas(&strip_comments(text));
+    let normalized = jsonc::normalize(text);
     let value: Value = serde_json::from_str(&normalized)
         .map_err(|err| format!("not valid JSON ({err}); keeping the shipped items"))?;
     let Some(object) = value.as_object() else {
@@ -250,104 +251,6 @@ fn expand(path: &str) -> PathBuf {
         return PathBuf::from(home).join(rest);
     }
     PathBuf::from(path)
-}
-
-/// `text` without its `//` and `/* */` comments; both are only comments outside strings, and a
-/// newline is kept in place of a removed one so line numbers still mean something.
-fn strip_comments(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    let mut in_string = false;
-    while i < bytes.len() {
-        let byte = bytes[i];
-        if in_string {
-            out.push(byte as char);
-            match byte {
-                b'\\' if i + 1 < bytes.len() => {
-                    out.push(bytes[i + 1] as char);
-                    i += 2;
-                    continue;
-                }
-                b'"' => in_string = false,
-                _ => {}
-            }
-            i += 1;
-            continue;
-        }
-        match byte {
-            b'"' => {
-                in_string = true;
-                out.push('"');
-                i += 1;
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'/') => {
-                while i < bytes.len() && bytes[i] != b'\n' {
-                    i += 1;
-                }
-            }
-            b'/' if bytes.get(i + 1) == Some(&b'*') => {
-                i += 2;
-                while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                    if bytes[i] == b'\n' {
-                        out.push('\n');
-                    }
-                    i += 1;
-                }
-                i = (i + 2).min(bytes.len());
-            }
-            _ => {
-                out.push(byte as char);
-                i += 1;
-            }
-        }
-    }
-    out
-}
-
-/// `text` without the comma that may sit before a closing `]` or `}`, which JSONC allows and JSON
-/// does not. Only commas outside strings count.
-fn strip_trailing_commas(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::with_capacity(text.len());
-    let mut in_string = false;
-    let mut i = 0;
-    while i < bytes.len() {
-        let byte = bytes[i];
-        if in_string {
-            out.push(byte as char);
-            match byte {
-                b'\\' if i + 1 < bytes.len() => {
-                    out.push(bytes[i + 1] as char);
-                    i += 2;
-                    continue;
-                }
-                b'"' => in_string = false,
-                _ => {}
-            }
-            i += 1;
-            continue;
-        }
-        if byte == b'"' {
-            in_string = true;
-            out.push('"');
-            i += 1;
-            continue;
-        }
-        if byte == b',' {
-            let mut j = i + 1;
-            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
-                j += 1;
-            }
-            if matches!(bytes.get(j), Some(b']') | Some(b'}')) {
-                i += 1;
-                continue;
-            }
-        }
-        out.push(byte as char);
-        i += 1;
-    }
-    out
 }
 
 #[cfg(test)]

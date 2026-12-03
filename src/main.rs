@@ -92,6 +92,7 @@ mod center;
 mod control;
 mod items;
 mod items_json;
+mod jsonc;
 mod motion;
 mod niri;
 mod palette;
