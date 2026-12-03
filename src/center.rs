@@ -38,7 +38,7 @@ pub const PILL_H: f32 = 26.0;
 const PILL_RADIUS: f32 = 6.0;
 const HALF_PX: f32 = 10.0;
 /// A little room above the title half's text, so the name sits a touch low in the pill.
-const APP_TOP_ROOM: f32 = 3.0;
+const APP_TOP_ROOM: f32 = 2.0;
 /// The distance between the weekday and the day, and from the date to the pill.
 const DAY_GAP: f32 = 10.0;
 const DATE_ROOM: f32 = 12.0;
