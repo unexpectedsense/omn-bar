@@ -1,4 +1,4 @@
-//! The bar's colours: `~/.config/omynix/apps/omn-bar/colors.json`, or `$OMN_BAR_COLORS`.
+//! The bar's colours: `~/.config/omynix/apps/omn-bar/colors.jsonc`, or `$OMN_BAR_COLORS`.
 //!
 //! The file holds sRGB colours, so a palette generator (matugen, pywal) can write it from the
 //! rest of the desktop's theme and the bar follows without a rebuild. It is read as JSONC:
@@ -250,7 +250,7 @@ fn hex_or(text: &str, fallback: Color) -> Color {
 }
 
 /// The file's path: `$OMN_BAR_COLORS` when set (a test or an experiment), else the suite's
-/// `~/.config/omynix/apps/omn-bar/colors.json`.
+/// `~/.config/omynix/apps/omn-bar/colors.jsonc`.
 pub fn path() -> Option<PathBuf> {
     if let Some(path) = std::env::var_os("OMN_BAR_COLORS").filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(path));
@@ -259,7 +259,7 @@ pub fn path() -> Option<PathBuf> {
         dirs.config()
             .join("apps")
             .join("omn-bar")
-            .join("colors.json")
+            .join("colors.jsonc")
     })
 }
 
@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn the_path_sits_under_the_suite() {
         let path = path().expect("a config folder");
-        assert!(path.ends_with("omynix/apps/omn-bar/colors.json"), "{}", path.display());
+        assert!(path.ends_with("omynix/apps/omn-bar/colors.jsonc"), "{}", path.display());
     }
 
     #[test]

@@ -36,7 +36,7 @@ Done:
 ## Later: a settings popup
 
 - **Right-click on empty bar space** opens a popup with the bar's own settings. Today the bar is
-  configured from outside (`colors.json`, `items.jsonc`), and this is the bar editing those files
+  configured from outside (`colors.jsonc`, `items.jsonc`), and this is the bar editing those files
   itself: pick the palette colours, add or reorder an item, choose its drawing and `ink`. Two
   pieces of work behind it: a hit test for "empty" (the leftover of a region's row, not an item or
   a workspace line), and a surface above the bar, for which the tooltip tail already reserves room.

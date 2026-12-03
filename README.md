@@ -76,7 +76,7 @@ runs. Deleting `items.jsonc` falls back to the three items compiled into the bar
 
 ### Colours
 
-`~/.config/omynix/apps/omn-bar/colors.json`, or `$OMN_BAR_COLORS`. The file is read as JSONC:
+`~/.config/omynix/apps/omn-bar/colors.jsonc`, or `$OMN_BAR_COLORS`. The file is read as JSONC:
 `//` and `/* */` comments and trailing commas are accepted, and the shipped file documents each
 key where it sits.
 

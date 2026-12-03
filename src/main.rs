@@ -54,7 +54,7 @@
 //! listening is exit `1` with a line on stderr, and an unknown command exit `2`, so a binding
 //! that changes nothing fails visibly rather than in silence. See [`control`].
 //!
-//! Colours come from `~/.config/omynix/apps/omn-bar/colors.json` (or `$OMN_BAR_COLORS`), written
+//! Colours come from `~/.config/omynix/apps/omn-bar/colors.jsonc` (or `$OMN_BAR_COLORS`), written
 //! on the first run and followed while the bar runs: `background`, `base`, `accent`, `variant`
 //! and an optional `heading`, plus the centre pill's `clock_*` and `app_*` keys (fill, border and
 //! ink, with `_alone` and `_empty` states for the title half), each in `#rgb`, `#rrggbb` or
