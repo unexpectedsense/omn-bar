@@ -56,9 +56,10 @@
 //!
 //! Colours come from `~/.config/omynix/apps/omn-bar/colors.json` (or `$OMN_BAR_COLORS`), written
 //! on the first run and followed while the bar runs: `background`, `base`, `accent`, `variant`
-//! and an optional `heading` in `#rgb`, `#rrggbb` or `#rrggbbaa`, so matugen can generate them
-//! from the desktop's theme. Anything the file leaves out keeps the theme's own colour; see
-//! [`palette`].
+//! and an optional `heading`, plus the centre pill's `clock_*` and `app_*` keys (fill, border and
+//! ink, with `_alone` and `_empty` states for the title half), each in `#rgb`, `#rrggbb` or
+//! `#rrggbbaa`, so matugen can generate them from the desktop's theme. Anything the file leaves
+//! out keeps the theme's own colour; see [`palette`].
 //!
 //! The items each region draws beyond the bar's own content come from
 //! `~/.config/omynix/apps/omn-bar/items.jsonc` (or `$OMN_BAR_ITEMS`), also written on the first
@@ -254,19 +255,31 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     // row keeps only the configured centre items.
     let focused = s.model.focused_window_on(s.output.as_deref());
     let app = center::app_name(focused.map_or("", |w| w.app_id.as_str()));
-    // A window alone on its workspace marks the bar: the app half takes its light slate.
+    // The title half's face follows this display's workspace: white when it holds no window,
+    // the lone-app slate when the focused window is its only one, the ordinary raised half
+    // otherwise. A display with no workspace reported keeps the ordinary face.
+    let empty = s
+        .model
+        .active_on(s.output.as_deref())
+        .is_some_and(|w| s.model.windows_in(w.id) == 0);
     let alone = focused
         .and_then(|w| w.workspace_id)
         .is_some_and(|workspace| s.model.windows_in(workspace) == 1);
+    let state = if empty {
+        center::AppState::Empty
+    } else if alone {
+        center::AppState::Alone
+    } else {
+        center::AppState::Normal
+    };
     let divider = center::divider_left(&s.clock.weekday, &s.clock.day, &s.clock.time);
     let group = center::group(
         &s.clock.weekday,
         &s.clock.day,
         &s.clock.time,
         &app,
-        alone,
+        state,
         &colors,
-        dark,
     )
     .absolute(
         s.width / 2.0 - divider,

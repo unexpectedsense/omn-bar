@@ -2,12 +2,13 @@
 //!
 //! The date is two texts that share one baseline row (`Tuesday` in the secondary ink, `01` a
 //! size up in the primary one), and the pill stacks a heavy time beside the app's name, split by
-//! the same hairline the bar uses elsewhere. The pill is a single surface with its own border:
-//! the halves only meet at the divider, never with a gap. Everything here is set in the face
-//! waybar uses for its own bar (`FAMILY`), so the group reads as part of the same desktop.
+//! the seam the title half's left border draws. The halves only meet at that seam, never with a
+//! gap, and each carries its own fill and ring so the two can read with different weight.
+//! Everything here is set in the face waybar uses for its own bar (`FAMILY`), so the group reads
+//! as part of the same desktop.
 
 use rune::text::advance;
-use rune::{Color, El, Family, TextStyle, el, row, text};
+use rune::{El, Family, TextStyle, el, row, text};
 
 use crate::palette;
 
@@ -28,6 +29,9 @@ const TIME: TextStyle = TextStyle::new(18.3, 600.0)
     .tracking(0.7);
 /// The app whose window has the focus: italic, quieter than the time.
 const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY).italic();
+/// The empty workspace's greeting: the app's face with a touch more weight, so the placeholder
+/// reads as a message rather than a missing name.
+const HELLO: TextStyle = TextStyle { weight: 600.0, ..APP };
 
 /// The pill's height, and the room each half keeps from its edge.
 pub const PILL_H: f32 = 26.0;
@@ -40,57 +44,37 @@ const APP_GAP: f32 = 8.0;
 const DAY_GAP: f32 = 10.0;
 const DATE_ROOM: f32 = 12.0;
 
-/// The app half's fill when its workspace holds only that window: a light slate the black ink
-/// reads on, so the bar marks a lone app at a glance.
-const ALONE_FILL: &str = "#909da3";
-/// The clock half's fill, fixed for now; it will become a high-contrast palette entry.
-const CLOCK_FILL: &str = "#1c1d1f";
 /// The pill's outline width, left half: one point lands on a single device pixel at 1x and
 /// snaps away at fractional scales, so it takes a point and a half to read as a real line.
 const PILL_BORDER_W: f32 = 1.5;
 /// The app half's outline, thicker than the clock half's and closing its left side too, so the
 /// title side reads as the weightier piece.
 const APP_BORDER_W: f32 = 2.5;
-/// The pill's border, in the same slate as the lone-window mark so the outline reads against
-/// the bar's glass.
-const PILL_BORDER: &str = "#909da3";
 
-/// [`ALONE_FILL`] as a colour; a bad literal keeps the white default rather than panicking.
-fn alone_fill() -> Color {
-    rune::color::hex(ALONE_FILL).unwrap_or(Color::WHITE)
-}
-
-/// [`CLOCK_FILL`] as a colour; a bad literal keeps the black default rather than panicking.
-fn clock_fill() -> Color {
-    rune::color::hex(CLOCK_FILL).unwrap_or(Color::BLACK)
-}
-
-/// [`PILL_BORDER`] as a colour; a bad literal keeps the palette's divider rather than panicking.
-fn pill_border(colors: &palette::Colors) -> Color {
-    rune::color::hex(PILL_BORDER).unwrap_or(colors.divider)
+/// Which face the title half wears, from what its workspace holds. Colours for each one come from
+/// the palette, so a theme can light the lone app or the empty workspace differently.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppState {
+    /// Another window shares the workspace: the ordinary raised half.
+    Normal,
+    /// The focused window is the workspace's only one, so the half stands out.
+    Alone,
+    /// No window sits on the workspace: white with black ink by default.
+    Empty,
 }
 
 /// The group the centre region draws: `weekday` and `day` as the date, then the pill with `time`
 /// and the focused `app`. `app` is empty when no window has the focus, and the half then shows a
-/// dash so the pill keeps its shape. `alone` paints the app's half when that window is the only
-/// one on its workspace.
+/// dash so the pill keeps its shape. `state` picks the title half's face, and with it the fill,
+/// outline and ink the palette gives that state.
 pub fn group(
     weekday: &str,
     day: &str,
     time: &str,
     app: &str,
-    alone: bool,
+    state: AppState,
     colors: &palette::Colors,
-    dark: bool,
 ) -> El {
-    // A touch lighter than the bar's own fill, so the pill reads as a raised surface without a
-    // second material; the border is the bar's hairline, one step stronger.
-    let fill = if dark {
-        Color::WHITE.alpha(0.05)
-    } else {
-        Color::BLACK.alpha(0.05)
-    };
-    let ring = pill_border(colors);
     // The whole date takes the app's ink, so the two read as one line beside the pill.
     let date = row()
         .items_center()
@@ -99,30 +83,48 @@ pub fn group(
         .child(text(day.to_owned()).font(DAY).color(colors.heading));
     // Each half carries its own ring: a box's border draws over its own fill, while the pill's
     // border draws *under* its children, which is what hid it behind this fill. The sides that
-    // meet at the divider are left open, so no line doubles up there.
+    // meet at the seam are left open, so no line doubles up there.
     let time = row()
         .h_full()
         .items_center()
         .px(HALF_PX)
-        .fill(clock_fill())
+        .fill(colors.clock_fill)
         .corners([PILL_RADIUS, 0.0, 0.0, PILL_RADIUS])
-        .border_sides([PILL_BORDER_W, 0.0, PILL_BORDER_W, PILL_BORDER_W], ring)
+        .border_sides(
+            [PILL_BORDER_W, 0.0, PILL_BORDER_W, PILL_BORDER_W],
+            colors.clock_border,
+        )
         .child(text(time.to_owned()).font(TIME).color(colors.base));
-    // The app half carries its own ink, and, when the window is alone on its workspace, the light
-    // slate with black ink. Its ring keeps the pill's right corners and, unlike the clock half,
-    // closes its left side: a thicker outline all round the title.
-    let app_ink = if alone { Color::BLACK } else { colors.heading };
-    let mut app_half = row()
+    // The title half picks its three colours from the state: the ordinary raised half, the light
+    // slate when its window is alone, or the white empty workspace. Its ring keeps the pill's
+    // right corners and, unlike the clock half, closes its left side: a thicker outline all round.
+    let (app_fill, app_border, app_ink) = match state {
+        AppState::Normal => (colors.app_fill, colors.app_border, colors.app_ink),
+        AppState::Alone => (
+            colors.app_fill_alone,
+            colors.app_border_alone,
+            colors.app_ink_alone,
+        ),
+        AppState::Empty => (
+            colors.app_fill_empty,
+            colors.app_border_empty,
+            colors.app_ink_empty,
+        ),
+    };
+    // With no window in the workspace there is no name to show: the half greets instead of
+    // carrying the dash that `app_name` gives an empty focus.
+    let (label, font) = match state {
+        AppState::Empty => ("Hello", HELLO),
+        AppState::Normal | AppState::Alone => (app, APP),
+    };
+    let app_half = row()
         .h_full()
         .items_center()
         .px(HALF_PX)
         .gap(APP_GAP)
+        .fill(app_fill)
         .corners([0.0, PILL_RADIUS, PILL_RADIUS, 0.0])
-        .border_sides([APP_BORDER_W; 4], ring);
-    if alone {
-        app_half = app_half.fill(alone_fill());
-    }
-    let app_half = app_half
+        .border_sides([APP_BORDER_W; 4], app_border)
         .child(
             el()
                 .w(APP_DOT)
@@ -130,7 +132,7 @@ pub fn group(
                 .radius(APP_DOT / 2.0)
                 .border(1.0, app_ink),
         )
-        .child(text(app.to_owned()).font(APP).color(app_ink));
+        .child(text(label.to_owned()).font(font).color(app_ink));
     row()
         .h(PILL_H)
         .items_center()
@@ -140,8 +142,6 @@ pub fn group(
             row()
                 .h(PILL_H)
                 .items_center()
-                .radius(PILL_RADIUS)
-                .fill(fill)
                 .child(time)
                 .child(app_half),
         )

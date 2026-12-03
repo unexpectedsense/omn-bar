@@ -57,6 +57,20 @@ impl Model {
         list
     }
 
+    /// The workspace showing on `output`, for the bar of that display. Without an output name,
+    /// the focused one wins, and failing that the first showing workspace; an output niri never
+    /// mentions reports none, so the caller can fall back to the focused window.
+    pub fn active_on(&self, output: Option<&str>) -> Option<&Workspace> {
+        match output {
+            Some(name) => self.workspaces.iter().find(|w| w.active && w.output == name),
+            None => self
+                .workspaces
+                .iter()
+                .find(|w| w.active && w.focused)
+                .or_else(|| self.workspaces.iter().find(|w| w.active)),
+        }
+    }
+
     /// The focused window, when niri reports one with a title to show.
     pub fn focused_window(&self) -> Option<&Window> {
         let window = self.windows.get(&self.focused_window?)?;
@@ -415,6 +429,16 @@ mod tests {
         assert_eq!(model.windows_in(2), 2);
         assert_eq!(model.windows_in(3), 1);
         assert_eq!(model.windows_in(4), 0);
+    }
+
+    #[test]
+    fn each_output_reports_its_active_workspace() {
+        let model = two_outputs();
+        assert_eq!(model.active_on(Some("eDP-1")).map(|w| w.id), Some(1));
+        assert_eq!(model.active_on(Some("HDMI-A-1")).map(|w| w.id), Some(3));
+        // Without a name the focused one wins, so the bar still follows the user.
+        assert_eq!(model.active_on(None).map(|w| w.id), Some(3));
+        assert_eq!(model.active_on(Some("DP-9")).map(|w| w.id), None);
     }
 
     #[test]

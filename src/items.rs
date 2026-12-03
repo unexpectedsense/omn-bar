@@ -253,14 +253,14 @@ mod tests {
 
     #[test]
     fn every_ink_name_resolves_to_its_palette_colour() {
-        let colors = Colors {
-            background: None,
-            base: Color::WHITE,
-            accent: Color::BLACK,
-            variant: Color::WHITE.alpha(0.5),
-            divider: Color::WHITE,
-            heading: Color::BLACK.alpha(0.5),
-        };
+        let colors = crate::palette::Palette {
+            base: Some(Color::WHITE),
+            accent: Some(Color::BLACK),
+            variant: Some(Color::WHITE.alpha(0.5)),
+            heading: Some(Color::BLACK.alpha(0.5)),
+            ..crate::palette::Palette::default()
+        }
+        .colors(true);
         assert_eq!(Ink::Base.color(&colors), colors.base);
         assert_eq!(Ink::Accent.color(&colors), colors.accent);
         assert_eq!(Ink::Variant.color(&colors), colors.variant);

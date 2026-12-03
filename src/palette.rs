@@ -1,7 +1,7 @@
 //! The bar's colours: `~/.config/omynix/apps/omn-bar/colors.json`, or `$OMN_BAR_COLORS`.
 //!
-//! The file holds four sRGB colours, so a palette generator (matugen, pywal) can write it from
-//! the rest of the desktop's theme and the bar follows without a rebuild:
+//! The file holds sRGB colours, so a palette generator (matugen, pywal) can write it from the
+//! rest of the desktop's theme and the bar follows without a rebuild:
 //!
 //! ```json
 //! {
@@ -9,7 +9,18 @@
 //!   "base": "#eff0f2",
 //!   "accent": "#4392f7",
 //!   "variant": "#a2a5aa",
-//!   "heading": "#becdd4"
+//!   "heading": "#becdd4",
+//!   "clock_fill": "#1c1d1f",
+//!   "clock_border": "#909da3",
+//!   "app_fill": "#ffffff0d",
+//!   "app_border": "#909da3",
+//!   "app_fill_alone": "#909da3",
+//!   "app_border_alone": "#909da3",
+//!   "app_fill_empty": "#ffffff",
+//!   "app_border_empty": "#ffffff",
+//!   "app_ink": "#becdd4",
+//!   "app_ink_alone": "#000000",
+//!   "app_ink_empty": "#000000"
 //! }
 //! ```
 //!
@@ -17,8 +28,17 @@
 //! takes the glass alpha for the current mode, so the blur still shows through. `base` is the
 //! primary ink (clock, icons), `accent` the workspace lines, and `variant` the secondary ink
 //! (date, dividers). `heading`, when present, is the window title's own ink, so it can sit
-//! quieter than the rest of the bar; without it the title uses `base`. A missing key, or a colour that does not parse, keeps that
-//! part's built-in colour and prints one warning: the bar never ends up without colours.
+//! quieter than the rest of the bar; without it the title uses `base`.
+//!
+//! The centre pill's two halves have their own keys: `clock_fill` and `clock_border` for the time
+//! side, `app_fill`, `app_border` and `app_ink` for the title side. The title side has three
+//! states, each with the same trio: the plain `app_*` keys for an ordinary window, `app_*_alone`
+//! when that window is the only one on its workspace, and `app_*_empty` when the workspace holds
+//! no window at all (white with black ink by default). A state's border falls back to
+//! `app_border` when it sets none; with no `app_border` either, the empty state's border is white.
+//!
+//! A missing key, or a colour that does not parse, keeps that part's built-in colour and prints
+//! one warning: the bar never ends up without colours.
 //!
 //! The first run writes the file with the theme's own colours, so there is always something to
 //! edit or for a generator to overwrite. After that it is read again whenever it changes (see
@@ -37,13 +57,37 @@ const FIRST_RUN: &str = r##"{
   "base": "#eff0f2",
   "accent": "#4392f7",
   "variant": "#a2a5aa",
-  "heading": "#becdd4"
+  "heading": "#becdd4",
+  "clock_fill": "#1c1d1f",
+  "clock_border": "#909da3",
+  "app_fill": "#ffffff0d",
+  "app_border": "#909da3",
+  "app_fill_alone": "#909da3",
+  "app_border_alone": "#909da3",
+  "app_fill_empty": "#ffffff",
+  "app_border_empty": "#ffffff",
+  "app_ink": "#becdd4",
+  "app_ink_alone": "#000000",
+  "app_ink_empty": "#000000"
 }
 "##;
 
 /// The title ink when the file sets neither `heading` nor `base`: a slate that sits just above the
 /// blur instead of shouting over it.
 const HEADING_INK: &str = "#becdd4";
+
+/// The pill's built-in colours, each used only when the file leaves that key out: the time half's
+/// near-black slate and the outline both halves share, then the title half's lone-window slate and
+/// its white empty state.
+const CLOCK_FILL: &str = "#1c1d1f";
+const CLOCK_BORDER: &str = "#909da3";
+const APP_BORDER: &str = "#909da3";
+const APP_FILL_ALONE: &str = "#909da3";
+const APP_FILL_EMPTY: &str = "#ffffff";
+const APP_BORDER_EMPTY: &str = "#ffffff";
+/// Black ink for the two light title states, so the name stays readable on their fills.
+const APP_INK_ALONE: &str = "#000000";
+const APP_INK_EMPTY: &str = "#000000";
 
 /// The colours the file sets; a `None` keeps the theme's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -54,6 +98,21 @@ pub struct Palette {
     pub variant: Option<Color>,
     /// The window title's ink, when it should not be `base`.
     pub heading: Option<Color>,
+    /// The time half's fill and outline.
+    pub clock_fill: Option<Color>,
+    pub clock_border: Option<Color>,
+    /// The title half's ordinary state: fill, outline and ink.
+    pub app_fill: Option<Color>,
+    pub app_border: Option<Color>,
+    pub app_ink: Option<Color>,
+    /// The title half when its window is alone on the workspace.
+    pub app_fill_alone: Option<Color>,
+    pub app_border_alone: Option<Color>,
+    pub app_ink_alone: Option<Color>,
+    /// The title half when its workspace holds no window.
+    pub app_fill_empty: Option<Color>,
+    pub app_border_empty: Option<Color>,
+    pub app_ink_empty: Option<Color>,
 }
 
 /// The colours the view draws with: the file's values where it has them, the theme's where it
@@ -72,6 +131,21 @@ pub struct Colors {
     pub divider: Color,
     /// The window title's ink, and what an item asks for with `"ink": "heading"`.
     pub heading: Color,
+    /// The time half's fill and outline.
+    pub clock_fill: Color,
+    pub clock_border: Color,
+    /// The title half's ordinary fill, outline and ink.
+    pub app_fill: Color,
+    pub app_border: Color,
+    pub app_ink: Color,
+    /// The title half when its window is alone on the workspace.
+    pub app_fill_alone: Color,
+    pub app_border_alone: Color,
+    pub app_ink_alone: Color,
+    /// The title half when its workspace holds no window.
+    pub app_fill_empty: Color,
+    pub app_border_empty: Color,
+    pub app_ink_empty: Color,
 }
 
 impl Palette {
@@ -93,19 +167,60 @@ impl Palette {
     /// This palette's colours over the light or dark theme.
     pub fn colors(&self, dark: bool) -> Colors {
         let t = tok::theme(dark);
+        let heading = self
+            .heading
+            .or(self.base)
+            .or_else(|| rune::color::hex(HEADING_INK))
+            .unwrap_or(t.text);
+        let app_border = self
+            .app_border
+            .unwrap_or_else(|| hex_or(APP_BORDER, t.separator));
         Colors {
             background: self.background,
             base: self.base.unwrap_or(t.text),
             accent: self.accent.unwrap_or_else(|| tok::accent(0, dark)),
             variant: self.variant.unwrap_or(t.text_secondary),
             divider: self.variant.map_or(t.separator, |c| c.alpha(0.35)),
-            heading: self
-                .heading
-                .or(self.base)
-                .or_else(|| rune::color::hex(HEADING_INK))
-                .unwrap_or(t.text),
+            heading,
+            clock_fill: self
+                .clock_fill
+                .unwrap_or_else(|| hex_or(CLOCK_FILL, t.text)),
+            clock_border: self
+                .clock_border
+                .unwrap_or_else(|| hex_or(CLOCK_BORDER, t.separator)),
+            // The plain title half is a touch lighter than the bar's own fill, so the pill reads
+            // as a raised surface without a second material.
+            app_fill: self.app_fill.unwrap_or(if dark {
+                Color::WHITE.alpha(0.05)
+            } else {
+                Color::BLACK.alpha(0.05)
+            }),
+            app_border,
+            app_ink: self.app_ink.unwrap_or(heading),
+            app_fill_alone: self
+                .app_fill_alone
+                .unwrap_or_else(|| hex_or(APP_FILL_ALONE, heading)),
+            app_border_alone: self.app_border_alone.unwrap_or(app_border),
+            app_ink_alone: self
+                .app_ink_alone
+                .unwrap_or_else(|| hex_or(APP_INK_ALONE, Color::BLACK)),
+            app_fill_empty: self
+                .app_fill_empty
+                .unwrap_or_else(|| hex_or(APP_FILL_EMPTY, Color::WHITE)),
+            app_border_empty: self
+                .app_border_empty
+                .or(self.app_border)
+                .unwrap_or_else(|| hex_or(APP_BORDER_EMPTY, Color::WHITE)),
+            app_ink_empty: self
+                .app_ink_empty
+                .unwrap_or_else(|| hex_or(APP_INK_EMPTY, Color::BLACK)),
         }
     }
+}
+
+/// A built-in literal as a colour; a bad one keeps `fallback` rather than panicking.
+fn hex_or(text: &str, fallback: Color) -> Color {
+    rune::color::hex(text).unwrap_or(fallback)
 }
 
 /// The file's path: `$OMN_BAR_COLORS` when set (a test or an experiment), else the suite's
@@ -206,6 +321,17 @@ fn from_json(text: &str) -> Result<(Palette, Vec<String>), String> {
     read("accent", &mut palette.accent);
     read("variant", &mut palette.variant);
     read("heading", &mut palette.heading);
+    read("clock_fill", &mut palette.clock_fill);
+    read("clock_border", &mut palette.clock_border);
+    read("app_fill", &mut palette.app_fill);
+    read("app_border", &mut palette.app_border);
+    read("app_ink", &mut palette.app_ink);
+    read("app_fill_alone", &mut palette.app_fill_alone);
+    read("app_border_alone", &mut palette.app_border_alone);
+    read("app_ink_alone", &mut palette.app_ink_alone);
+    read("app_fill_empty", &mut palette.app_fill_empty);
+    read("app_border_empty", &mut palette.app_border_empty);
+    read("app_ink_empty", &mut palette.app_ink_empty);
     Ok((palette, warnings))
 }
 
@@ -216,7 +342,14 @@ mod tests {
     #[test]
     fn every_key_is_read() {
         let (palette, warnings) = from_json(
-            r##"{"background":"#101418bf","base":"#e6edf3","accent":"#4a9eff","variant":"#7d8b96","heading":"#becdd4"}"##,
+            r##"{
+                "background":"#101418bf","base":"#e6edf3","accent":"#4a9eff",
+                "variant":"#7d8b96","heading":"#becdd4",
+                "clock_fill":"#1c1d1f","clock_border":"#909da3",
+                "app_fill":"#ffffff0d","app_border":"#909da3","app_ink":"#becdd4",
+                "app_fill_alone":"#909da3","app_border_alone":"#909da3","app_ink_alone":"#000000",
+                "app_fill_empty":"#ffffff","app_border_empty":"#909da3","app_ink_empty":"#000000"
+            }"##,
         )
         .expect("valid JSON");
         assert!(warnings.is_empty());
@@ -225,6 +358,36 @@ mod tests {
         assert_eq!(palette.accent, Some(rune::color::hex("#4a9eff").unwrap()));
         assert_eq!(palette.variant, Some(rune::color::hex("#7d8b96").unwrap()));
         assert_eq!(palette.heading, Some(rune::color::hex("#becdd4").unwrap()));
+        assert_eq!(palette.clock_fill, Some(rune::color::hex("#1c1d1f").unwrap()));
+        assert_eq!(palette.clock_border, Some(rune::color::hex("#909da3").unwrap()));
+        assert_eq!(palette.app_fill, Some(rune::color::hex("#ffffff0d").unwrap()));
+        assert_eq!(palette.app_border, Some(rune::color::hex("#909da3").unwrap()));
+        assert_eq!(palette.app_ink, Some(rune::color::hex("#becdd4").unwrap()));
+        assert_eq!(palette.app_fill_alone, Some(rune::color::hex("#909da3").unwrap()));
+        assert_eq!(palette.app_border_alone, Some(rune::color::hex("#909da3").unwrap()));
+        assert_eq!(palette.app_ink_alone, Some(rune::color::hex("#000000").unwrap()));
+        assert_eq!(palette.app_fill_empty, Some(rune::color::hex("#ffffff").unwrap()));
+        assert_eq!(palette.app_border_empty, Some(rune::color::hex("#909da3").unwrap()));
+        assert_eq!(palette.app_ink_empty, Some(rune::color::hex("#000000").unwrap()));
+    }
+
+    #[test]
+    fn a_state_border_falls_back_to_the_plain_one() {
+        let (palette, warnings) = from_json(r##"{"app_border":"#112233"}"##).expect("valid JSON");
+        assert!(warnings.is_empty());
+        let colors = palette.colors(true);
+        let plain = rune::color::hex("#112233").expect("a colour");
+        assert_eq!(colors.app_border, plain);
+        assert_eq!(colors.app_border_alone, plain);
+        assert_eq!(colors.app_border_empty, plain);
+    }
+
+    #[test]
+    fn the_empty_title_state_is_white_with_black_ink() {
+        let colors = Palette::default().colors(true);
+        assert_eq!(colors.app_fill_empty, Color::WHITE);
+        assert_eq!(colors.app_border_empty, Color::WHITE);
+        assert_eq!(colors.app_ink_empty, Color::BLACK);
     }
 
     #[test]
@@ -284,5 +447,12 @@ mod tests {
         assert!(palette.base.is_some() && palette.accent.is_some() && palette.variant.is_some());
         assert_eq!(palette.heading, rune::color::hex("#becdd4"));
         assert!(palette.background.is_some_and(|c| c.a == 1.0));
+        assert!(palette.clock_fill.is_some() && palette.clock_border.is_some());
+        assert!(palette.app_fill.is_some() && palette.app_border.is_some());
+        assert!(palette.app_ink.is_some());
+        assert!(palette.app_fill_alone.is_some() && palette.app_ink_alone.is_some());
+        assert_eq!(palette.app_fill_empty, rune::color::hex("#ffffff"));
+        assert_eq!(palette.app_border_empty, rune::color::hex("#ffffff"));
+        assert_eq!(palette.app_ink_empty, rune::color::hex("#000000"));
     }
 }
