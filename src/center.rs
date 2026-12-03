@@ -8,7 +8,7 @@
 //! as part of the same desktop.
 
 use rune::text::advance;
-use rune::{El, Family, TextStyle, el, row, text};
+use rune::{El, Family, TextStyle, row, text};
 
 use crate::palette;
 
@@ -29,17 +29,14 @@ const TIME: TextStyle = TextStyle::new(18.3, 600.0)
     .tracking(0.7);
 /// The app whose window has the focus: italic, quieter than the time.
 const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY).italic();
-/// The empty workspace's greeting: the app's face with a touch more weight, so the placeholder
-/// reads as a message rather than a missing name.
-const HELLO: TextStyle = TextStyle { weight: 600.0, ..APP };
+/// The empty workspace's greeting: Inter bold and upright, so it reads as a message rather than
+/// as an app name, which is the bar's mono face in italic.
+const HELLO: TextStyle = TextStyle::new(11.3, 700.0).family(Family::Named("Inter"));
 
 /// The pill's height, and the room each half keeps from its edge.
 pub const PILL_H: f32 = 26.0;
 const PILL_RADIUS: f32 = 6.0;
 const HALF_PX: f32 = 10.0;
-/// The app's dot and the distance from it to the name.
-const APP_DOT: f32 = 12.0;
-const APP_GAP: f32 = 8.0;
 /// The distance between the weekday and the day, and from the date to the pill.
 const DAY_GAP: f32 = 10.0;
 const DATE_ROOM: f32 = 12.0;
@@ -64,9 +61,8 @@ pub enum AppState {
 }
 
 /// The group the centre region draws: `weekday` and `day` as the date, then the pill with `time`
-/// and the focused `app`. `app` is empty when no window has the focus, and the half then shows a
-/// dash so the pill keeps its shape. `state` picks the title half's face, and with it the fill,
-/// outline and ink the palette gives that state.
+/// and the focused `app`. `state` picks the title half's face, and with it the fill, outline and
+/// ink the palette gives that state; an empty workspace shows [`HELLO`] instead of a name.
 pub fn group(
     weekday: &str,
     day: &str,
@@ -121,17 +117,9 @@ pub fn group(
         .h_full()
         .items_center()
         .px(HALF_PX)
-        .gap(APP_GAP)
         .fill(app_fill)
         .corners([0.0, PILL_RADIUS, PILL_RADIUS, 0.0])
         .border_sides([APP_BORDER_W; 4], app_border)
-        .child(
-            el()
-                .w(APP_DOT)
-                .h(APP_DOT)
-                .radius(APP_DOT / 2.0)
-                .border(1.0, app_ink),
-        )
         .child(text(label.to_owned()).font(font).color(app_ink));
     row()
         .h(PILL_H)
