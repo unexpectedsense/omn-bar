@@ -31,12 +31,14 @@ const TIME: TextStyle = TextStyle::new(18.3, 600.0)
 const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY).italic();
 /// The empty workspace's greeting: Inter at a size up, black and upright, so it reads as a
 /// message rather than as an app name, which is the bar's mono face in italic.
-const HELLO: TextStyle = TextStyle::new(14.0, 900.0).family(Family::Named("Inter"));
+const HELLO: TextStyle = TextStyle::new(16.0, 900.0).family(Family::Named("Inter"));
 
 /// The pill's height, and the room each half keeps from its edge.
 pub const PILL_H: f32 = 26.0;
 const PILL_RADIUS: f32 = 6.0;
 const HALF_PX: f32 = 10.0;
+/// A little room above the title half's text, so the name sits a touch low in the pill.
+const APP_TOP_ROOM: f32 = 3.0;
 /// The distance between the weekday and the day, and from the date to the pill.
 const DAY_GAP: f32 = 10.0;
 const DATE_ROOM: f32 = 12.0;
@@ -117,6 +119,7 @@ pub fn group(
         .h_full()
         .items_center()
         .px(HALF_PX)
+        .pt(APP_TOP_ROOM)
         .fill(app_fill)
         .corners([0.0, PILL_RADIUS, PILL_RADIUS, 0.0])
         .border_sides([APP_BORDER_W; 4], app_border)
