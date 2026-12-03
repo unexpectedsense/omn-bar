@@ -12,7 +12,7 @@
 //!   "heading": "#becdd4",
 //!   "clock_fill": "#1c1d1f",
 //!   "clock_border": "#909da3",
-//!   "app_fill": "#ffffff0d",
+//!   "app_fill": "#121d23",
 //!   "app_border": "#909da3",
 //!   "app_fill_alone": "#909da3",
 //!   "app_border_alone": "#909da3",
@@ -60,7 +60,7 @@ const FIRST_RUN: &str = r##"{
   "heading": "#becdd4",
   "clock_fill": "#1c1d1f",
   "clock_border": "#909da3",
-  "app_fill": "#ffffff0d",
+  "app_fill": "#121d23",
   "app_border": "#909da3",
   "app_fill_alone": "#909da3",
   "app_border_alone": "#909da3",
@@ -77,10 +77,11 @@ const FIRST_RUN: &str = r##"{
 const HEADING_INK: &str = "#becdd4";
 
 /// The pill's built-in colours, each used only when the file leaves that key out: the time half's
-/// near-black slate and the outline both halves share, then the title half's lone-window slate and
-/// its white empty state.
+/// near-black slate, the title half's darker one and the outline both halves share, then the
+/// title half's lone-window slate and its white empty state.
 const CLOCK_FILL: &str = "#1c1d1f";
 const CLOCK_BORDER: &str = "#909da3";
+const APP_FILL: &str = "#121d23";
 const APP_BORDER: &str = "#909da3";
 const APP_FILL_ALONE: &str = "#909da3";
 const APP_FILL_EMPTY: &str = "#ffffff";
@@ -188,13 +189,9 @@ impl Palette {
             clock_border: self
                 .clock_border
                 .unwrap_or_else(|| hex_or(CLOCK_BORDER, t.separator)),
-            // The plain title half is a touch lighter than the bar's own fill, so the pill reads
-            // as a raised surface without a second material.
-            app_fill: self.app_fill.unwrap_or(if dark {
-                Color::WHITE.alpha(0.05)
-            } else {
-                Color::BLACK.alpha(0.05)
-            }),
+            app_fill: self
+                .app_fill
+                .unwrap_or_else(|| hex_or(APP_FILL, t.text)),
             app_border,
             app_ink: self.app_ink.unwrap_or(heading),
             app_fill_alone: self
@@ -383,6 +380,12 @@ mod tests {
     }
 
     #[test]
+    fn the_plain_title_fill_is_the_dark_slate() {
+        let colors = Palette::default().colors(true);
+        assert_eq!(colors.app_fill, rune::color::hex("#121d23").expect("a colour"));
+    }
+
+    #[test]
     fn the_empty_title_state_is_white_with_black_ink() {
         let colors = Palette::default().colors(true);
         assert_eq!(colors.app_fill_empty, Color::WHITE);
@@ -448,7 +451,8 @@ mod tests {
         assert_eq!(palette.heading, rune::color::hex("#becdd4"));
         assert!(palette.background.is_some_and(|c| c.a == 1.0));
         assert!(palette.clock_fill.is_some() && palette.clock_border.is_some());
-        assert!(palette.app_fill.is_some() && palette.app_border.is_some());
+        assert_eq!(palette.app_fill, rune::color::hex("#121d23"));
+        assert!(palette.app_border.is_some());
         assert!(palette.app_ink.is_some());
         assert!(palette.app_fill_alone.is_some() && palette.app_ink_alone.is_some());
         assert_eq!(palette.app_fill_empty, rune::color::hex("#ffffff"));
