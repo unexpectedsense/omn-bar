@@ -29,9 +29,9 @@ const TIME: TextStyle = TextStyle::new(18.3, 600.0)
     .tracking(0.7);
 /// The app whose window has the focus: italic, quieter than the time.
 const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY).italic();
-/// The empty workspace's greeting: Inter bold and upright, so it reads as a message rather than
-/// as an app name, which is the bar's mono face in italic.
-const HELLO: TextStyle = TextStyle::new(11.3, 700.0).family(Family::Named("Inter"));
+/// The empty workspace's greeting: Inter at a size up, black and upright, so it reads as a
+/// message rather than as an app name, which is the bar's mono face in italic.
+const HELLO: TextStyle = TextStyle::new(14.0, 900.0).family(Family::Named("Inter"));
 
 /// The pill's height, and the room each half keeps from its edge.
 pub const PILL_H: f32 = 26.0;
