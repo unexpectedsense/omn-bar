@@ -8,7 +8,7 @@
 //! as part of the same desktop.
 
 use rune::text::advance;
-use rune::{El, Family, TextStyle, row, text};
+use rune::{El, Family, Image, SurfaceFit, TextStyle, el, row, text};
 
 use crate::apps;
 use crate::palette;
@@ -41,6 +41,8 @@ const PILL_RADIUS: f32 = 6.0;
 const HALF_PX: f32 = 10.0;
 /// A little room above the title half's text, so the name sits a touch low in the pill.
 const APP_TOP_ROOM: f32 = 2.0;
+/// The room between a rule's icon and the name it introduces.
+const ICON_GAP: f32 = 5.0;
 /// The distance between the weekday and the day, and from the date to the pill.
 const DAY_GAP: f32 = 10.0;
 const DATE_ROOM: f32 = 12.0;
@@ -67,12 +69,14 @@ pub enum AppState {
 /// The group the centre region draws: `weekday` and `day` as the date, then the pill with `time`
 /// and the focused `app`. `state` picks the title half's face, and with it the fill, outline and
 /// ink the palette gives that state; an empty workspace shows [`HELLO`] instead of a name. The
-/// label carries whether its rule asked for the italic face.
+/// label carries whether its rule asked for the italic face, and `icon` is that rule's SVG, if
+/// it loaded: the half paints it in its ink before the name.
 pub fn group(
     weekday: &str,
     day: &str,
     time: &str,
     app: &apps::Label,
+    icon: Option<&Image>,
     state: AppState,
     colors: &palette::Colors,
 ) -> El {
@@ -122,15 +126,27 @@ pub fn group(
             if app.italic { APP.italic() } else { APP },
         ),
     };
-    let app_half = row()
+    let mut app_half = row()
         .h_full()
         .items_center()
+        .gap(ICON_GAP)
         .px(HALF_PX)
         .pt(APP_TOP_ROOM)
         .fill(app_fill)
         .corners([0.0, PILL_RADIUS, PILL_RADIUS, 0.0])
-        .border_sides([APP_BORDER_W; 4], app_border)
-        .child(text(label.to_owned()).font(font).color(app_ink));
+        .border_sides([APP_BORDER_W; 4], app_border);
+    // The icon is an alpha mask like the items', tinted with the half's ink. Its square is
+    // laid out even before the decode lands, so the name does not jump when it does.
+    if let Some(icon) = icon.filter(|_| state != AppState::Empty) {
+        let mut drawing = el().size(apps::ICON_SIZE, apps::ICON_SIZE);
+        if icon.is_ready() {
+            drawing = drawing
+                .pixels_fit(icon.pixels(), SurfaceFit::Fit)
+                .pixels_tint(app_ink);
+        }
+        app_half = app_half.child(drawing);
+    }
+    let app_half = app_half.child(text(label.to_owned()).font(font).color(app_ink));
     row()
         .h(PILL_H)
         .items_center()

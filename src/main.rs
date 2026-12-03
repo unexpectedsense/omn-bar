@@ -63,8 +63,8 @@
 //!
 //! The title's names come from `~/.config/omynix/apps/omn-bar/apps.jsonc` (or `$OMN_BAR_APPS`):
 //! an ordered list of globs over the window's `app_id`, the first match winning, each rule
-//! optionally asking for `italic`; an id with no rule is tidied into a readable name. See
-//! [`apps`].
+//! optionally asking for `italic` and an `icon` from the `icons/` folder beside the file; an id
+//! with no rule is tidied into a readable name. See [`apps`].
 //!
 //! The items each region draws beyond the bar's own content come from
 //! `~/.config/omynix/apps/omn-bar/items.jsonc` (or `$OMN_BAR_ITEMS`), also written on the first
@@ -157,6 +157,8 @@ struct Bar {
     palette: palette::Palette,
     /// The rules that translate window ids into title names, as `apps.jsonc` describes them.
     names: Arc<apps::Names>,
+    /// The rules' icons, decoded once per display in [`apps::Icons::load`].
+    icons: apps::Icons,
     /// The items each region draws, as `items.jsonc` describes them; shared across displays.
     specs: Arc<items::Specs>,
     /// The configured drawings, rasterized once per display in [`items::Items::load`].
@@ -183,6 +185,7 @@ fn init() -> Bar {
         clock: Clock::now(),
         palette: palette::Palette::default(),
         names: Arc::new(apps::Names::default()),
+        icons: apps::Icons::default(),
         specs: Arc::new(items::Specs::shipped()),
         items: items::Items::default(),
         hovered: None,
@@ -265,6 +268,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     // row keeps only the configured centre items.
     let focused = s.model.focused_window_on(s.output.as_deref());
     let app = s.names.label(focused.map_or("", |w| w.app_id.as_str()));
+    let icon = s.icons.get(app.icon.as_deref());
     // The title half's face follows this display's workspace: white when it holds no window,
     // the lone-app slate when the focused window is its only one, the ordinary raised half
     // otherwise. A display with no workspace reported keeps the ordinary face.
@@ -288,6 +292,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         &s.clock.day,
         &s.clock.time,
         &app,
+        icon,
         state,
         &colors,
     )
@@ -380,6 +385,7 @@ fn icon_button(
 /// to `items.jsonc` can rasterize the new drawings without a restart.
 fn items_setup(bar: &mut Bar, waker: Waker) {
     bar.items.load(waker.clone(), bar.scale, (*bar.specs).clone());
+    bar.icons.load(waker.clone(), bar.scale, &bar.names);
     bar.waker = Some(waker);
 }
 
@@ -558,6 +564,7 @@ fn main() {
                     clock: Clock::now(),
                     palette,
                     names: names.clone(),
+                    icons: apps::Icons::default(),
                     specs: specs.clone(),
                     items: items::Items::default(),
                     hovered: None,
@@ -719,12 +726,21 @@ fn reload_names(bars: &[OverlayHandle<Bar>]) {
             let next = Arc::new(next);
             for bar in bars {
                 let next = next.clone();
-                bar.update(move |s, _| s.names = next.clone());
+                bar.update(move |s, _| {
+                    s.names = next.clone();
+                    // The new rules may name new icons, so decode them before the next view.
+                    if let Some(waker) = s.waker.clone() {
+                        s.icons.load(waker, s.scale, &s.names);
+                    }
+                });
             }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             for bar in bars {
-                bar.update(|s, _| s.names = Arc::new(apps::Names::default()));
+                bar.update(|s, _| {
+                    s.names = Arc::new(apps::Names::default());
+                    s.icons = apps::Icons::default();
+                });
             }
         }
         Err(err) => eprintln!("omn-bar: {err}"),

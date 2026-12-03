@@ -71,7 +71,7 @@ Mod+Shift+ArrowUp { spawn "omn-bar" "toggle"; }
 
 ## Configuration
 
-Both files are read at start-up, written with defaults on the first run, and followed while the bar
+Every file is read at start-up, written with defaults on the first run, and followed while the bar
 runs. Deleting `items.jsonc` falls back to the three items compiled into the bar.
 
 ### Colours
@@ -103,16 +103,20 @@ theme and the bar follows without a rebuild.
 `~/.config/omynix/apps/omn-bar/apps.jsonc`, or `$OMN_BAR_APPS`. The pill's title goes through an
 ordered rule list: the first glob that matches the whole `app_id` wins, `*` stands for any run of
 characters, and matching ignores case. A rule sets the name, and `italic` opts that one into the
-italic face; every other name stays upright.
+italic face; every other name stays upright. `icon` names an SVG in the `icons/` folder beside
+this file, which the title half paints in its ink before the name.
 
 ```jsonc
 {
   "rules": [
-    { "match": "ai.opencode.desktop", "name": "Opencode Desktop" },
+    { "match": "ai.opencode.desktop", "name": "Opencode Desktop", "icon": "opencode" },
     { "match": "*firefox*", "name": "Firefox", "italic": true }
   ]
 }
 ```
+
+The icon is `icons/opencode.svg` beside `apps.jsonc` here; the `.svg` suffix is optional in the
+rule. A missing file prints one warning and the name shows alone.
 
 Put a specific rule before a general one, or the general one claims the id. Without a matching
 rule the name is derived from the id: a `.desktop` suffix, the domain-like segments and a generic
