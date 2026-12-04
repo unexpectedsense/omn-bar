@@ -97,17 +97,7 @@ const FIRST_RUN: &str = r##"{
   // black "Hello".
   "app_fill_empty": "#ffffff",
   "app_border_empty": "#ffffff",
-  "app_ink_empty": "#000000",
-
-  // The drawn battery at the far right. `battery` is its normal ink and falls back to base;
-  // `battery_warning` shows at 20% or less, `battery_critical` at 10% or less, and
-  // `battery_charging` while charging or plugged in healthy. `battery_bolt` is the bolt's ink
-  // and falls back to base, so it stays visible over both the filled and the empty body.
-  "battery": "#eff0f2",
-  "battery_warning": "#e5a000",
-  "battery_critical": "#f53c3c",
-  "battery_charging": "#26a65b",
-  "battery_bolt": "#eff0f2"
+  "app_ink_empty": "#000000"
 }
 "##;
 
@@ -128,11 +118,6 @@ const APP_BORDER_EMPTY: &str = "#ffffff";
 /// Black ink for the two light title states, so the name stays readable on their fills.
 const APP_INK_ALONE: &str = "#000000";
 const APP_INK_EMPTY: &str = "#000000";
-
-/// The battery's built-in warning, critical and charging inks, and the bolt's colour.
-const BATTERY_WARNING: &str = "#e5a000";
-const BATTERY_CRITICAL: &str = "#f53c3c";
-const BATTERY_CHARGING: &str = "#26a65b";
 
 /// The colours the file sets; a `None` keeps the theme's own.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -158,12 +143,6 @@ pub struct Palette {
     pub app_fill_empty: Option<Color>,
     pub app_border_empty: Option<Color>,
     pub app_ink_empty: Option<Color>,
-    /// The drawn battery: normal ink, warning, critical, charging, and the bolt.
-    pub battery: Option<Color>,
-    pub battery_warning: Option<Color>,
-    pub battery_critical: Option<Color>,
-    pub battery_charging: Option<Color>,
-    pub battery_bolt: Option<Color>,
 }
 
 /// The colours the view draws with: the file's values where it has them, the theme's where it
@@ -197,12 +176,6 @@ pub struct Colors {
     pub app_fill_empty: Color,
     pub app_border_empty: Color,
     pub app_ink_empty: Color,
-    /// The drawn battery: normal ink, warning, critical, charging, and the bolt.
-    pub battery: Color,
-    pub battery_warning: Color,
-    pub battery_critical: Color,
-    pub battery_charging: Color,
-    pub battery_bolt: Color,
 }
 
 impl Palette {
@@ -269,17 +242,6 @@ impl Palette {
             app_ink_empty: self
                 .app_ink_empty
                 .unwrap_or_else(|| hex_or(APP_INK_EMPTY, Color::BLACK)),
-            battery: self.battery.unwrap_or(base),
-            battery_warning: self
-                .battery_warning
-                .unwrap_or_else(|| hex_or(BATTERY_WARNING, t.text)),
-            battery_critical: self
-                .battery_critical
-                .unwrap_or_else(|| hex_or(BATTERY_CRITICAL, t.text)),
-            battery_charging: self
-                .battery_charging
-                .unwrap_or_else(|| hex_or(BATTERY_CHARGING, t.text)),
-            battery_bolt: self.battery_bolt.unwrap_or(base),
         }
     }
 }
@@ -399,11 +361,6 @@ fn from_json(text: &str) -> Result<(Palette, Vec<String>), String> {
     read("app_fill_empty", &mut palette.app_fill_empty);
     read("app_border_empty", &mut palette.app_border_empty);
     read("app_ink_empty", &mut palette.app_ink_empty);
-    read("battery", &mut palette.battery);
-    read("battery_warning", &mut palette.battery_warning);
-    read("battery_critical", &mut palette.battery_critical);
-    read("battery_charging", &mut palette.battery_charging);
-    read("battery_bolt", &mut palette.battery_bolt);
     Ok((palette, warnings))
 }
 
@@ -420,9 +377,7 @@ mod tests {
                 "clock_fill":"#1c1d1f","clock_border":"#909da3",
                 "app_fill":"#ffffff0d","app_border":"#909da3","app_ink":"#becdd4",
                 "app_fill_alone":"#909da3","app_border_alone":"#909da3","app_ink_alone":"#000000",
-                "app_fill_empty":"#ffffff","app_border_empty":"#909da3","app_ink_empty":"#000000",
-                "battery":"#112233","battery_warning":"#445566","battery_critical":"#778899",
-                "battery_charging":"#aabbcc","battery_bolt":"#ddeeff"
+                "app_fill_empty":"#ffffff","app_border_empty":"#909da3","app_ink_empty":"#000000"
             }"##,
         )
         .expect("valid JSON");
@@ -443,34 +398,16 @@ mod tests {
         assert_eq!(palette.app_fill_empty, Some(rune::color::hex("#ffffff").unwrap()));
         assert_eq!(palette.app_border_empty, Some(rune::color::hex("#909da3").unwrap()));
         assert_eq!(palette.app_ink_empty, Some(rune::color::hex("#000000").unwrap()));
-        assert_eq!(palette.battery, Some(rune::color::hex("#112233").unwrap()));
-        assert_eq!(palette.battery_warning, Some(rune::color::hex("#445566").unwrap()));
-        assert_eq!(palette.battery_critical, Some(rune::color::hex("#778899").unwrap()));
-        assert_eq!(palette.battery_charging, Some(rune::color::hex("#aabbcc").unwrap()));
-        assert_eq!(palette.battery_bolt, Some(rune::color::hex("#ddeeff").unwrap()));
     }
 
     #[test]
-    fn the_battery_colours_are_read_and_defaulted() {
+    fn an_old_file_with_battery_keys_still_loads() {
         let (palette, warnings) = from_json(
-            r##"{
-                "battery":"#112233","battery_warning":"#445566",
-                "battery_critical":"#778899","battery_charging":"#aabbcc",
-                "battery_bolt":"#ddeeff"
-            }"##,
+            r##"{"base":"#e6edf3","battery_charging":"#26a65b","battery_bolt":"#eff0f2"}"##,
         )
         .expect("valid JSON");
         assert!(warnings.is_empty());
-        let colors = palette.colors(true);
-        assert_eq!(colors.battery, rune::color::hex("#112233").unwrap());
-        assert_eq!(colors.battery_warning, rune::color::hex("#445566").unwrap());
-        assert_eq!(colors.battery_critical, rune::color::hex("#778899").unwrap());
-        assert_eq!(colors.battery_charging, rune::color::hex("#aabbcc").unwrap());
-        assert_eq!(colors.battery_bolt, rune::color::hex("#ddeeff").unwrap());
-
-        let defaults = Palette::default().colors(true);
-        assert_eq!(defaults.battery, defaults.base);
-        assert_eq!(defaults.battery_bolt, defaults.base);
+        assert_eq!(palette.base, rune::color::hex("#e6edf3"));
     }
 
     #[test]
@@ -574,10 +511,5 @@ mod tests {
         assert_eq!(palette.app_fill_empty, rune::color::hex("#ffffff"));
         assert_eq!(palette.app_border_empty, rune::color::hex("#ffffff"));
         assert_eq!(palette.app_ink_empty, rune::color::hex("#000000"));
-        assert_eq!(palette.battery, rune::color::hex("#eff0f2"));
-        assert_eq!(palette.battery_warning, rune::color::hex("#e5a000"));
-        assert_eq!(palette.battery_critical, rune::color::hex("#f53c3c"));
-        assert_eq!(palette.battery_charging, rune::color::hex("#26a65b"));
-        assert_eq!(palette.battery_bolt, rune::color::hex("#eff0f2"));
     }
 }
