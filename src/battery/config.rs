@@ -19,9 +19,6 @@
 //! It is read as JSONC through [`crate::jsonc::normalize`]. A missing key keeps its default, an
 //! unknown token warns and keeps the default, and the first run writes the documented file.
 
-// The loader is wired into `main` by the task that loads `battery.jsonc`; remove this then.
-#![allow(dead_code)]
-
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

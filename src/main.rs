@@ -169,6 +169,9 @@ struct Bar {
     hovered: Option<usize>,
     /// The system battery: the last reading and whether its tooltip is open.
     battery: battery::State,
+    /// The battery's signal settings: which tokens colour it and when it blinks, from
+    /// `battery.jsonc`.
+    battery_config: battery::config::Config,
     /// This display's device pixels per point, for rasterizing the drawings.
     scale: f32,
     /// The bar's width in points, as the display sees it: the centre group is placed from it.
@@ -194,6 +197,7 @@ fn init() -> Bar {
         items: items::Items::default(),
         hovered: None,
         battery: battery::State::default(),
+        battery_config: battery::config::Config::default(),
         scale: 1.0,
         width: 1280.0,
         waker: None,
@@ -337,7 +341,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
             battery::view(
                 reading,
                 &colors,
-                &battery::config::Config::default(),
+                &s.battery_config,
                 tint,
                 cx.is_reduced_motion(),
                 &t,
@@ -532,12 +536,16 @@ fn main() {
         std::process::exit(client_mode(&command));
     }
     let (palette, warnings) = palette::load();
+    let (battery_config, battery_warnings) = battery::config::load();
+    let battery_contrast = battery::config::contrast_warning(&battery_config, &palette);
     let (specs, items_warnings) = items_json::load();
     let (names, names_warnings) = apps::load();
     for warning in warnings
         .into_iter()
         .chain(items_warnings)
         .chain(names_warnings)
+        .chain(battery_warnings)
+        .chain(battery_contrast)
     {
         eprintln!("omn-bar: {warning}");
     }
@@ -591,6 +599,7 @@ fn main() {
                     items: items::Items::default(),
                     hovered: None,
                     battery: battery::State::default(),
+                    battery_config: battery_config.clone(),
                     scale: display.scale as f32,
                     width,
                     waker: None,
@@ -693,13 +702,19 @@ fn client_mode(name: &str) -> i32 {
 /// already on screen.
 fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
     let colours = palette::path();
+    let battery_path = battery::config::path();
     let items_path = items_json::path();
     let names_path = apps::path();
-    if colours.is_none() && items_path.is_none() && names_path.is_none() {
+    if colours.is_none()
+        && battery_path.is_none()
+        && items_path.is_none()
+        && names_path.is_none()
+    {
         return;
     }
     std::thread::spawn(move || {
         let mut last_colours = palette::stamp(colours.as_deref());
+        let mut last_battery = battery::config::stamp(battery_path.as_deref());
         let mut last_items = palette::stamp(items_path.as_deref());
         let mut last_names = palette::stamp(names_path.as_deref());
         loop {
@@ -708,6 +723,11 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
             if stamp != last_colours {
                 last_colours = stamp;
                 reload_colours(&bars);
+            }
+            let stamp = battery::config::stamp(battery_path.as_deref());
+            if stamp != last_battery {
+                last_battery = stamp;
+                reload_battery_config(&bars);
             }
             let stamp = palette::stamp(items_path.as_deref());
             if stamp != last_items {
@@ -730,6 +750,11 @@ fn reload_colours(bars: &[OverlayHandle<Bar>]) {
             for warning in warnings {
                 eprintln!("omn-bar: {warning}");
             }
+            if let Ok((config, _)) = battery::config::read()
+                && let Some(warning) = battery::config::contrast_warning(&config, &next)
+            {
+                eprintln!("omn-bar: {warning}");
+            }
             for bar in bars {
                 bar.update(move |s, _| s.palette = next);
             }
@@ -739,6 +764,34 @@ fn reload_colours(bars: &[OverlayHandle<Bar>]) {
             // again behind the user's back.
             for bar in bars {
                 bar.update(move |s, _| s.palette = palette::Palette::default());
+            }
+        }
+        Err(err) => eprintln!("omn-bar: {err}"),
+    }
+}
+
+/// Repaints every bar with the battery file's settings, or the defaults when the file is gone.
+fn reload_battery_config(bars: &[OverlayHandle<Bar>]) {
+    match battery::config::read() {
+        Ok((next, warnings)) => {
+            for warning in warnings {
+                eprintln!("omn-bar: {warning}");
+            }
+            let palette = palette::read()
+                .map(|(palette, _)| palette)
+                .unwrap_or_default();
+            if let Some(warning) = battery::config::contrast_warning(&next, &palette) {
+                eprintln!("omn-bar: {warning}");
+            }
+            for bar in bars {
+                let next = next.clone();
+                bar.update(move |s, _| s.battery_config = next.clone());
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            // Removed while running: fall back to the built-in settings without recreating it.
+            for bar in bars {
+                bar.update(move |s, _| s.battery_config = battery::config::Config::default());
             }
         }
         Err(err) => eprintln!("omn-bar: {err}"),
