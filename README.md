@@ -47,9 +47,12 @@ The bar's own items and the programs they launch (`niri`, `walker`, `omynix-menu
 ## Battery
 
 The battery sits at the far right and is drawn rather than set in a font: a rounded outline, a
-terminal, a fill proportional to the charge, and a bolt while charging (pulsing) or plugged in
-(static). A full battery is drawn complete and still. It appears only when the machine has a
-system battery.
+terminal, a fill proportional to the charge, and a bolt while the machine is connected. The
+outline, terminal and bolt stroke use the `ink` palette token at `ink_alpha`; the fill uses the
+`fill` token and stays solid. The bolt itself is a dark knockout filled with the bar's tint and
+outlined in the same ink, so it reads over both the fill and the empty body. `Charging` pulses
+it; `Plugged` and `Full` draw it still, with no fill motion at `Full`. It appears only when the
+machine has a system battery.
 
 It is read from `/sys/class/power_supply` every five seconds, off the frame loop. Supplies are
 classified by their `type`, never by a fixed `BAT0` or `AC` name, and peripherals whose `scope` is
@@ -57,17 +60,26 @@ classified by their `type`, never by a fixed `BAT0` or `AC` name, and peripheral
 charge, power is summed, and any charging battery marks the whole machine as charging. If
 `power_now` is missing, current times voltage stands in for it.
 
-The tooltip shows the power and the percentage (`5.0W↓ 85%`; the arrow points up while charging
-or plugged in). At 20% or less the drawing turns to the warning colour, and at 10% or less to the
-critical one. A watts-only update does not redraw a resting bar, but it does refresh an open
-tooltip.
+The tooltip shows the power and the percentage (`5.0W↓ 85%`); the arrow points down while
+discharging and up whenever the machine is connected. While discharging at or below a configured
+capacity the module blinks between that rule's opacity and 1.0. A lower threshold can blink
+faster and deeper, and the lowest matching threshold wins. Reduced motion holds the matching
+opacity instead of blinking. A watts-only update does not redraw a resting bar, but it does
+refresh an open tooltip.
 
-The module's snapshots live in `snapshots/`, and this regenerates them:
+The colours and the blink live in
+[`battery.jsonc`](#battery-signals), beside `colors.jsonc`.
+
+The module's snapshots live in `snapshots/`, and these regenerate them:
 
 ```sh
-for s in 85 15 5 charging plugged full; do
+for s in 85 charging plugged full; do
   cargo run -- --scene "battery-$s" --snap "snapshots/battery-$s.png" \
     --crop battery --scale 2 --at 0.5
+done
+for s in 15 5; do
+  cargo run -- --scene "battery-$s" --snap "snapshots/battery-$s.png" \
+    --crop battery --scale 2 --at 2.0
 done
 ```
 
@@ -123,9 +135,38 @@ the current mode, so the blur still shows through; an `#rrggbbaa` one keeps its 
 optional and falls back to `base`; the centre date and, unless `app_ink` overrides it, the window
 title draw with it. A missing key or a colour that does not parse keeps that part's built-in colour
 and prints one warning. A palette generator (matugen, pywal) can write the file from the desktop's
-theme and the bar follows without a rebuild. The battery adds five optional keys: `battery` (the
-normal ink, falling back to `base`), `battery_warning`, `battery_critical`, `battery_charging`,
-and `battery_bolt` (the bolt, also falling back to `base`).
+theme and the bar follows without a rebuild. The battery picks its colours by token name in
+[`battery.jsonc`](#battery-signals), not here.
+
+### Battery signals
+
+`~/.config/omynix/apps/omn-bar/battery.jsonc`, or `$OMN_BAR_BATTERY`. Its `ink` and `fill` name a
+palette key (`base`, `accent`, `variant` or `heading`); `ink` colours the outline, terminal and
+bolt stroke, scaled by `ink_alpha`, while `fill` colours the solid capacity fill. The `blink`
+rules apply only while discharging.
+
+```jsonc
+{
+  "ink": "base",
+  "fill": "accent",
+  "ink_alpha": 0.75,
+  "blink": [
+    { "at": 20, "period": 2.0, "opacity": 0.35 },
+    { "at": 10, "period": 1.0, "opacity": 0.18 }
+  ]
+}
+```
+
+Tokens ignore case, and an unknown one warns and keeps that field's default. `ink_alpha` is
+clamped to `0.1..=1.0`, a blink `period` to `0.3..=60` seconds and its `opacity` to `0..=1`; an
+invalid blink entry is skipped with a warning. At or below a rule's `at`, the module loops
+between its `opacity` and 1.0 every `period` seconds; the lowest matching threshold wins, and
+equal thresholds keep the first listed. An empty `blink` list turns the blink off. Reduced
+motion holds that opacity instead of blinking. If `ink` and `fill` resolve to the same colour in
+either theme, the bar warns once that the bolt may vanish over the fill but still uses the file.
+The file is reloaded while the bar runs; deleting it falls back to the defaults without writing
+it again. Old `colors.jsonc` files with `battery`, `battery_warning`, `battery_critical`,
+`battery_charging` or `battery_bolt` still load, and those keys are ignored.
 
 ### App names
 
