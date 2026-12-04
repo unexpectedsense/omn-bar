@@ -2,9 +2,10 @@
 //!
 //! Workspaces come from `niri msg --json event-stream` and are clickable, the bar's left corner
 //! holds the desktop menu and Walker (`omynix-menu` and `walker`) beside them, the middle shows
-//! the date and a pill with the local time and the focused app, and the wall clock is on the
-//! right. Nothing polls: niri's events wake the bar through its `OverlayHandle`, and the clock
-//! wakes itself at the next minute.
+//! the date and a pill with the local time and the focused app, and the wall clock and the
+//! battery are on the right. Apart from the battery's own five-second reader, nothing polls:
+//! niri's events wake the bar through its `OverlayHandle`, and the clock wakes itself at the next
+//! minute.
 //!
 //! Wayland: one `wlr-layer-shell` overlay per display, anchored to the top edge, taking clicks
 //! only where a workspace line or an icon is (`.hit()`), never keyboard focus. The bar is flush
@@ -94,6 +95,7 @@ use rune::{
 };
 
 mod apps;
+mod battery;
 mod center;
 mod control;
 mod items;
@@ -165,6 +167,11 @@ struct Bar {
     items: items::Items,
     /// Which item the pointer is over, so its tint turns to `accent` on the next view.
     hovered: Option<usize>,
+    /// The system battery: the last reading and whether its tooltip is open.
+    battery: battery::State,
+    /// The battery's signal settings: which tokens colour it and when it blinks, from
+    /// `battery.jsonc`.
+    battery_config: battery::config::Config,
     /// This display's device pixels per point, for rasterizing the drawings.
     scale: f32,
     /// The bar's width in points, as the display sees it: the centre group is placed from it.
@@ -189,6 +196,8 @@ fn init() -> Bar {
         specs: Arc::new(items::Specs::shipped()),
         items: items::Items::default(),
         hovered: None,
+        battery: battery::State::default(),
+        battery_config: battery::config::Config::default(),
         scale: 1.0,
         width: 1280.0,
         waker: None,
@@ -325,6 +334,21 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 .font(type_::LABEL)
                 .color(colors.variant),
         );
+    // Future right-block modules go before the battery, so the battery stays flush with the
+    // right edge. A machine with no battery draws no module at all.
+    let right = match s.battery.reading {
+        Some(reading) => right.child(
+            battery::view(
+                reading,
+                &colors,
+                &s.battery_config,
+                cx.is_reduced_motion(),
+                &t,
+            )
+            .on_hover_change(|s: &mut Bar, inside, _tx| s.battery.hovered = inside),
+        ),
+        None => right,
+    };
 
     // The whole bar fades and lifts as one block when it hides or shows. The tooltip tail below
     // rides along, invisible, and the glass fades with the tint (a fully transparent material is
@@ -507,16 +531,20 @@ fn poll(s: &mut Bar, _t: f64, tx: &mut Tx) -> bool {
 }
 
 fn main() {
-    if let Some(command) = std::env::args().nth(1) {
+    if let Some(command) = std::env::args().nth(1).filter(|arg| !arg.starts_with('-')) {
         std::process::exit(client_mode(&command));
     }
     let (palette, warnings) = palette::load();
+    let (battery_config, battery_warnings) = battery::config::load();
+    let battery_contrast = battery::config::contrast_warning(&battery_config, &palette);
     let (specs, items_warnings) = items_json::load();
     let (names, names_warnings) = apps::load();
     for warning in warnings
         .into_iter()
         .chain(items_warnings)
         .chain(names_warnings)
+        .chain(battery_warnings)
+        .chain(battery_contrast)
     {
         eprintln!("omn-bar: {warning}");
     }
@@ -526,6 +554,7 @@ fn main() {
         let model = Arc::new(niri::Model::default());
         let mut app = App::new(AppSpec {
             poll: Some(poll),
+            scenes: BATTERY_SCENES,
             ..AppSpec::new("omn-bar", (1280.0, WINDOW_H), init, view)
         })
         .windowless();
@@ -568,6 +597,8 @@ fn main() {
                     specs: specs.clone(),
                     items: items::Items::default(),
                     hovered: None,
+                    battery: battery::State::default(),
+                    battery_config: battery_config.clone(),
                     scale: display.scale as f32,
                     width,
                     waker: None,
@@ -577,6 +608,12 @@ fn main() {
             );
             handle.show();
             bars.push(handle);
+        }
+        // One reader for the whole process: the battery changes every five seconds, off the
+        // frame loop. A headless snapshot, or a `--scene` even outside one, keeps the state the
+        // scene set.
+        if starts_battery_provider(rune::is_headless(), std::env::args()) {
+            battery::watch(bars.clone());
         }
         // One socket for every display: the binding hides and shows all of them together. Showing
         // remaps the surfaces at once and animates them back in; hiding fades first and unmaps only
@@ -664,13 +701,19 @@ fn client_mode(name: &str) -> i32 {
 /// already on screen.
 fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
     let colours = palette::path();
+    let battery_path = battery::config::path();
     let items_path = items_json::path();
     let names_path = apps::path();
-    if colours.is_none() && items_path.is_none() && names_path.is_none() {
+    if colours.is_none()
+        && battery_path.is_none()
+        && items_path.is_none()
+        && names_path.is_none()
+    {
         return;
     }
     std::thread::spawn(move || {
         let mut last_colours = palette::stamp(colours.as_deref());
+        let mut last_battery = battery::config::stamp(battery_path.as_deref());
         let mut last_items = palette::stamp(items_path.as_deref());
         let mut last_names = palette::stamp(names_path.as_deref());
         loop {
@@ -679,6 +722,11 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
             if stamp != last_colours {
                 last_colours = stamp;
                 reload_colours(&bars);
+            }
+            let stamp = battery::config::stamp(battery_path.as_deref());
+            if stamp != last_battery {
+                last_battery = stamp;
+                reload_battery_config(&bars);
             }
             let stamp = palette::stamp(items_path.as_deref());
             if stamp != last_items {
@@ -701,6 +749,11 @@ fn reload_colours(bars: &[OverlayHandle<Bar>]) {
             for warning in warnings {
                 eprintln!("omn-bar: {warning}");
             }
+            if let Ok((config, _)) = battery::config::read()
+                && let Some(warning) = battery::config::contrast_warning(&config, &next)
+            {
+                eprintln!("omn-bar: {warning}");
+            }
             for bar in bars {
                 bar.update(move |s, _| s.palette = next);
             }
@@ -710,6 +763,34 @@ fn reload_colours(bars: &[OverlayHandle<Bar>]) {
             // again behind the user's back.
             for bar in bars {
                 bar.update(move |s, _| s.palette = palette::Palette::default());
+            }
+        }
+        Err(err) => eprintln!("omn-bar: {err}"),
+    }
+}
+
+/// Repaints every bar with the battery file's settings, or the defaults when the file is gone.
+fn reload_battery_config(bars: &[OverlayHandle<Bar>]) {
+    match battery::config::read() {
+        Ok((next, warnings)) => {
+            for warning in warnings {
+                eprintln!("omn-bar: {warning}");
+            }
+            let palette = palette::read()
+                .map(|(palette, _)| palette)
+                .unwrap_or_default();
+            if let Some(warning) = battery::config::contrast_warning(&next, &palette) {
+                eprintln!("omn-bar: {warning}");
+            }
+            for bar in bars {
+                let next = next.clone();
+                bar.update(move |s, _| s.battery_config = next.clone());
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            // Removed while running: fall back to the built-in settings without recreating it.
+            for bar in bars {
+                bar.update(move |s, _| s.battery_config = battery::config::Config::default());
             }
         }
         Err(err) => eprintln!("omn-bar: {err}"),
@@ -781,6 +862,12 @@ fn target(display: &Display) -> DisplayTarget {
         Some(id) => DisplayTarget::Id(id.clone()),
         None => DisplayTarget::Primary,
     }
+}
+
+/// Whether this process owns the battery reader. A headless snapshot, or a `--scene` that pins
+/// the state even without one, must keep the scene it was given.
+fn starts_battery_provider(headless: bool, args: impl IntoIterator<Item = String>) -> bool {
+    !headless && !args.into_iter().any(|arg| arg == "--scene")
 }
 
 fn epoch_ms() -> i64 {
@@ -856,6 +943,65 @@ fn weekday(local: &LocalTime) -> i64 {
     (era * 146_097 + doe - 719_468 + 4).rem_euclid(7)
 }
 
+fn scene_battery_85(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 85,
+        status: battery::Status::Discharging,
+        power: 6.2,
+    });
+}
+
+fn scene_battery_15(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 15,
+        status: battery::Status::Discharging,
+        power: 5.4,
+    });
+}
+
+fn scene_battery_5(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 5,
+        status: battery::Status::Discharging,
+        power: 4.8,
+    });
+}
+
+fn scene_battery_charging(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 42,
+        status: battery::Status::Charging,
+        power: 18.4,
+    });
+}
+
+fn scene_battery_plugged(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 80,
+        status: battery::Status::Plugged,
+        power: 0.0,
+    });
+}
+
+fn scene_battery_full(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 100,
+        status: battery::Status::Full,
+        power: 0.0,
+    });
+}
+
+/// The headless states `--scene battery-*` renders; `--crop battery` keeps the module alone.
+#[allow(clippy::type_complexity)]
+const BATTERY_SCENES: &[(&str, fn(&mut Bar))] = &[
+    ("battery-85", scene_battery_85),
+    ("battery-15", scene_battery_15),
+    ("battery-5", scene_battery_5),
+    ("battery-charging", scene_battery_charging),
+    ("battery-plugged", scene_battery_plugged),
+    ("battery-full", scene_battery_full),
+];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -868,6 +1014,18 @@ mod tests {
         assert_eq!(clock.date, "Tue 1 Dec");
         assert_eq!(clock.weekday, "Tuesday");
         assert_eq!(clock.day, "01");
+    }
+
+    #[test]
+    fn a_scene_keeps_its_own_battery_state() {
+        let no_args = || std::iter::empty::<String>();
+        assert!(starts_battery_provider(false, no_args()));
+        assert!(!starts_battery_provider(true, no_args()));
+        assert!(!starts_battery_provider(false, ["--scene".to_owned()]));
+        assert!(!starts_battery_provider(
+            false,
+            ["--scene".to_owned(), "battery-85".to_owned()]
+        ));
     }
 
     #[test]
