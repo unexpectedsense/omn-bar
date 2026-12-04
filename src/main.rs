@@ -334,8 +334,15 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     // right edge. A machine with no battery draws no module at all.
     let right = match s.battery.reading {
         Some(reading) => right.child(
-            battery::view(reading, &colors, &t)
-                .on_hover_change(|s: &mut Bar, inside, _tx| s.battery.hovered = inside),
+            battery::view(
+                reading,
+                &colors,
+                &battery::config::Config::default(),
+                tint,
+                cx.is_reduced_motion(),
+                &t,
+            )
+            .on_hover_change(|s: &mut Bar, inside, _tx| s.battery.hovered = inside),
         ),
         None => right,
     };

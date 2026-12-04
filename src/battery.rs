@@ -8,16 +8,11 @@
 use std::path::{Path, PathBuf};
 
 use rune::tok;
-use rune::{Color, El, LoopSpec, OverlayHandle, Shape, Spring, canvas, el, row};
+use rune::{Color, El, LineCap, LoopSpec, OverlayHandle, Shape, Spring, canvas, el, row};
 
 use crate::palette;
 
 pub mod config;
-
-/// At or below this capacity the battery draws in the warning colour.
-pub const WARNING_AT: u8 = 20;
-/// At or below this capacity the battery draws in the critical colour.
-pub const CRITICAL_AT: u8 = 10;
 
 /// What the battery reports it is doing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -223,6 +218,11 @@ pub fn repaints(old: Option<Reading>, new: Option<Reading>) -> bool {
     }
 }
 
+/// [`repaints`], plus a repaint whenever the tooltip is open so its watts stay current.
+fn repaints_or_hovered(old: Option<Reading>, new: Option<Reading>, hovered: bool) -> bool {
+    repaints(old, new) || (hovered && old != new)
+}
+
 /// Reads the battery every [`POLL`] and publishes it to every bar. Watts alone repaint only
 /// while the pointer is over the module, so the open tooltip stays fresh without waking a
 /// resting bar.
@@ -233,7 +233,7 @@ pub fn watch(bars: Vec<OverlayHandle<crate::Bar>>) {
             bar.update_if(move |s, _| {
                 let old = s.battery.reading;
                 s.battery.reading = next;
-                repaints(old, next) || s.battery.hovered
+                repaints_or_hovered(old, next, s.battery.hovered)
             });
         }
         std::thread::sleep(POLL);
@@ -250,15 +250,57 @@ pub fn tooltip(reading: Reading) -> String {
     format!("{:.1}W{} {}%", reading.power, arrow, reading.capacity)
 }
 
-/// The colour the body and its fill take for this reading.
-pub fn ink(reading: Reading, colors: &palette::Colors) -> Color {
-    match reading.status {
-        Status::Charging => colors.battery_charging,
-        Status::Full => colors.battery,
-        _ if reading.capacity <= CRITICAL_AT => colors.battery_critical,
-        _ if reading.capacity <= WARNING_AT => colors.battery_warning,
-        Status::Plugged => colors.battery_charging,
-        Status::Discharging => colors.battery,
+/// The colour of the outline, the terminal and the bolt stroke: the configured token scaled by
+/// `ink_alpha`.
+pub fn ink(config: &config::Config, colors: &palette::Colors) -> Color {
+    let color = config.ink.color(colors);
+    color.alpha((color.a * config.ink_alpha).clamp(0.0, 1.0))
+}
+
+/// The colour of the capacity fill: the configured token, always solid.
+pub fn fill(config: &config::Config, colors: &palette::Colors) -> Color {
+    config.fill.color(colors).alpha(1.0)
+}
+
+/// Whether the bolt is absent, present and still, or present and pulsing.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BoltStyle {
+    Hidden,
+    Still,
+    Pulse,
+}
+
+/// The bolt marks a connection: it pulses while charging and holds still when plugged or full.
+fn bolt_style(status: Status) -> BoltStyle {
+    match status {
+        Status::Discharging => BoltStyle::Hidden,
+        Status::Charging => BoltStyle::Pulse,
+        Status::Plugged | Status::Full => BoltStyle::Still,
+    }
+}
+
+/// How the battery blinks while discharging.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum BlinkEffect {
+    None,
+    /// Reduced motion: hold the rule's dim point instead of blinking.
+    Static(f32),
+    /// Loop between `low` opacity and 1.0, `period` seconds per cycle.
+    Loop { period: f32, low: f32 },
+}
+
+/// The blink the reading asks for: only while discharging, and only at or below a rule's `at`.
+fn blink_effect(reading: Reading, config: &config::Config, reduced_motion: bool) -> BlinkEffect {
+    if reading.status != Status::Discharging {
+        return BlinkEffect::None;
+    }
+    let Some(rule) = config::blink_rule(reading.capacity, config) else {
+        return BlinkEffect::None;
+    };
+    if reduced_motion {
+        BlinkEffect::Static(rule.opacity)
+    } else {
+        BlinkEffect::Loop { period: rule.period, low: rule.opacity }
     }
 }
 
@@ -296,11 +338,22 @@ const BOLT: [[f32; 2]; 6] = [
     [0.88, 0.38],
     [0.58, 0.38],
 ];
+/// The bolt's ink outline.
+const BOLT_STROKE: f32 = 0.7;
 
 /// The drawn battery: a body with a proportional, animated fill, a terminal, and a bolt while
-/// charging or plugged. `Full` sits complete and still.
-pub fn view(reading: Reading, colors: &palette::Colors, t: &tok::Theme) -> El {
-    let ink = ink(reading, colors);
+/// connected. `Charging` pulses the bolt; `Plugged` and `Full` hold it still. While discharging,
+/// the module blinks below the configured capacity.
+pub fn view(
+    reading: Reading,
+    colors: &palette::Colors,
+    config: &config::Config,
+    tint: Color,
+    reduced_motion: bool,
+    t: &tok::Theme,
+) -> El {
+    let ink = ink(config, colors);
+    let fill_color = fill(config, colors);
     let motion = if reading.status == Status::Full {
         Spring::NONE
     } else {
@@ -312,7 +365,7 @@ pub fn view(reading: Reading, colors: &palette::Colors, t: &tok::Theme) -> El {
         .w(inner_w * fraction(reading))
         .h_full()
         .radius(1.1)
-        .fill(ink)
+        .fill(fill_color)
         .motion(motion);
     let interior = row()
         .absolute(BORDER + GAP, BORDER + GAP)
@@ -325,12 +378,15 @@ pub fn view(reading: Reading, colors: &palette::Colors, t: &tok::Theme) -> El {
         .border(BORDER, ink)
         .motion(motion)
         .child(interior);
-    if matches!(reading.status, Status::Charging | Status::Plugged) {
+    if bolt_style(reading.status) != BoltStyle::Hidden {
         let points: Vec<[f32; 2]> = BOLT.iter().map(|[x, y]| [x * BOLT_W, y * BOLT_H]).collect();
-        let mut bolt = canvas(Shape::new().fill(points, colors.battery_bolt))
+        let shape = Shape::new()
+            .fill(points.clone(), tint)
+            .stroke_with(points, true, BOLT_STROKE, LineCap::Round, ink);
+        let mut bolt = canvas(shape)
             .size(BOLT_W, BOLT_H)
             .absolute((BODY_W - BOLT_W) / 2.0, (BODY_H - BOLT_H) / 2.0);
-        if reading.status == Status::Charging {
+        if bolt_style(reading.status) == BoltStyle::Pulse {
             bolt = bolt.looping(LoopSpec::opacity(1.6, 0.0, 0.65, 1.0));
         }
         body = body.child(bolt);
@@ -341,7 +397,7 @@ pub fn view(reading: Reading, colors: &palette::Colors, t: &tok::Theme) -> El {
         .radius(1.0)
         .fill(ink)
         .motion(motion);
-    row()
+    let mut module = row()
         .key("battery")
         .role("image")
         .label(label(reading))
@@ -352,7 +408,15 @@ pub fn view(reading: Reading, colors: &palette::Colors, t: &tok::Theme) -> El {
         .hit()
         .help(tooltip(reading))
         .child(body)
-        .child(nub)
+        .child(nub);
+    module = match blink_effect(reading, config, reduced_motion) {
+        BlinkEffect::None => module,
+        BlinkEffect::Static(opacity) => module.opacity(opacity),
+        BlinkEffect::Loop { period, low } => {
+            module.looping(LoopSpec::opacity(period as f64, 0.0, low, 1.0))
+        }
+    };
+    module
 }
 
 /// The accessible label, spoken instead of the drawing.
@@ -563,24 +627,64 @@ mod tests {
     }
 
     #[test]
-    fn warning_and_critical_override_the_normal_ink() {
-        use crate::palette::Palette;
-
-        let colors = Palette::default().colors(true);
-        let reading = |capacity, status| Reading { capacity, status, power: 1.0 };
-        assert_eq!(ink(reading(21, Status::Discharging), &colors), colors.battery);
-        assert_eq!(ink(reading(20, Status::Discharging), &colors), colors.battery_warning);
-        assert_eq!(ink(reading(11, Status::Discharging), &colors), colors.battery_warning);
-        assert_eq!(ink(reading(10, Status::Discharging), &colors), colors.battery_critical);
-        assert_eq!(ink(reading(5, Status::Charging), &colors), colors.battery_charging);
-        assert_eq!(ink(reading(80, Status::Plugged), &colors), colors.battery_charging);
-        assert_eq!(ink(reading(20, Status::Plugged), &colors), colors.battery_warning);
-        assert_eq!(ink(reading(100, Status::Full), &colors), colors.battery);
-    }
-
-    #[test]
     fn a_full_battery_is_drawn_completely() {
         assert_eq!(fraction(Reading { capacity: 98, status: Status::Full, power: 0.0 }), 1.0);
         assert_eq!(fraction(Reading { capacity: 85, status: Status::Discharging, power: 1.0 }), 0.85);
+    }
+
+    #[test]
+    fn ink_uses_the_configured_token_and_alpha_and_the_fill_is_solid() {
+        let palette = palette::Palette {
+            base: Some(Color::WHITE.alpha(0.5)),
+            accent: Some(Color::BLACK.alpha(0.25)),
+            ..palette::Palette::default()
+        };
+        let colors = palette.colors(true);
+        let config = config::Config {
+            ink: config::Token::Base,
+            fill: config::Token::Accent,
+            ink_alpha: 0.4,
+            ..config::Config::default()
+        };
+        assert!((ink(&config, &colors).a - 0.2).abs() < 1e-6);
+        assert_eq!(fill(&config, &colors).a, 1.0);
+    }
+
+    #[test]
+    fn the_bolt_shows_for_every_connected_status() {
+        assert_eq!(bolt_style(Status::Discharging), BoltStyle::Hidden);
+        assert_eq!(bolt_style(Status::Charging), BoltStyle::Pulse);
+        assert_eq!(bolt_style(Status::Plugged), BoltStyle::Still);
+        assert_eq!(bolt_style(Status::Full), BoltStyle::Still);
+    }
+
+    #[test]
+    fn only_a_discharging_battery_blinks_and_reduced_motion_holds_the_dim() {
+        let config = config::Config::default();
+        let at = |capacity, status| Reading { capacity, status, power: 1.0 };
+        assert_eq!(blink_effect(at(21, Status::Discharging), &config, false), BlinkEffect::None);
+        assert_eq!(
+            blink_effect(at(20, Status::Discharging), &config, false),
+            BlinkEffect::Loop { period: 2.0, low: 0.35 }
+        );
+        assert_eq!(
+            blink_effect(at(10, Status::Discharging), &config, false),
+            BlinkEffect::Loop { period: 1.0, low: 0.18 }
+        );
+        assert_eq!(blink_effect(at(5, Status::Charging), &config, false), BlinkEffect::None);
+        assert_eq!(blink_effect(at(5, Status::Full), &config, false), BlinkEffect::None);
+        assert_eq!(
+            blink_effect(at(10, Status::Discharging), &config, true),
+            BlinkEffect::Static(0.18)
+        );
+    }
+
+    #[test]
+    fn a_watt_change_refreshes_an_open_tooltip_only() {
+        let first = Reading { capacity: 50, status: Status::Discharging, power: 4.0 };
+        let second = Reading { power: 7.5, ..first };
+        assert!(!repaints_or_hovered(Some(first), Some(second), false));
+        assert!(repaints_or_hovered(Some(first), Some(second), true));
+        assert!(!repaints_or_hovered(None, None, true));
     }
 }

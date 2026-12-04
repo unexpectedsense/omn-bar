@@ -451,11 +451,13 @@ mod tests {
 
     #[test]
     fn each_token_resolves_to_its_palette_colour() {
-        let mut palette = Palette::default();
-        palette.base = Some(Color::WHITE);
-        palette.accent = Some(Color::BLACK);
-        palette.variant = Some(Color::WHITE.alpha(0.5));
-        palette.heading = Some(Color::BLACK.alpha(0.5));
+        let palette = Palette {
+            base: Some(Color::WHITE),
+            accent: Some(Color::BLACK),
+            variant: Some(Color::WHITE.alpha(0.5)),
+            heading: Some(Color::BLACK.alpha(0.5)),
+            ..Palette::default()
+        };
         let colors = palette.colors(true);
         assert_eq!(Token::Base.color(&colors), colors.base);
         assert_eq!(Token::Accent.color(&colors), colors.accent);
@@ -465,19 +467,22 @@ mod tests {
 
     #[test]
     fn contrast_compares_resolved_colours_in_both_themes() {
-        let mut palette = Palette::default();
-        palette.base = Some(Color::WHITE);
+        let palette = Palette { base: Some(Color::WHITE), ..Palette::default() };
         let heading = Config { ink: Token::Base, fill: Token::Heading, ..Config::default() };
         assert!(contrast_warning(&heading, &palette).is_some(), "heading falls back to base");
 
-        let mut palette = Palette::default();
-        palette.base = Some(Color::WHITE);
-        palette.accent = Some(Color::WHITE);
+        let palette = Palette {
+            base: Some(Color::WHITE),
+            accent: Some(Color::WHITE),
+            ..Palette::default()
+        };
         assert!(contrast_warning(&Config::default(), &palette).is_some());
 
-        let mut palette = Palette::default();
-        palette.base = Some(Color::WHITE);
-        palette.accent = Some(Color::BLACK);
+        let palette = Palette {
+            base: Some(Color::WHITE),
+            accent: Some(Color::BLACK),
+            ..Palette::default()
+        };
         assert!(contrast_warning(&Config::default(), &palette).is_none());
     }
 
