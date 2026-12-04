@@ -274,7 +274,7 @@ pub fn view(reading: Reading, colors: &palette::Colors, t: &tok::Theme) -> El {
         .fill(ink)
         .motion(motion);
     let interior = row()
-        .absolute(GAP, GAP)
+        .absolute(BORDER + GAP, BORDER + GAP)
         .size(inner_w, inner_h)
         .clip_rounded(1.25)
         .child(fill);
