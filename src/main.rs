@@ -94,6 +94,7 @@ use rune::{
 };
 
 mod apps;
+mod battery;
 mod center;
 mod control;
 mod items;
