@@ -157,6 +157,26 @@ fn read_int(path: &Path, name: &str) -> Option<i64> {
     read_text(path, name)?.parse().ok()
 }
 
+/// How often the provider reads the battery.
+pub const POLL: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The bar's battery state: the last reading and whether its tooltip is open.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct State {
+    pub reading: Option<Reading>,
+    pub hovered: bool,
+}
+
+/// Whether a new reading changes what the view draws. Watts alone do not: the tooltip is the
+/// only thing that shows them, and it is repainted directly while hovered instead.
+pub fn repaints(old: Option<Reading>, new: Option<Reading>) -> bool {
+    match (old, new) {
+        (None, None) => false,
+        (Some(a), Some(b)) => a.capacity != b.capacity || a.status != b.status,
+        _ => true,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -274,5 +294,27 @@ mod tests {
         ]);
         assert_eq!(read_from(&root).expect("a battery").status, Status::Discharging);
         drop(std::fs::remove_dir_all(root));
+    }
+
+    #[test]
+    fn a_watt_change_alone_does_not_repaint() {
+        let first = Reading { capacity: 50, status: Status::Discharging, power: 4.0 };
+        let second = Reading { power: 7.5, ..first };
+        assert!(!repaints(Some(first), Some(second)));
+    }
+
+    #[test]
+    fn capacity_or_status_changes_repaint() {
+        let first = Reading { capacity: 50, status: Status::Discharging, power: 4.0 };
+        assert!(repaints(Some(first), Some(Reading { capacity: 49, ..first })));
+        assert!(repaints(Some(first), Some(Reading { status: Status::Charging, ..first })));
+    }
+
+    #[test]
+    fn a_battery_appearing_or_leaving_repaints() {
+        let reading = Reading { capacity: 50, status: Status::Discharging, power: 4.0 };
+        assert!(repaints(None, Some(reading)));
+        assert!(repaints(Some(reading), None));
+        assert!(!repaints(None, None));
     }
 }
