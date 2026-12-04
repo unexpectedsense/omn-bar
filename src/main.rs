@@ -166,6 +166,8 @@ struct Bar {
     items: items::Items,
     /// Which item the pointer is over, so its tint turns to `accent` on the next view.
     hovered: Option<usize>,
+    /// The system battery: the last reading and whether its tooltip is open.
+    battery: battery::State,
     /// This display's device pixels per point, for rasterizing the drawings.
     scale: f32,
     /// The bar's width in points, as the display sees it: the centre group is placed from it.
@@ -190,6 +192,7 @@ fn init() -> Bar {
         specs: Arc::new(items::Specs::shipped()),
         items: items::Items::default(),
         hovered: None,
+        battery: battery::State::default(),
         scale: 1.0,
         width: 1280.0,
         waker: None,
@@ -326,6 +329,15 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 .font(type_::LABEL)
                 .color(colors.variant),
         );
+    // Future right-block modules go before the battery, so the battery stays flush with the
+    // right edge. A machine with no battery draws no module at all.
+    let right = match s.battery.reading {
+        Some(reading) => right.child(
+            battery::view(reading, &colors, &t)
+                .on_hover_change(|s: &mut Bar, inside, _tx| s.battery.hovered = inside),
+        ),
+        None => right,
+    };
 
     // The whole bar fades and lifts as one block when it hides or shows. The tooltip tail below
     // rides along, invisible, and the glass fades with the tint (a fully transparent material is
@@ -508,7 +520,7 @@ fn poll(s: &mut Bar, _t: f64, tx: &mut Tx) -> bool {
 }
 
 fn main() {
-    if let Some(command) = std::env::args().nth(1) {
+    if let Some(command) = std::env::args().nth(1).filter(|arg| !arg.starts_with('-')) {
         std::process::exit(client_mode(&command));
     }
     let (palette, warnings) = palette::load();
@@ -527,6 +539,7 @@ fn main() {
         let model = Arc::new(niri::Model::default());
         let mut app = App::new(AppSpec {
             poll: Some(poll),
+            scenes: BATTERY_SCENES,
             ..AppSpec::new("omn-bar", (1280.0, WINDOW_H), init, view)
         })
         .windowless();
@@ -569,6 +582,7 @@ fn main() {
                     specs: specs.clone(),
                     items: items::Items::default(),
                     hovered: None,
+                    battery: battery::State::default(),
                     scale: display.scale as f32,
                     width,
                     waker: None,
@@ -578,6 +592,11 @@ fn main() {
             );
             handle.show();
             bars.push(handle);
+        }
+        // One reader for the whole process: the battery changes every five seconds, off the
+        // frame loop. A headless scene or snapshot keeps the state the scene set.
+        if !rune::is_headless() {
+            battery::watch(bars.clone());
         }
         // One socket for every display: the binding hides and shows all of them together. Showing
         // remaps the surfaces at once and animates them back in; hiding fades first and unmaps only
@@ -856,6 +875,64 @@ fn weekday(local: &LocalTime) -> i64 {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     (era * 146_097 + doe - 719_468 + 4).rem_euclid(7)
 }
+
+fn scene_battery_85(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 85,
+        status: battery::Status::Discharging,
+        power: 6.2,
+    });
+}
+
+fn scene_battery_15(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 15,
+        status: battery::Status::Discharging,
+        power: 5.4,
+    });
+}
+
+fn scene_battery_5(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 5,
+        status: battery::Status::Discharging,
+        power: 4.8,
+    });
+}
+
+fn scene_battery_charging(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 42,
+        status: battery::Status::Charging,
+        power: 18.4,
+    });
+}
+
+fn scene_battery_plugged(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 80,
+        status: battery::Status::Plugged,
+        power: 0.0,
+    });
+}
+
+fn scene_battery_full(s: &mut Bar) {
+    s.battery.reading = Some(battery::Reading {
+        capacity: 100,
+        status: battery::Status::Full,
+        power: 0.0,
+    });
+}
+
+/// The headless states `--scene battery-*` renders; `--crop battery` keeps the module alone.
+const BATTERY_SCENES: &[(&str, fn(&mut Bar))] = &[
+    ("battery-85", scene_battery_85),
+    ("battery-15", scene_battery_15),
+    ("battery-5", scene_battery_5),
+    ("battery-charging", scene_battery_charging),
+    ("battery-plugged", scene_battery_plugged),
+    ("battery-full", scene_battery_full),
+];
 
 #[cfg(test)]
 mod tests {

@@ -102,12 +102,12 @@ const FIRST_RUN: &str = r##"{
   // The drawn battery at the far right. `battery` is its normal ink and falls back to base;
   // `battery_warning` shows at 20% or less, `battery_critical` at 10% or less, and
   // `battery_charging` while charging or plugged in healthy. `battery_bolt` is the bolt's ink
-  // and falls back to clock_fill.
+  // and falls back to base, so it stays visible over both the filled and the empty body.
   "battery": "#eff0f2",
   "battery_warning": "#e5a000",
   "battery_critical": "#f53c3c",
   "battery_charging": "#26a65b",
-  "battery_bolt": "#1c1d1f"
+  "battery_bolt": "#eff0f2"
 }
 "##;
 
@@ -279,7 +279,7 @@ impl Palette {
             battery_charging: self
                 .battery_charging
                 .unwrap_or_else(|| hex_or(BATTERY_CHARGING, t.text)),
-            battery_bolt: self.battery_bolt.unwrap_or(clock_fill),
+            battery_bolt: self.battery_bolt.unwrap_or(base),
         }
     }
 }
@@ -470,7 +470,7 @@ mod tests {
 
         let defaults = Palette::default().colors(true);
         assert_eq!(defaults.battery, defaults.base);
-        assert_eq!(defaults.battery_bolt, defaults.clock_fill);
+        assert_eq!(defaults.battery_bolt, defaults.base);
     }
 
     #[test]
@@ -578,6 +578,6 @@ mod tests {
         assert_eq!(palette.battery_warning, rune::color::hex("#e5a000"));
         assert_eq!(palette.battery_critical, rune::color::hex("#f53c3c"));
         assert_eq!(palette.battery_charging, rune::color::hex("#26a65b"));
-        assert_eq!(palette.battery_bolt, rune::color::hex("#1c1d1f"));
+        assert_eq!(palette.battery_bolt, rune::color::hex("#eff0f2"));
     }
 }

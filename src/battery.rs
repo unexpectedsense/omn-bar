@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 
 use rune::tok;
-use rune::{Color, El, LoopSpec, Shape, Spring, canvas, el, row};
+use rune::{Color, El, LoopSpec, OverlayHandle, Shape, Spring, canvas, el, row};
 
 use crate::palette;
 
@@ -180,6 +180,23 @@ pub fn repaints(old: Option<Reading>, new: Option<Reading>) -> bool {
         (Some(a), Some(b)) => a.capacity != b.capacity || a.status != b.status,
         _ => true,
     }
+}
+
+/// Reads the battery every [`POLL`] and publishes it to every bar. Watts alone repaint only
+/// while the pointer is over the module, so the open tooltip stays fresh without waking a
+/// resting bar.
+pub fn watch(bars: Vec<OverlayHandle<crate::Bar>>) {
+    std::thread::spawn(move || loop {
+        let next = read();
+        for bar in &bars {
+            bar.update_if(move |s, _| {
+                let old = s.battery.reading;
+                s.battery.reading = next;
+                repaints(old, next) || s.battery.hovered
+            });
+        }
+        std::thread::sleep(POLL);
+    });
 }
 
 /// The tooltip: watts and capacity, with an arrow for the power's direction.
