@@ -288,10 +288,7 @@ pub fn view(reading: Reading, colors: &palette::Colors, t: &tok::Theme) -> El {
         let points: Vec<[f32; 2]> = BOLT.iter().map(|[x, y]| [x * BOLT_W, y * BOLT_H]).collect();
         let mut bolt = canvas(Shape::new().fill(points, colors.battery_bolt))
             .size(BOLT_W, BOLT_H)
-            .absolute(
-                (BODY_W - 2.0 * BORDER - BOLT_W) / 2.0,
-                (BODY_H - 2.0 * BORDER - BOLT_H) / 2.0,
-            );
+            .absolute((BODY_W - BOLT_W) / 2.0, (BODY_H - BOLT_H) / 2.0);
         if reading.status == Status::Charging {
             bolt = bolt.looping(LoopSpec::opacity(1.6, 0.0, 0.65, 1.0));
         }
