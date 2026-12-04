@@ -684,6 +684,15 @@ mod tests {
     }
 
     #[test]
+    fn a_watt_change_refreshes_an_open_tooltip_only() {
+        let first = Reading { capacity: 50, status: Status::Discharging, power: 4.0 };
+        let second = Reading { power: 7.5, ..first };
+        assert!(!repaints_or_hovered(Some(first), Some(second), false));
+        assert!(repaints_or_hovered(Some(first), Some(second), true));
+        assert!(!repaints_or_hovered(None, None, true));
+    }
+
+    #[test]
     fn the_bolt_knockout_uses_the_clock_pill_fill() {
         use rune::shape::Op;
 
