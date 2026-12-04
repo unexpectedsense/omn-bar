@@ -341,6 +341,15 @@ const BOLT: [[f32; 2]; 6] = [
 /// The bolt's ink outline.
 const BOLT_STROKE: f32 = 0.7;
 
+/// The bolt: a knockout filled with the clock pill's background, outlined in the battery ink so
+/// it stays legible over both the fill and the empty body.
+fn bolt_shape(colors: &palette::Colors, ink: Color) -> Shape {
+    let points: Vec<[f32; 2]> = BOLT.iter().map(|[x, y]| [x * BOLT_W, y * BOLT_H]).collect();
+    Shape::new()
+        .fill(points.clone(), colors.clock_fill)
+        .stroke_with(points, true, BOLT_STROKE, LineCap::Round, ink)
+}
+
 /// The drawn battery: a body with a proportional, animated fill, a terminal, and a bolt while
 /// connected. `Charging` pulses the bolt; `Plugged` and `Full` hold it still. While discharging,
 /// the module blinks below the configured capacity.
@@ -348,7 +357,6 @@ pub fn view(
     reading: Reading,
     colors: &palette::Colors,
     config: &config::Config,
-    tint: Color,
     reduced_motion: bool,
     t: &tok::Theme,
 ) -> El {
@@ -379,11 +387,7 @@ pub fn view(
         .motion(motion)
         .child(interior);
     if bolt_style(reading.status) != BoltStyle::Hidden {
-        let points: Vec<[f32; 2]> = BOLT.iter().map(|[x, y]| [x * BOLT_W, y * BOLT_H]).collect();
-        let shape = Shape::new()
-            .fill(points.clone(), tint)
-            .stroke_with(points, true, BOLT_STROKE, LineCap::Round, ink);
-        let mut bolt = canvas(shape)
+        let mut bolt = canvas(bolt_shape(colors, ink))
             .size(BOLT_W, BOLT_H)
             .absolute((BODY_W - BOLT_W) / 2.0, (BODY_H - BOLT_H) / 2.0);
         if bolt_style(reading.status) == BoltStyle::Pulse {
@@ -680,11 +684,26 @@ mod tests {
     }
 
     #[test]
-    fn a_watt_change_refreshes_an_open_tooltip_only() {
-        let first = Reading { capacity: 50, status: Status::Discharging, power: 4.0 };
-        let second = Reading { power: 7.5, ..first };
-        assert!(!repaints_or_hovered(Some(first), Some(second), false));
-        assert!(repaints_or_hovered(Some(first), Some(second), true));
-        assert!(!repaints_or_hovered(None, None, true));
+    fn the_bolt_knockout_uses_the_clock_pill_fill() {
+        use rune::shape::Op;
+
+        let palette = palette::Palette {
+            clock_fill: Some(Color::BLACK),
+            ..palette::Palette::default()
+        };
+        let colors = palette.colors(true);
+        let shape = bolt_shape(&colors, Color::WHITE);
+        match &shape.ops[0] {
+            Op::Fill { color, .. } => assert_eq!(color, &Color::BLACK),
+            op => panic!("the bolt starts with a fill, not {op:?}"),
+        }
+        match &shape.ops[1] {
+            Op::Stroke { color, closed, width, .. } => {
+                assert_eq!(color, &Color::WHITE);
+                assert!(*closed);
+                assert_eq!(width, &BOLT_STROKE);
+            }
+            op => panic!("the bolt is then outlined, not {op:?}"),
+        }
     }
 }

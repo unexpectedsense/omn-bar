@@ -34,7 +34,8 @@
 //! from it). `heading` is the centre date and, unless `app_ink` says otherwise, the title's ink.
 //!
 //! The centre pill's two halves have their own keys: `clock_fill` and `clock_border` for the time
-//! side, `app_fill`, `app_border` and `app_ink` for the title side. The title side has three
+//! side, `app_fill`, `app_border` and `app_ink` for the title side. `clock_fill` also fills the
+//! battery's bolt knockout, so the bolt reads as dark as the time pill. The title side has three
 //! states, each with the same trio: the plain `app_*` keys for an ordinary window, `app_*_alone`
 //! when that window is the only one on its workspace, and `app_*_empty` when the workspace holds
 //! no window at all (white with black ink by default). A state's border falls back to
@@ -77,7 +78,8 @@ const FIRST_RUN: &str = r##"{
   "heading": "#becdd4",
 
   // The pill's left half, behind the time, and its ring. The ring draws its top, left and
-  // bottom sides only; the title half's thicker ring closes the seam.
+  // bottom sides only; the title half's thicker ring closes the seam. This fill also backs the
+  // battery's bolt knockout.
   "clock_fill": "#1c1d1f",
   "clock_border": "#909da3",
 
@@ -128,7 +130,7 @@ pub struct Palette {
     pub variant: Option<Color>,
     /// The window title's ink, when it should not be `base`.
     pub heading: Option<Color>,
-    /// The time half's fill and outline.
+    /// The time half's fill and outline; `clock_fill` also backs the battery's bolt knockout.
     pub clock_fill: Option<Color>,
     pub clock_border: Option<Color>,
     /// The title half's ordinary state: fill, outline and ink.
@@ -161,7 +163,7 @@ pub struct Colors {
     pub divider: Color,
     /// The window title's ink, and what an item asks for with `"ink": "heading"`.
     pub heading: Color,
-    /// The time half's fill and outline.
+    /// The time half's fill and outline; `clock_fill` also backs the battery's bolt knockout.
     pub clock_fill: Color,
     pub clock_border: Color,
     /// The title half's ordinary fill, outline and ink.

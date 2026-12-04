@@ -39,8 +39,9 @@ solid light glyph. That keeps the bolt legible over both the accent fill and the
 - Both tokens name a key in `colors.jsonc`: `base`, `accent`, `variant` or `heading`.
 - The ink is drawn at a configurable alpha (`ink_alpha`, default 0.75); the capacity fill stays
   solid.
-- The bolt is a dark knockout filled with the bar's resolved tint and stroked with the same ink
-  as the battery outline, about 0.7 pt, so it reads over the fill and over the empty body.
+- The bolt is a dark knockout filled with the clock pill's background (`clock_fill`) and stroked
+  with the same ink as the battery outline, about 0.7 pt, so it reads over the fill and over the
+  empty body.
 - A visible bolt whenever the machine is connected: `Charging` pulses it, `Plugged` and `Full`
   draw it still. `Discharging` draws no bolt.
 - A blink while discharging at or below a configured capacity, with a period and an opacity per
@@ -55,7 +56,7 @@ solid light glyph. That keeps the bolt legible over both the accent fill and the
 
 - Changing the sysfs reader, the status mapping or the aggregation.
 - Changing the body geometry or the tooltip's power/capacity text.
-- A third colour token for the bolt fill; it uses the bar's resolved tint.
+- A third colour token for the bolt fill; it reuses the clock pill's `clock_fill`.
 - Blinking while connected. The bolt already carries that state.
 - An escape hatch that blinks despite reduced motion. The system preference is honoured.
 - Animating the low blink in headless snapshots; a snapshot is one frame of a live loop.
@@ -73,8 +74,9 @@ solid light glyph. That keeps the bolt legible over both the accent fill and the
    configurable alpha. Truly one colour and palette-native, but the fill loses the solid
    "ink bar" look and adds an alpha knob that is really a colour decision.
 2. **Two palette tokens (chosen).** `ink` at `ink_alpha` for the outline, terminal and bolt
-   stroke; `fill` for the solid capacity fill. The bolt's interior is the bar's resolved tint, so
-   it reads as a macOS-style knockout, and the ink stroke keeps it legible on the empty body.
+   stroke; `fill` for the solid capacity fill. The bolt's interior is the clock pill's
+   `clock_fill`, so it reads as a macOS-style knockout, and the ink stroke keeps it legible on the
+   empty body.
 3. **Solid base fill, dark bolt.** Rejected: with ink and fill the same colour the bolt needs a
    third token or a track behind it, which changes the drawing more than needed.
 
@@ -152,9 +154,9 @@ Defaults: `ink = base`, `fill = accent`, `ink_alpha = 0.75`, blink
 
 - Outline, terminal and bolt stroke use the `ink` token with its alpha multiplied by
   `ink_alpha`. The interior capacity fill uses the `fill` token at full opacity.
-- The bolt's interior is the bar's resolved tint (`palette.tint(dark, blur)`), drawn as the fill
-  of the closed bolt polygon; the stroke is the same ink as the battery outline, about 0.7 pt,
-  round caps and joins. The stroke is what keeps the dark fill readable on the empty body.
+- The bolt's interior is the clock pill's `clock_fill`, drawn as the fill of the closed bolt
+  polygon; the stroke is the same ink as the battery outline, about 0.7 pt, round caps and joins.
+  The stroke is what keeps the dark fill readable on the empty body.
 - The blink is the whole row's opacity. With motion allowed it is
   `LoopSpec::opacity(period, 0.0, opacity, 1.0)`; with reduced motion the row is held at
   `opacity` with `El::opacity`, not with a loop. It applies only while discharging, so it never
@@ -174,13 +176,12 @@ Defaults: `ink = base`, `fill = accent`, `ink_alpha = 0.75`, blink
   - `blink_rule` returns the smallest matching `at`'s rule, or `None`.
   - `contrast_warning(&Config, &Palette) -> Option<String>` resolves both tokens in both themes
     and reports the first collision.
-- `battery::view(reading, colors, config, tint, reduced_motion, t)` resolves the two tokens
-  through `Colors`, fills the bolt with `tint`, and applies the blink or the static dim to the
+- `battery::view(reading, colors, config, reduced_motion, t)` resolves the two tokens through
+  `Colors`, fills the bolt with `clock_fill`, and applies the blink or the static dim to the
   whole row.
 - `Bar` gains `battery_config: battery::config::Config`. `init` seeds it with `Default`.
 - `main` loads it next to the palette, merges its warnings (including the contrast warning), and
-  fills the `Bar` in the per-display initializer. `view` passes the `tint` it already computes
-  and `cx.is_reduced_motion()`.
+  fills the `Bar` in the per-display initializer. `view` passes `cx.is_reduced_motion()`.
 - `watch_config` gains the battery path and stamp and calls `reload_battery_config`, which updates
   every bar or falls back to the defaults when the file is gone.
 - `palette.rs` drops `battery`, `battery_warning`, `battery_critical`, `battery_charging` and
@@ -238,7 +239,13 @@ machine.
   `contrast_warning`.
 - Whether the blink loop sits on the row or on a wrapper that excludes the hover target; the row
   is the intended default.
-- The exact bolt stroke width (0.7 pt is the starting point) and whether the tint's own alpha
-  needs forcing to 1.0 after seeing the snapshots; the design intends to keep the tint's alpha.
+- The exact bolt stroke width (0.7 pt is the starting point); `clock_fill` is used as configured,
+  alpha included.
 - The exact snapshot phase for the low scenes, once the loop is visible.
 - Wording of warnings, kept in the project's existing style.
+
+## Revision after approval
+
+The bolt's interior was changed from the bar's translucent tint to the clock pill's opaque
+`clock_fill`, so the knockout reads solid dark like the time pill instead of picking up the
+blurred bar background. The view no longer takes a `tint`; it reads `Colors::clock_fill`.

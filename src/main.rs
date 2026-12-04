@@ -342,7 +342,6 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 reading,
                 &colors,
                 &s.battery_config,
-                tint,
                 cx.is_reduced_motion(),
                 &t,
             )

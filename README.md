@@ -49,10 +49,10 @@ The bar's own items and the programs they launch (`niri`, `walker`, `omynix-menu
 The battery sits at the far right and is drawn rather than set in a font: a rounded outline, a
 terminal, a fill proportional to the charge, and a bolt while the machine is connected. The
 outline, terminal and bolt stroke use the `ink` palette token at `ink_alpha`; the fill uses the
-`fill` token and stays solid. The bolt itself is a dark knockout filled with the bar's tint and
-outlined in the same ink, so it reads over both the fill and the empty body. `Charging` pulses
-it; `Plugged` and `Full` draw it still, with no fill motion at `Full`. It appears only when the
-machine has a system battery.
+`fill` token and stays solid. The bolt itself is a dark knockout filled with the clock pill's
+background (`clock_fill`) and outlined in the same ink, so it reads over both the fill and the
+empty body. `Charging` pulses it; `Plugged` and `Full` draw it still, with no fill motion at
+`Full`. It appears only when the machine has a system battery.
 
 It is read from `/sys/class/power_supply` every five seconds, off the frame loop. Supplies are
 classified by their `type`, never by a fixed `BAT0` or `AC` name, and peripherals whose `scope` is
