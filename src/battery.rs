@@ -270,17 +270,17 @@ pub fn fraction(reading: Reading) -> f32 {
 }
 
 /// The body's width and height, the outline, and the room between outline and fill.
-const BODY_W: f32 = 22.0;
-const BODY_H: f32 = 12.0;
-const BODY_RADIUS: f32 = 3.25;
-const BORDER: f32 = 1.25;
-const GAP: f32 = 1.75;
+const BODY_W: f32 = 20.0;
+const BODY_H: f32 = 11.0;
+const BODY_RADIUS: f32 = 3.0;
+const BORDER: f32 = 1.15;
+const GAP: f32 = 1.6;
 /// The terminal to the body's right.
-const NUB_W: f32 = 2.0;
-const NUB_H: f32 = 5.0;
+const NUB_W: f32 = 1.8;
+const NUB_H: f32 = 4.5;
 /// The charging bolt's bounds, and the row's hover target.
-const BOLT_W: f32 = 8.0;
-const BOLT_H: f32 = 9.5;
+const BOLT_W: f32 = 7.2;
+const BOLT_H: f32 = 8.5;
 const HIT_H: f32 = 26.0;
 /// A spring without bounce: the fill grows and the colour shifts without overshooting.
 const SPRING: Spring = Spring::new(0.35, 0.0);
@@ -309,13 +309,13 @@ pub fn view(reading: Reading, colors: &palette::Colors, t: &tok::Theme) -> El {
     let fill = el()
         .w(inner_w * fraction(reading))
         .h_full()
-        .radius(1.25)
+        .radius(1.1)
         .fill(ink)
         .motion(motion);
     let interior = row()
         .absolute(BORDER + GAP, BORDER + GAP)
         .size(inner_w, inner_h)
-        .clip_rounded(1.25)
+        .clip_rounded(1.1)
         .child(fill);
     let mut body = el()
         .size(BODY_W, BODY_H)
