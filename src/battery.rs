@@ -7,6 +7,11 @@
 
 use std::path::{Path, PathBuf};
 
+use rune::tok;
+use rune::{Color, El, LoopSpec, Shape, Spring, canvas, el, row};
+
+use crate::palette;
+
 /// At or below this capacity the battery draws in the warning colour.
 pub const WARNING_AT: u8 = 20;
 /// At or below this capacity the battery draws in the critical colour.
@@ -177,6 +182,138 @@ pub fn repaints(old: Option<Reading>, new: Option<Reading>) -> bool {
     }
 }
 
+/// The tooltip: watts and capacity, with an arrow for the power's direction.
+pub fn tooltip(reading: Reading) -> String {
+    let arrow = if reading.status == Status::Discharging {
+        '↓'
+    } else {
+        '↑'
+    };
+    format!("{:.1}W{} {}%", reading.power, arrow, reading.capacity)
+}
+
+/// The colour the body and its fill take for this reading.
+pub fn ink(reading: Reading, colors: &palette::Colors) -> Color {
+    match reading.status {
+        Status::Charging => colors.battery_charging,
+        Status::Full => colors.battery,
+        _ if reading.capacity <= CRITICAL_AT => colors.battery_critical,
+        _ if reading.capacity <= WARNING_AT => colors.battery_warning,
+        Status::Plugged => colors.battery_charging,
+        Status::Discharging => colors.battery,
+    }
+}
+
+/// How full the body is drawn: a `Full` battery reads 100% even if the gauge reports less.
+pub fn fraction(reading: Reading) -> f32 {
+    if reading.status == Status::Full {
+        1.0
+    } else {
+        (reading.capacity as f32 / 100.0).clamp(0.0, 1.0)
+    }
+}
+
+/// The body's width and height, the outline, and the room between outline and fill.
+const BODY_W: f32 = 22.0;
+const BODY_H: f32 = 12.0;
+const BODY_RADIUS: f32 = 3.25;
+const BORDER: f32 = 1.25;
+const GAP: f32 = 1.75;
+/// The terminal to the body's right.
+const NUB_W: f32 = 2.0;
+const NUB_H: f32 = 5.0;
+/// The charging bolt's bounds, and the row's hover target.
+const BOLT_W: f32 = 8.0;
+const BOLT_H: f32 = 9.5;
+const HIT_H: f32 = 26.0;
+/// A spring without bounce: the fill grows and the colour shifts without overshooting.
+const SPRING: Spring = Spring::new(0.35, 0.0);
+
+/// The bolt's shape, as fractions of its bounds: a vector zigzag, not a font glyph.
+const BOLT: [[f32; 2]; 6] = [
+    [0.55, 0.0],
+    [0.12, 0.58],
+    [0.43, 0.58],
+    [0.30, 1.0],
+    [0.88, 0.38],
+    [0.58, 0.38],
+];
+
+/// The drawn battery: a body with a proportional, animated fill, a terminal, and a bolt while
+/// charging or plugged. `Full` sits complete and still.
+pub fn view(reading: Reading, colors: &palette::Colors, t: &tok::Theme) -> El {
+    let ink = ink(reading, colors);
+    let motion = if reading.status == Status::Full {
+        Spring::NONE
+    } else {
+        SPRING
+    };
+    let inner_w = BODY_W - 2.0 * (BORDER + GAP);
+    let inner_h = BODY_H - 2.0 * (BORDER + GAP);
+    let fill = el()
+        .w(inner_w * fraction(reading))
+        .h_full()
+        .radius(1.25)
+        .fill(ink)
+        .motion(motion);
+    let interior = row()
+        .absolute(GAP, GAP)
+        .size(inner_w, inner_h)
+        .clip_rounded(1.25)
+        .child(fill);
+    let mut body = el()
+        .size(BODY_W, BODY_H)
+        .radius(BODY_RADIUS)
+        .border(BORDER, ink)
+        .motion(motion)
+        .child(interior);
+    if matches!(reading.status, Status::Charging | Status::Plugged) {
+        let points: Vec<[f32; 2]> = BOLT.iter().map(|[x, y]| [x * BOLT_W, y * BOLT_H]).collect();
+        let mut bolt = canvas(Shape::new().fill(points, colors.battery_bolt))
+            .size(BOLT_W, BOLT_H)
+            .absolute(
+                (BODY_W - 2.0 * BORDER - BOLT_W) / 2.0,
+                (BODY_H - 2.0 * BORDER - BOLT_H) / 2.0,
+            );
+        if reading.status == Status::Charging {
+            bolt = bolt.looping(LoopSpec::opacity(1.6, 0.0, 0.65, 1.0));
+        }
+        body = body.child(bolt);
+    }
+    let nub = el()
+        .w(NUB_W)
+        .h(NUB_H)
+        .radius(1.0)
+        .fill(ink)
+        .motion(motion);
+    row()
+        .key("battery")
+        .role("image")
+        .label(label(reading))
+        .h(HIT_H)
+        .px(4.0)
+        .center()
+        .hover(t.hover)
+        .hit()
+        .help(tooltip(reading))
+        .child(body)
+        .child(nub)
+}
+
+/// The accessible label, spoken instead of the drawing.
+fn label(reading: Reading) -> String {
+    let status = match reading.status {
+        Status::Discharging => "discharging",
+        Status::Charging => "charging",
+        Status::Plugged => "plugged in",
+        Status::Full => "full",
+    };
+    format!(
+        "Battery {}%, {:.1} W, {}",
+        reading.capacity, reading.power, status
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -316,5 +453,35 @@ mod tests {
         assert!(repaints(None, Some(reading)));
         assert!(repaints(Some(reading), None));
         assert!(!repaints(None, None));
+    }
+
+    #[test]
+    fn the_tooltip_shows_watts_and_capacity() {
+        let discharging = Reading { capacity: 85, status: Status::Discharging, power: 5.04 };
+        assert_eq!(tooltip(discharging), "5.0W↓ 85%");
+        let charging = Reading { capacity: 42, status: Status::Charging, power: 18.4 };
+        assert_eq!(tooltip(charging), "18.4W↑ 42%");
+    }
+
+    #[test]
+    fn warning_and_critical_override_the_normal_ink() {
+        use crate::palette::Palette;
+
+        let colors = Palette::default().colors(true);
+        let reading = |capacity, status| Reading { capacity, status, power: 1.0 };
+        assert_eq!(ink(reading(21, Status::Discharging), &colors), colors.battery);
+        assert_eq!(ink(reading(20, Status::Discharging), &colors), colors.battery_warning);
+        assert_eq!(ink(reading(11, Status::Discharging), &colors), colors.battery_warning);
+        assert_eq!(ink(reading(10, Status::Discharging), &colors), colors.battery_critical);
+        assert_eq!(ink(reading(5, Status::Charging), &colors), colors.battery_charging);
+        assert_eq!(ink(reading(80, Status::Plugged), &colors), colors.battery_charging);
+        assert_eq!(ink(reading(20, Status::Plugged), &colors), colors.battery_warning);
+        assert_eq!(ink(reading(100, Status::Full), &colors), colors.battery);
+    }
+
+    #[test]
+    fn a_full_battery_is_drawn_completely() {
+        assert_eq!(fraction(Reading { capacity: 98, status: Status::Full, power: 0.0 }), 1.0);
+        assert_eq!(fraction(Reading { capacity: 85, status: Status::Discharging, power: 1.0 }), 0.85);
     }
 }
