@@ -595,8 +595,9 @@ fn main() {
             bars.push(handle);
         }
         // One reader for the whole process: the battery changes every five seconds, off the
-        // frame loop. A headless scene or snapshot keeps the state the scene set.
-        if !rune::is_headless() {
+        // frame loop. A headless snapshot, or a `--scene` even outside one, keeps the state the
+        // scene set.
+        if starts_battery_provider(rune::is_headless(), std::env::args()) {
             battery::watch(bars.clone());
         }
         // One socket for every display: the binding hides and shows all of them together. Showing
@@ -804,6 +805,12 @@ fn target(display: &Display) -> DisplayTarget {
     }
 }
 
+/// Whether this process owns the battery reader. A headless snapshot, or a `--scene` that pins
+/// the state even without one, must keep the scene it was given.
+fn starts_battery_provider(headless: bool, args: impl IntoIterator<Item = String>) -> bool {
+    !headless && !args.into_iter().any(|arg| arg == "--scene")
+}
+
 fn epoch_ms() -> i64 {
     rune::time::system_now()
         .duration_since(UNIX_EPOCH)
@@ -948,6 +955,18 @@ mod tests {
         assert_eq!(clock.date, "Tue 1 Dec");
         assert_eq!(clock.weekday, "Tuesday");
         assert_eq!(clock.day, "01");
+    }
+
+    #[test]
+    fn a_scene_keeps_its_own_battery_state() {
+        let no_args = || std::iter::empty::<String>();
+        assert!(starts_battery_provider(false, no_args()));
+        assert!(!starts_battery_provider(true, no_args()));
+        assert!(!starts_battery_provider(false, ["--scene".to_owned()]));
+        assert!(!starts_battery_provider(
+            false,
+            ["--scene".to_owned(), "battery-85".to_owned()]
+        ));
     }
 
     #[test]
