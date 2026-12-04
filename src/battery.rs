@@ -37,13 +37,21 @@ pub struct Reading {
     pub power: f32,
 }
 
+/// A full charge in one of the two units the kernel reports. Energy and charge are not
+/// comparable, so batteries are only weighted together when they agree on the unit.
+#[derive(Clone, Copy)]
+enum Weight {
+    Energy(u64),
+    Charge(u64),
+}
+
 /// One battery's contribution before aggregation.
 struct Sample {
     capacity: u8,
     status: Status,
     power: f32,
-    /// `energy_full` or `charge_full`, used to weight several batteries; `None` if absent.
-    weight: Option<u64>,
+    /// `energy_full` or `charge_full`; `None` if neither is positive.
+    weight: Option<Weight>,
 }
 
 /// The machine's battery, or `None` when it has none.
@@ -95,9 +103,13 @@ fn battery_at(path: &Path, plugged: bool) -> Option<Sample> {
         .unwrap_or(0.0)
         .abs() as f32;
     let weight = read_int(path, "energy_full")
-        .or_else(|| read_int(path, "charge_full"))
         .filter(|weight| *weight > 0)
-        .map(|weight| weight as u64);
+        .map(|weight| Weight::Energy(weight as u64))
+        .or_else(|| {
+            read_int(path, "charge_full")
+                .filter(|weight| *weight > 0)
+                .map(|weight| Weight::Charge(weight as u64))
+        });
     Some(Sample { capacity, status, power, weight })
 }
 
@@ -122,18 +134,7 @@ fn aggregate(samples: &[Sample]) -> Option<Reading> {
     if samples.is_empty() {
         return None;
     }
-    let total_weight: u64 = samples.iter().filter_map(|sample| sample.weight).sum();
-    let capacity = if total_weight > 0 {
-        let weighted: f64 = samples
-            .iter()
-            .map(|sample| sample.capacity as f64 * sample.weight.unwrap_or(0) as f64)
-            .sum();
-        (weighted / total_weight as f64).round().clamp(0.0, 100.0) as u8
-    } else {
-        let mean =
-            samples.iter().map(|sample| sample.capacity as f64).sum::<f64>() / samples.len() as f64;
-        mean.round().clamp(0.0, 100.0) as u8
-    };
+    let capacity = mean_capacity(samples);
     let status = if samples.iter().all(|sample| sample.status == Status::Full) {
         Status::Full
     } else if samples.iter().any(|sample| sample.status == Status::Charging) {
@@ -148,6 +149,44 @@ fn aggregate(samples: &[Sample]) -> Option<Reading> {
     };
     let power = samples.iter().map(|sample| sample.power as f64).sum::<f64>() as f32;
     Some(Reading { capacity, status, power })
+}
+
+/// The charge percentage of several batteries. A weighted mean is only valid when every battery
+/// reports the same full-charge unit; otherwise the plain mean keeps each battery's say.
+fn mean_capacity(samples: &[Sample]) -> u8 {
+    let energy: Option<Vec<u64>> = samples
+        .iter()
+        .map(|sample| match sample.weight {
+            Some(Weight::Energy(weight)) => Some(weight),
+            _ => None,
+        })
+        .collect();
+    let charge: Option<Vec<u64>> = samples
+        .iter()
+        .map(|sample| match sample.weight {
+            Some(Weight::Charge(weight)) => Some(weight),
+            _ => None,
+        })
+        .collect();
+    let mean = match energy.or(charge) {
+        Some(weights) => {
+            let total: u64 = weights.iter().sum();
+            samples
+                .iter()
+                .zip(&weights)
+                .map(|(sample, weight)| sample.capacity as f64 * *weight as f64)
+                .sum::<f64>()
+                / total as f64
+        }
+        None => {
+            samples
+                .iter()
+                .map(|sample| sample.capacity as f64)
+                .sum::<f64>()
+                / samples.len() as f64
+        }
+    };
+    mean.round().clamp(0.0, 100.0) as u8
 }
 
 /// A trimmed, non-empty file in `path`, or `None`.
@@ -426,6 +465,50 @@ mod tests {
         assert_eq!(reading.capacity, 70);
         assert_eq!(reading.status, Status::Charging);
         assert!((reading.power - 15.0).abs() < 1e-4);
+        drop(std::fs::remove_dir_all(root));
+    }
+
+    #[test]
+    fn a_battery_without_a_weight_still_counts() {
+        let root = fake_root();
+        supply(&root, "BAT0", &[
+            ("type", "Battery\n"), ("status", "Discharging\n"), ("capacity", "80\n"),
+            ("energy_full", "60\n"),
+        ]);
+        supply(&root, "BAT1", &[
+            ("type", "Battery\n"), ("status", "Discharging\n"), ("capacity", "40\n"),
+        ]);
+        assert_eq!(read_from(&root).expect("batteries").capacity, 60);
+        drop(std::fs::remove_dir_all(root));
+    }
+
+    #[test]
+    fn energy_and_charge_weights_are_not_mixed() {
+        let root = fake_root();
+        supply(&root, "BAT0", &[
+            ("type", "Battery\n"), ("status", "Discharging\n"), ("capacity", "80\n"),
+            ("energy_full", "60\n"),
+        ]);
+        supply(&root, "BAT1", &[
+            ("type", "Battery\n"), ("status", "Discharging\n"), ("capacity", "40\n"),
+            ("charge_full", "20\n"),
+        ]);
+        assert_eq!(read_from(&root).expect("batteries").capacity, 60);
+        drop(std::fs::remove_dir_all(root));
+    }
+
+    #[test]
+    fn a_zero_energy_full_falls_back_to_charge_full() {
+        let root = fake_root();
+        supply(&root, "BAT0", &[
+            ("type", "Battery\n"), ("status", "Discharging\n"), ("capacity", "80\n"),
+            ("energy_full", "0\n"), ("charge_full", "60\n"),
+        ]);
+        supply(&root, "BAT1", &[
+            ("type", "Battery\n"), ("status", "Discharging\n"), ("capacity", "40\n"),
+            ("charge_full", "20\n"),
+        ]);
+        assert_eq!(read_from(&root).expect("batteries").capacity, 70);
         drop(std::fs::remove_dir_all(root));
     }
 
