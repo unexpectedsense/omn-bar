@@ -2,9 +2,10 @@
 //!
 //! Workspaces come from `niri msg --json event-stream` and are clickable, the bar's left corner
 //! holds the desktop menu and Walker (`omynix-menu` and `walker`) beside them, the middle shows
-//! the date and a pill with the local time and the focused app, and the wall clock is on the
-//! right. Nothing polls: niri's events wake the bar through its `OverlayHandle`, and the clock
-//! wakes itself at the next minute.
+//! the date and a pill with the local time and the focused app, and the wall clock and the
+//! battery are on the right. Apart from the battery's own five-second reader, nothing polls:
+//! niri's events wake the bar through its `OverlayHandle`, and the clock wakes itself at the next
+//! minute.
 //!
 //! Wayland: one `wlr-layer-shell` overlay per display, anchored to the top edge, taking clicks
 //! only where a workspace line or an icon is (`.hit()`), never keyboard focus. The bar is flush
@@ -925,6 +926,7 @@ fn scene_battery_full(s: &mut Bar) {
 }
 
 /// The headless states `--scene battery-*` renders; `--crop battery` keeps the module alone.
+#[allow(clippy::type_complexity)]
 const BATTERY_SCENES: &[(&str, fn(&mut Bar))] = &[
     ("battery-85", scene_battery_85),
     ("battery-15", scene_battery_15),

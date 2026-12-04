@@ -107,11 +107,11 @@ fn capacity_at(path: &Path) -> Option<u8> {
         return Some(capacity.clamp(0, 100) as u8);
     }
     for (now, full) in [("energy_now", "energy_full"), ("charge_now", "charge_full")] {
-        if let (Some(now), Some(full)) = (read_int(path, now), read_int(path, full)) {
-            if full > 0 {
-                let percent = now as f64 * 100.0 / full as f64;
-                return Some(percent.round().clamp(0.0, 100.0) as u8);
-            }
+        if let (Some(now), Some(full)) = (read_int(path, now), read_int(path, full))
+            && full > 0
+        {
+            let percent = now as f64 * 100.0 / full as f64;
+            return Some(percent.round().clamp(0.0, 100.0) as u8);
         }
     }
     None

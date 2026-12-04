@@ -44,6 +44,33 @@ unset it still starts, because the Nix wrapper supplies the libraries; a plain `
 The bar's own items and the programs they launch (`niri`, `walker`, `omynix-menu`, whatever
 `on_click` names) must be on the `PATH` the compositor gives its children. Nothing else is bundled.
 
+## Battery
+
+The battery sits at the far right and is drawn rather than set in a font: a rounded outline, a
+terminal, a fill proportional to the charge, and a bolt while charging (pulsing) or plugged in
+(static). A full battery is drawn complete and still. It appears only when the machine has a
+system battery.
+
+It is read from `/sys/class/power_supply` every five seconds, off the frame loop. Supplies are
+classified by their `type`, never by a fixed `BAT0` or `AC` name, and peripherals whose `scope` is
+`Device` are ignored. Several batteries are one reading: capacity is weighted by their full
+charge, power is summed, and any charging battery marks the whole machine as charging. If
+`power_now` is missing, current times voltage stands in for it.
+
+The tooltip shows the power and the percentage (`5.0W↓ 85%`; the arrow points up while charging
+or plugged in). At 20% or less the drawing turns to the warning colour, and at 10% or less to the
+critical one. A watts-only update does not redraw a resting bar, but it does refresh an open
+tooltip.
+
+The module's snapshots live in `snapshots/`, and this regenerates them:
+
+```sh
+for s in 85 15 5 charging plugged full; do
+  cargo run -- --scene "battery-$s" --snap "snapshots/battery-$s.png" \
+    --crop battery --scale 2 --at 0.5
+done
+```
+
 ## Control
 
 ```sh
@@ -96,7 +123,9 @@ the current mode, so the blur still shows through; an `#rrggbbaa` one keeps its 
 optional and falls back to `base`; the centre date and, unless `app_ink` overrides it, the window
 title draw with it. A missing key or a colour that does not parse keeps that part's built-in colour
 and prints one warning. A palette generator (matugen, pywal) can write the file from the desktop's
-theme and the bar follows without a rebuild.
+theme and the bar follows without a rebuild. The battery adds five optional keys: `battery` (the
+normal ink, falling back to `base`), `battery_warning`, `battery_critical`, `battery_charging`,
+and `battery_bolt` (the bolt, also falling back to `base`).
 
 ### App names
 
