@@ -12,6 +12,8 @@ use rune::{Color, El, LoopSpec, OverlayHandle, Shape, Spring, canvas, el, row};
 
 use crate::palette;
 
+pub mod config;
+
 /// At or below this capacity the battery draws in the warning colour.
 pub const WARNING_AT: u8 = 20;
 /// At or below this capacity the battery draws in the critical colour.
