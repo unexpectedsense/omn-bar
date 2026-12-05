@@ -102,6 +102,7 @@ mod items;
 mod items_json;
 mod jsonc;
 mod motion;
+mod network;
 mod niri;
 mod palette;
 
