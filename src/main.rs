@@ -761,7 +761,7 @@ fn main() {
                 eprintln!("omn-bar: no control socket at {}: {err}", path.display());
             }
         }
-        watch_config(bars.clone());
+        watch_config(bars.clone(), panels);
         let feeds = bars;
         niri::watch(move |model| {
             for bar in &feeds {
@@ -825,13 +825,15 @@ fn client_mode(name: &str) -> i32 {
 /// generator can retheme the desktop — or a developer add an item — while the bar runs. The stats
 /// run on this thread, never in the frame loop, and a half-written or broken file keeps what is
 /// already on screen.
-fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
+fn watch_config(bars: Vec<OverlayHandle<Bar>>, panels: Vec<OverlayHandle<network::panel::State>>) {
     let colours = palette::path();
     let battery_path = battery::config::path();
+    let network_path = network::config::path();
     let items_path = items_json::path();
     let names_path = apps::path();
     if colours.is_none()
         && battery_path.is_none()
+        && network_path.is_none()
         && items_path.is_none()
         && names_path.is_none()
     {
@@ -840,6 +842,7 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
     std::thread::spawn(move || {
         let mut last_colours = palette::stamp(colours.as_deref());
         let mut last_battery = battery::config::stamp(battery_path.as_deref());
+        let mut last_network = network::config::stamp(network_path.as_deref());
         let mut last_items = palette::stamp(items_path.as_deref());
         let mut last_names = palette::stamp(names_path.as_deref());
         loop {
@@ -847,12 +850,17 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
             let stamp = palette::stamp(colours.as_deref());
             if stamp != last_colours {
                 last_colours = stamp;
-                reload_colours(&bars);
+                reload_colours(&bars, &panels);
             }
             let stamp = battery::config::stamp(battery_path.as_deref());
             if stamp != last_battery {
                 last_battery = stamp;
                 reload_battery_config(&bars);
+            }
+            let stamp = network::config::stamp(network_path.as_deref());
+            if stamp != last_network {
+                last_network = stamp;
+                reload_network_config(&bars, &panels);
             }
             let stamp = palette::stamp(items_path.as_deref());
             if stamp != last_items {
@@ -869,7 +877,10 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
 }
 
 /// Repaints every bar with the palette file's colours, or the theme's when the file is gone.
-fn reload_colours(bars: &[OverlayHandle<Bar>]) {
+fn reload_colours(
+    bars: &[OverlayHandle<Bar>],
+    panels: &[OverlayHandle<network::panel::State>],
+) {
     match palette::read() {
         Ok((next, warnings)) => {
             for warning in warnings {
@@ -883,12 +894,18 @@ fn reload_colours(bars: &[OverlayHandle<Bar>]) {
             for bar in bars {
                 bar.update(move |s, _| s.palette = next);
             }
+            for panel in panels {
+                panel.update(move |s, _| s.palette = next);
+            }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             // Removed while running: fall back to the theme's colours, but do not write the file
             // again behind the user's back.
             for bar in bars {
                 bar.update(move |s, _| s.palette = palette::Palette::default());
+            }
+            for panel in panels {
+                panel.update(move |s, _| s.palette = palette::Palette::default());
             }
         }
         Err(err) => eprintln!("omn-bar: {err}"),
@@ -917,6 +934,31 @@ fn reload_battery_config(bars: &[OverlayHandle<Bar>]) {
             // Removed while running: fall back to the built-in settings without recreating it.
             for bar in bars {
                 bar.update(move |s, _| s.battery_config = battery::config::Config::default());
+            }
+        }
+        Err(err) => eprintln!("omn-bar: {err}"),
+    }
+}
+
+/// Updates every panel with the network file's footer command, or the default when it is gone.
+fn reload_network_config(
+    _bars: &[OverlayHandle<Bar>],
+    panels: &[OverlayHandle<network::panel::State>],
+) {
+    match network::config::read() {
+        Ok((next, warnings)) => {
+            for warning in warnings {
+                eprintln!("omn-bar: {warning}");
+            }
+            for panel in panels {
+                let next = next.clone();
+                panel.update(move |s, _| s.config = next.clone());
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            // Removed while running: fall back to the built-in command without recreating it.
+            for panel in panels {
+                panel.update(|s, _| s.config = network::config::Config::default());
             }
         }
         Err(err) => eprintln!("omn-bar: {err}"),

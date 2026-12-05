@@ -37,6 +37,8 @@ pub enum RowAction {
     Connect { secret: bool },
     Expand,
     Current,
+    /// A row that must not react, kept for backend-specific rows that the panel may hide later.
+    #[allow(dead_code)]
     Ignore,
 }
 

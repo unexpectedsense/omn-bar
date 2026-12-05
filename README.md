@@ -5,8 +5,9 @@ A frosted top bar for the [niri](https://github.com/YaLTeR/niri) compositor, bui
 
 One `wlr-layer-shell` surface per display, anchored to the top edge and full width, reserving its
 height so maximized windows and tiled columns start below it instead of underneath. It draws the
-workspaces, the focused window's title and a clock, plus whatever items `items.jsonc` adds, with a
-translucent tint over compositor blur where the compositor offers it.
+workspaces, the focused window's title and a clock, the Wi-Fi fan and the battery, plus whatever
+items `items.jsonc` adds, with a translucent tint over compositor blur where the compositor offers
+it.
 
 ## Requirements
 
@@ -82,6 +83,58 @@ for s in 15 5; do
     --crop battery --scale 2 --at 2.0
 done
 ```
+
+## Network
+
+The Wi-Fi indicator sits immediately left of the battery and is drawn, not typeset: a dot and
+three concentric arcs. The arcs light as signal bars (0–100: three at 67 or more, two at 34, one
+above zero), and light outward one at a time while an attempt connects; reduced motion holds a
+static frame. Disconnected or Wi-Fi off is a dimmed fan with a diagonal slash; Ethernet alone is a
+drawn cable; limited connectivity or a captive portal keeps the fan and adds a warning mark.
+
+Hovering shows `SSID (5.2 GHz)` and, on the next line, the interface's current rate
+(`⇣1.2 MB/s  ⇡34 kB/s`); Ethernet shows the rate alone, and no network reads `Disconnected`. The
+rate comes from `/sys/class/net/<iface>/statistics` while the tooltip or the panel is open, never
+from a resting bar.
+
+Clicking the indicator opens the panel below it, on the display whose bar was clicked. The header
+has the `Wi-Fi` title and a switch for `WirelessEnabled`; the current network gets a row with the
+fan, the SSID, a check and `Desconectar`. Opening scans once and then follows
+`AccessPointAdded`/`AccessPointRemoved`; rows are deduplicated by SSID (the strongest AP wins),
+empty SSIDs are hidden, and known profiles sort first, then by signal. A lock marks protected
+networks.
+
+Known and open networks connect on click. A new protected network expands a password field (eight
+characters minimum) and `Conectar`, or Return; the secret is used for one volatile profile and is
+never stored, logged or kept in the panel after the attempt. A wrong key reopens the field, a
+saved profile missing its key expands it, and any other failure shows `No se pudo conectar` and
+leaves the row retryable. The footer's `Configuración de red…` runs `advanced_command` from
+[`network.jsonc`](#network-signals), by default
+`rio -e wifitui --theme=$HOME/.config/wifitui/theme.toml`.
+
+Everything is NetworkManager over D-Bus through `zbus`: the bar follows `State`, `Connectivity`,
+`PrimaryConnection`, `WirelessEnabled`, the active access point and its `Strength`/`Frequency`,
+plus both settings and access-point lists, without polling. When NetworkManager is stopped the
+indicator dims and the panel says it is unavailable; starting it again recovers.
+
+The indicator and panel snapshots live in `snapshots/`, and these regenerate them:
+
+```sh
+for s in 3 2 1 0 connecting off ethernet limited unavailable; do
+  cargo run -- --scene "network-$s" --snap "snapshots/network-$s.png" \
+    --crop network --scale 2 --at 1.0
+done
+for s in list secret connecting error scanning; do
+  cargo run -- --window omn-bar-panel --scene "panel-$s" --snap "snapshots/panel-$s.png" \
+    --size 320x540 --scale 2 --at 1.0
+done
+```
+
+Limitations: there is no secret agent, so a new protected network is typed in the panel and kept
+only for the attempt; new profiles are volatile; there is no iwd backend yet (the backend trait is
+the seam); scan completion depends on `LastScan` (with a three-second fallback); access-point list
+events are dropped while no panel is open; a list taller than the display is clipped rather than
+scrolled.
 
 ## Control
 
@@ -167,6 +220,21 @@ either theme, the bar warns once that the bolt may vanish over the fill but stil
 The file is reloaded while the bar runs; deleting it falls back to the defaults without writing
 it again. Old `colors.jsonc` files with `battery`, `battery_warning`, `battery_critical`,
 `battery_charging` or `battery_bolt` still load, and those keys are ignored.
+
+### Network signals
+
+`~/.config/omynix/apps/omn-bar/network.jsonc`, or `$OMN_BAR_NETWORK`. The only key is
+`advanced_command`, the program and arguments the panel's footer runs; an empty list hides the
+footer. `$HOME` expands when the command runs, not when the file is read.
+
+```jsonc
+{
+  "advanced_command": ["rio", "-e", "wifitui", "--theme=$HOME/.config/wifitui/theme.toml"]
+}
+```
+
+The file is reloaded while the bar runs; deleting it falls back to the default command without
+writing it again.
 
 ### App names
 
