@@ -361,6 +361,25 @@ pub fn begin_connect_saved(state: &mut State, target: &Known) {
 pub fn forget_press(state: &mut State, saved: &Known) {
     if state.confirm_forget.as_ref() == Some(&saved.profile) {
         state.confirm_forget = None;
+        // The forgotten SSID may still own the open field or a visible error; drop both so the
+        // row does not come back expanded from the available list.
+        let ap = state
+            .data
+            .networks
+            .iter()
+            .find(|network| network.ssid == saved.ssid)
+            .map(|network| network.ap.clone());
+        if ap.as_ref() == state.expanded.as_ref() {
+            state.expanded = None;
+            state.secret.clear();
+        }
+        if state
+            .error
+            .as_ref()
+            .is_some_and(|(path, _)| ap.as_ref() == Some(path))
+        {
+            state.error = None;
+        }
         state.commands.command(provider::Command::Forget {
             profile: saved.profile.clone(),
         });
@@ -1329,5 +1348,29 @@ mod tests {
             hole[3], 360.0,
             "a reopen keeps the measured card so the lower half stays clickable"
         );
+    }
+
+    #[test]
+    fn forgetting_a_row_drops_its_open_field_and_error() {
+        let mut state = state();
+        let network = row("Casa", true, Some("/org/freedesktop/NetworkManager/Settings/2"));
+        state.data = PanelData {
+            networks: vec![network.clone()],
+            ..PanelData::default()
+        };
+        state.expanded = Some(network.ap.clone());
+        state.secret.insert("hunter2!");
+        state.error = Some((
+            network.ap.clone(),
+            "No se pudo conectar; revisa la contraseña".to_owned(),
+        ));
+        let known = saved("Casa", "/org/freedesktop/NetworkManager/Settings/2", true);
+        state.confirm_forget = Some(known.profile.clone());
+
+        forget_press(&mut state, &known);
+
+        assert!(state.expanded.is_none(), "the field closes with the profile");
+        assert!(state.secret.text.is_empty());
+        assert!(state.error.is_none(), "the error goes with the profile");
     }
 }

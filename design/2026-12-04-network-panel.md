@@ -281,15 +281,16 @@ pub struct Current {
 | Wi-Fi device | `ActiveAccessPoint`, `State`, `StateReason`, `Interface`, `IpInterface`, `LastScan` | `PropertiesChanged`, `AccessPointAdded`, `AccessPointRemoved` |
 | Active AP | `Ssid`, `Strength`, `Frequency`, `Flags`, `WpaFlags`, `RsnFlags` | `PropertiesChanged` |
 | Active connection | `State`, `Devices`, `SpecificObject`, `Id` | `PropertiesChanged` |
-| Settings | `ListConnections`, each connection's `GetSettings` | `NewConnection`, `ConnectionRemoved` |
+| Settings | `ListConnections`, each connection's `Filename` and `GetSettings` | `NewConnection`, `ConnectionRemoved` |
 
 - Wi-Fi signal bars: `>= 67 -> 3`, `>= 34 -> 2`, `> 0 -> 1`, `0 -> 0`.
 - Frequency: `MHz / 1000`, one decimal, e.g. `2437 -> 2.4 GHz`, `5180 -> 5.2 GHz`.
 - SSID: raw `ay` decoded with lossy UTF-8; empty SSIDs are hidden.
 - Secured: `Flags & 1` or non-zero `WpaFlags`/`RsnFlags`.
-- Known: a connection in Settings with `802-11-wireless.ssid` equal to the network's SSID; the
-  profile path travels with the `Network` row. Profiles with no matching AP are still returned in
-  `known`, so the panel can list them dimmed.
+- Known: a file-backed connection in Settings with `802-11-wireless.ssid` equal to the network's
+  SSID; the profile path travels with the `Network` row. Volatile profiles (empty `Filename`) are
+  skipped, so an in-memory profile never claims a known row. Profiles with no matching AP are
+  still returned in `known`, so the panel can list them dimmed.
 - Forget: `Delete` on the matching `Settings.Connection` object; the panel confirms in place.
 - Connectivity `limited` or `portal` draws the warning.
 - `scanning` starts when `RequestScan` is sent and clears when the device's `LastScan` changes;
@@ -539,9 +540,9 @@ Panel (`--window omn-bar-panel --size 270x540`): `panel-list`, `panel-secret`,
 - **No secret agent:** a wrong or missing secret can produce a generic D-Bus failure instead of
   a specific one. A typed-secret attempt re-expands the field on any failure; a known profile
   re-expands it on `NO_SECRETS` and otherwise stays retryable.
-- **Volatile new profiles:** a network added from the panel is not written to disk and is gone
-  when it disconnects. Reconnecting means typing the password again. Saved profiles created
-  elsewhere still activate normally.
+- **Saved new profiles:** a network added from the panel is written to disk with its key, so it
+  joins `Redes conocidas` and reconnects without typing again. omn-bar itself never stores the
+  secret; it goes to NetworkManager once during the attempt.
 - **No iwd backend yet:** only the trait boundary exists. The NM implementation is the only one.
 - **NetworkManager restarts:** the provider reconnects when the name reappears and republishes
   state; while it is gone the indicator shows the unavailable/disconnected pose.

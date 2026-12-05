@@ -183,6 +183,12 @@ impl Nm {
         for path in connections {
             paths.push(path.clone());
             let connection = self.proxy(&path, CONNECTION_IFACE)?;
+            // A volatile profile lives only in memory and has no backing file; the known list
+            // only claims saved networks.
+            let filename: String = connection.get_property("Filename")?;
+            if filename.is_empty() {
+                continue;
+            }
             let settings: HashMap<String, HashMap<String, OwnedValue>> =
                 connection.call("GetSettings", &())?;
             if backend::profile_is_wifi(&settings)
