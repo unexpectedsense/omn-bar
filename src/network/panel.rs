@@ -660,7 +660,8 @@ fn portal_box(state: &State, colors: &palette::Colors, dark: bool) -> Option<El>
                 text("Iniciá sesión o aceptá los términos de la red para acceder a internet.")
                     .font(DETAILS_NOTE)
                     .color(colors.variant)
-                    .w_full(),
+                    .w_full()
+                    .wrap(),
             ),
     )
 }
@@ -741,7 +742,8 @@ fn dns_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
             text("VPN activa: el DNS puede estar definido por la VPN")
                 .font(DETAILS_NOTE)
                 .color(colors.variant.alpha(0.7))
-                .w_full(),
+                .w_full()
+                .wrap(),
         )
 }
 

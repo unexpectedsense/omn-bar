@@ -1391,6 +1391,18 @@ fn scene_panel_scanning(state: &mut network::panel::State) {
     state.data.scanning = true;
 }
 
+fn scene_panel_details(state: &mut network::panel::State) {
+    state.data = panel_demo();
+    state.view = network::panel::PanelView::Details;
+    state.details = network::panel::DetailsState::Connected;
+}
+
+fn scene_panel_details_portal(state: &mut network::panel::State) {
+    state.data = panel_demo();
+    state.view = network::panel::PanelView::Details;
+    state.details = network::panel::DetailsState::Portal;
+}
+
 /// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.
 const PANEL_SCENES: &[(&str, fn(&mut network::panel::State))] = &[
     ("panel-list", scene_panel_list),
@@ -1398,6 +1410,8 @@ const PANEL_SCENES: &[(&str, fn(&mut network::panel::State))] = &[
     ("panel-connecting", scene_panel_connecting),
     ("panel-error", scene_panel_error),
     ("panel-scanning", scene_panel_scanning),
+    ("panel-details", scene_panel_details),
+    ("panel-details-portal", scene_panel_details_portal),
 ];
 
 /// The headless states `--scene battery-*` and `--scene network-*` render; `--crop` keeps one

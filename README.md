@@ -112,9 +112,12 @@ range. A new protected network expands a password field (eight characters minimu
 and omn-bar never stores, logs or keeps it after the attempt. A wrong key reopens the field, a
 saved key that stopped working (the router's password changed) reopens it too when its AP is in
 range, and any other failure shows `No se pudo conectar` and leaves the row retryable. The
-footer's `Configuración de red…` runs `advanced_command` from
-[`network.jsonc`](#network-signals), by default
-`rio -e wifitui --theme=$HOME/.config/wifitui/theme.toml`.
+footer's `Configuración de red…` replaces the panel content with a static details view
+(header, connection grid, DNS presets and, in the portal look, a captive-portal block); the
+back arrow or Escape returns to the list and a press outside closes the panel. The details
+view is phase 1 only: its values are hardcoded and it sends nothing to NetworkManager. The
+`advanced_command` setting in [`network.jsonc`](#network-signals) is kept for a future
+advanced link but the footer no longer runs it.
 
 Everything is NetworkManager over D-Bus through `zbus`: the bar follows `State`, `Connectivity`,
 `PrimaryConnection`, `WirelessEnabled`, the active access point and its `Strength`/`Frequency`,
@@ -128,7 +131,7 @@ for s in 3 2 1 0 connecting off ethernet limited unavailable; do
   cargo run -- --scene "network-$s" --snap "snapshots/network-$s.png" \
     --crop network --scale 2 --at 1.0
 done
-for s in list secret connecting error scanning; do
+for s in list secret connecting error scanning details details-portal; do
   cargo run -- --window omn-bar-panel --scene "panel-$s" --snap "snapshots/panel-$s.png" \
     --size 270x540 --scale 2 --at 1.0
 done
