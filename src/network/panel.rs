@@ -7,8 +7,8 @@
 use rune::tok::{self, type_};
 use rune::{
     Align, Cx, El, Key, KeyEvent, LineCap, LoopSpec, OverlayHandle, OverlayPlacement,
-    OutsideArea, PointerButton, Shape, SystemMaterial, TextEdit, TextStyle, Tx, WindowBackdrop,
-    canvas, col, el, row, text, text_input,
+    OutsideArea, PointerButton, ScrollSpec, Shape, SystemMaterial, TextEdit, TextStyle, Tx,
+    WindowBackdrop, canvas, col, el, row, text, text_input,
 };
 
 use crate::network::{Current, Network, Outcome, PanelData, Path, Pose, arc_points, fan, provider};
@@ -494,6 +494,10 @@ fn list(
         .key("network-list")
         .w_full()
         .gap(1.0)
+        // Only the signal list scrolls: the header, the current row and the footer stay put.
+        .shrink()
+        .min_h(0.0)
+        .scroll(ScrollSpec::default())
         .focus_group();
     // The current network already has its row above; listing it again would show it twice.
     let current = state

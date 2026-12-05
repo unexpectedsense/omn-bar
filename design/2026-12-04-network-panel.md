@@ -374,7 +374,9 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
   Hidden when no Wi-Fi network is active.
 - List: on open, `RequestScan` and immediately show `scanning`; the list fills from
   `GetAllAccessPoints`, updated by `AccessPointAdded`/`Removed` until close. A subtle looping
-  shimmer sits in the header while scanning; reduced motion shows a static dim label.
+  shimmer sits in the header while scanning; reduced motion shows a static dim label. The list
+  is the only scrollable region: when the card reaches its height cap, the rows scroll under the
+  fixed header, current row and footer instead of being clipped.
 - Rows: fan, SSID, drawn lock when secured; hover uses Rune's hover style only (no own hover
   state). Selected/known rows may use `heading`.
 - Ordering: known profiles first, then descending bars, then descending raw strength, then
