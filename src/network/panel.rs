@@ -6,9 +6,9 @@
 
 use rune::tok::{self, type_};
 use rune::{
-    Cx, El, Key, KeyEvent, LineCap, LoopSpec, OverlayHandle, OverlayPlacement, OutsideArea,
-    PointerButton, Shape, SystemMaterial, TextEdit, TextStyle, Tx, WindowBackdrop, canvas, col, el,
-    row, text, text_input,
+    Align, Cx, El, Key, KeyEvent, LineCap, LoopSpec, OverlayHandle, OverlayPlacement,
+    OutsideArea, PointerButton, Shape, SystemMaterial, TextEdit, TextStyle, Tx, WindowBackdrop,
+    canvas, col, el, row, text, text_input,
 };
 
 use crate::network::{Current, Network, Outcome, PanelData, Path, Pose, arc_points, fan, provider};
@@ -579,7 +579,7 @@ fn network_row(
             el().w(9.0)
         });
 
-    let mut wrapper = col().w_full().gap(4.0).child(row);
+    let mut wrapper = col().w_full().child(row);
     if expanded {
         wrapper = wrapper.child(secret_editor(state, network, colors, t));
     }
@@ -589,6 +589,7 @@ fn network_row(
                 .font(type_::LABEL)
                 .color(colors.accent)
                 .px(12.0)
+                .pt(4.0)
                 .pb(4.0)
                 .single_line()
                 .truncate(),
@@ -610,6 +611,7 @@ fn secret_editor(
         .font(type_::LABEL)
         .color(if enabled { colors.base } else { colors.variant.alpha(0.5) })
         .h(24.0)
+        .align_y(Align::Center)
         .px(8.0)
         .radius(6.0)
         .hit()
@@ -628,6 +630,8 @@ fn secret_editor(
 
     row()
         .px(6.0)
+        .pb(6.0)
+        .offset(0.0, -4.0)
         .gap(6.0)
         .items_center()
         .child(
@@ -642,6 +646,7 @@ fn secret_editor(
                 .single_line()
                 .secure()
                 .autofocus()
+                .align_y(Align::Center)
                 .on_edit(|state: &mut State| &mut state.secret)
                 .on_submit(move |state: &mut State, _tx: &mut Tx| {
                     if state.secret.text.chars().count() >= 8 {

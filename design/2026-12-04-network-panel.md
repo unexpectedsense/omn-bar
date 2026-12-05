@@ -365,7 +365,9 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
 - Width 320 pt, height fitted to content (min about 220, capped at 560 pt or whatever the display
   leaves below the bar, whichever is shorter). Rounded card
   in the bar's tint with the same glass material, hairline border and 6 pt radius. Padding 12,
-  listed row height 24 (the current row is 30), section gaps 6.
+  listed row height 24 (the current row is 30), section gaps 6. The expanded editor sits 4 pt
+  above its layout slot so the field hugs the row's name, and keeps 6 pt of padding below so the
+  next row does not crowd it.
 - Header: `Wi-Fi` in `heading` and a drawn toggle; the toggle uses `accent` when on and
   `variant` when off, and disables itself when unavailable.
 - Current row: fan (same component), SSID in `base`, a drawn check in `accent`, and a
