@@ -370,7 +370,7 @@ impl Backend for Nm {
             )?
         } else {
             let settings: Settings = backend::settings_for(&target.ssid, secret);
-            let options: HashMap<String, Value> = HashMap::new();
+            let options = connect_options(target.secured);
             let (profile, active, _): (Path, Path, HashMap<String, OwnedValue>) = self
                 .manager
                 .call(
@@ -458,6 +458,16 @@ fn root() -> Path {
     Path::try_from("/").expect("the root path")
 }
 
+/// `AddAndActivateConnection2` options: an open network stays in memory, a protected one is
+/// saved so it joins the known list.
+fn connect_options(secured: bool) -> HashMap<String, Value<'static>> {
+    let mut options = HashMap::new();
+    if !secured {
+        options.insert("persist".to_owned(), Value::from("volatile".to_owned()));
+    }
+    options
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,6 +478,19 @@ mod tests {
         assert!(settings.contains_key("connection"));
         assert!(settings.contains_key("802-11-wireless"));
         assert!(settings.contains_key("802-11-wireless-security"));
+    }
+
+    #[test]
+    fn open_networks_are_volatile_and_protected_ones_are_saved() {
+        assert_eq!(
+            connect_options(false).get("persist"),
+            Some(&Value::from("volatile".to_owned())),
+            "an open network must not persist"
+        );
+        assert!(
+            connect_options(true).is_empty(),
+            "a typed key is saved so the SSID joins the known list"
+        );
     }
 
     #[test]

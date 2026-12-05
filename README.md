@@ -136,11 +136,12 @@ done
 
 Limitations: there is no secret agent, so a new protected network is typed in the panel; the
 resulting profile is saved to disk and joins `Redes conocidas`, where it can be reconnected or
-forgotten. NetworkManager writes the key in its own keyfile and keeps its default
-`autoconnect`, so a saved network may join on a later boot; omn-bar itself never stores or logs
-the password. There is no iwd backend yet (the backend trait is the seam); scan completion
-depends on `LastScan` (with a three-second fallback); access-point list events are dropped while
-no panel is open; the signal list scrolls when it outgrows the panel's height cap.
+forgotten. An open network is used only for the session and is not saved. NetworkManager writes
+the key in its own keyfile and keeps its default `autoconnect`, so a saved network may join on a
+later boot; omn-bar itself never stores or logs the password. There is no iwd backend yet (the
+backend trait is the seam); scan completion depends on `LastScan` (with a three-second fallback);
+access-point list events are dropped while no panel is open; the signal list scrolls when it
+outgrows the panel's height cap.
 
 ## Control
 

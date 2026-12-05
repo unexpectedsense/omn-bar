@@ -413,16 +413,19 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
     the saved profile keeps its other settings and no duplicate is left for the SSID. The field
     opens only when an AP is in range; an out-of-range saved profile shows the error under its
     dim row instead.
-  - New open SSID: `AddAndActivateConnection2(settings, device, ap, {})` with
-    `802-11-wireless` (`ssid`, `mode: infrastructure`) and no security section.
+  - New open SSID: `AddAndActivateConnection2(settings, device, ap, {"persist": "volatile"})`
+    with `802-11-wireless` (`ssid`, `mode: infrastructure`) and no security section. The
+    profile stays in memory and is dropped when the connection ends, so an open network is
+    never saved and never joins `Redes conocidas`.
   - New secured SSID: the row expands with a `text_input(...).secure()` field and a `Conectar`
     button. Settings add `802-11-wireless-security` with `key-mgmt: wpa-psk` and `psk`. Enter in
     the field submits; Escape collapses the row. `Conectar` stays disabled until the password
     has at least 8 characters.
-  - Every added profile is persisted to disk and keeps NetworkManager's `autoconnect` default,
-    so the network joins `Redes conocidas` and may join on a later boot. If the activation never
-    reaches `State == 2`, the profile the attempt added is deleted, so a rejected key neither
-    persists nor shadows a retry. `Filename` filtering keeps in-memory profiles out of `known`.
+  - A protected profile added from the panel is persisted to disk and keeps NetworkManager's
+    `autoconnect` default, so the network joins `Redes conocidas` and may join on a later boot.
+    If the activation never reaches `State == 2`, the profile the attempt added is deleted, so a
+    rejected key neither persists nor shadows a retry. `Filename` filtering keeps in-memory
+    profiles out of `known`.
   - While an attempt is pending, row presses are ignored; the pending row shows the connecting
     sweep.
   - Success is active-connection `State == 2`; failure is `4`. Any failure of an in-range
@@ -497,8 +500,9 @@ Pure, no bus:
   before out of range; available by signal; no SSID in both sections.
 - `forget_press`: first press arms the confirmation, second sends `Forget` and drops the
   field/error that belonged to the SSID; a vanished or current profile clears the confirmation.
-- `settings_for`: open vs WPA-PSK map keys and values; psk only in the secured case; SSID bytes;
-  the added profile is persisted (no `persist` option).
+- `settings_for`: open vs WPA-PSK map keys and values; psk only in the secured case; SSID bytes.
+- `connect_options`: a secured profile has no `persist` option (saved); an open one is
+  `volatile`.
 - `profile_is_secured`: true only when the settings carry the security section.
 - `Snapshot::repaints`: raw signal changes within the same bars do not repaint; SSID, status,
   connectivity, bars and `attempt` do; bandwidth never does.
@@ -548,9 +552,12 @@ Panel (`--window omn-bar-panel --size 270x540`): `panel-list`, `panel-secret`,
   a specific one. A typed-secret attempt re-expands the field on any failure; an in-range
   secured saved row also re-expands it, so a rotated key is retypeable. A failed profile added
   by an attempt is deleted; a saved profile that was retyped is updated in place.
-- **Saved new profiles:** a network added from the panel is written to disk with its key, so it
-  joins `Redes conocidas` and reconnects without typing again. omn-bar itself never stores the
-  secret; it goes to NetworkManager once during the attempt.
+- **Saved protected profiles:** a protected network added from the panel is written to disk with
+  its key, so it joins `Redes conocidas` and reconnects without typing again. omn-bar itself
+  never stores the secret; it goes to NetworkManager once during the attempt.
+- **Volatile open networks:** an open network added from the panel is created with
+  `persist: "volatile"`, so it lives only for the session and never joins `Redes conocidas`.
+  Reconnecting later means clicking it again.
 - **No iwd backend yet:** only the trait boundary exists. The NM implementation is the only one.
 - **NetworkManager restarts:** the provider reconnects when the name reappears and republishes
   state; while it is gone the indicator shows the unavailable/disconnected pose.
