@@ -115,6 +115,52 @@ impl State {
             self.error = Some((ap, "No se pudo conectar".to_owned()));
         }
     }
+
+    /// Installs the overlay handle once `App::overlay` has created it.
+    pub fn set_handle(&mut self, handle: OverlayHandle<State>) {
+        self.handle = Some(handle);
+    }
+
+    /// Opens under the trigger, or closes if already open; returns whether it is now open.
+    pub fn toggle(&mut self, display_width: f32) -> bool {
+        if self.open {
+            shut(self);
+            return false;
+        }
+        self.open = true;
+        self.expanded = None;
+        self.error = None;
+        self.pending = None;
+        self.secret.clear();
+        let placed = placement(self.trigger, display_width);
+        if let OverlayPlacement::Rect { x, y, .. } = placed {
+            self.origin = (x, y);
+        }
+        self.interest.enter();
+        self.commands.command(provider::Command::PanelOpened);
+        if let Some(handle) = &self.handle {
+            handle.set_placement(Some(placed));
+            handle.show();
+            handle.request_keys();
+            // Until the first frame reports the card's real height, assume the minimum.
+            handle.set_outside(Some(outside_area(
+                self.origin,
+                [0.0, 0.0, PANEL_W, MIN_H],
+                self.trigger,
+            )));
+        }
+        true
+    }
+
+    /// Keeps the outside catcher's card hole in step with the laid-out card.
+    pub fn card_layout(&mut self, rect: [f32; 4]) {
+        if !self.open {
+            return;
+        }
+        if let Some(handle) = &self.handle {
+            handle.set_outside(Some(outside_area(self.origin, rect, self.trigger)));
+        }
+    }
 }
 
 /// Where the card opens: centred under the bar module and clamped inside the display.
@@ -140,26 +186,69 @@ pub fn outside_area(origin: (f32, f32), card: [f32; 4], trigger: [f32; 4]) -> Ou
     }
 }
 
-/// Escape collapses an expanded row first; `false` means the panel itself should close.
+/// The shared close path; `false` means there was no overlay to hide.
+fn shut(state: &mut State) -> bool {
+    if !state.open {
+        return true;
+    }
+    state.open = false;
+    state.interest.leave();
+    state.commands.command(provider::Command::PanelClosed);
+    state.secret.clear();
+    state.expanded = None;
+    state.error = None;
+    state.pending = None;
+    match &state.handle {
+        Some(handle) => {
+            handle.release_keys();
+            handle.set_outside(None);
+            handle.hide();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Escape collapses an expanded row first; when none is open it closes the panel.
 pub fn escape(state: &mut State) -> bool {
     if state.expanded.take().is_some() {
         state.secret.clear();
         state.error = None;
-        true
     } else {
-        false
-    }
-}
-
-/// The panel's key handling: Escape is the only key the panel claims.
-pub fn on_key(state: &mut State, event: &KeyEvent, tx: &mut Tx) -> bool {
-    if event.key != Key::Escape {
-        return false;
-    }
-    if !escape(state) {
-        close(state, tx);
+        shut(state);
     }
     true
+}
+
+/// The panel's keys: Escape collapses or closes, and Enter submits an enabled secret.
+pub fn on_key(state: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
+    match event.key {
+        Key::Escape => {
+            escape(state);
+            true
+        }
+        Key::Enter => {
+            let Some(ap) = state.expanded.clone() else {
+                return false;
+            };
+            if state.secret.text.chars().count() < 8 {
+                return false;
+            }
+            let Some(target) = state
+                .data
+                .networks
+                .iter()
+                .find(|network| network.ap == ap)
+                .cloned()
+            else {
+                return false;
+            };
+            let secret = state.secret.text.clone();
+            begin_connect(state, &target, Some(secret));
+            true
+        }
+        _ => false,
+    }
 }
 
 /// A press outside the card and the trigger dismisses the panel.
@@ -171,22 +260,8 @@ pub fn outside_press(state: &mut State, button: PointerButton, tx: &mut Tx) {
 
 /// Closes once, releasing the provider interest and hiding the overlay.
 pub fn close(state: &mut State, tx: &mut Tx) {
-    if !state.open {
-        return;
-    }
-    state.open = false;
-    state.interest.leave();
-    state.commands.command(provider::Command::PanelClosed);
-    state.secret.clear();
-    state.expanded = None;
-    state.error = None;
-    state.pending = None;
-    match &state.handle {
-        Some(handle) => {
-            handle.set_outside(None);
-            handle.hide();
-        }
-        None => tx.close_window(),
+    if !shut(state) {
+        tx.close_window();
     }
 }
 
@@ -238,6 +313,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .w(PANEL_W)
         .padding(12.0)
         .gap(6.0)
+        .on_layout(|state: &mut State, rect| state.card_layout(rect))
         .fill(state.palette.tint(dark, blur))
         .system_material(SystemMaterial::Glass)
         .radius(12.0)
@@ -245,12 +321,12 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
 
     card = card.child(header(state, &colors, &t, cx.is_reduced_motion()));
     if let Some(current) = &state.data.current {
-        card = card.child(current_row(state, current, &colors, &t, cx.is_reduced_motion()));
+        card = card.child(current_row(current, &colors, &t, cx.is_reduced_motion()));
     }
     card = card.child(el().w_full().h(1.0).fill(colors.divider));
     card = card.child(list(state, &colors, &t, cx.is_reduced_motion()));
     if state.config.command().is_some() {
-        card = card.child(footer(state, &colors, &t));
+        card = card.child(footer(&colors, &t));
     }
     card
 }
@@ -323,7 +399,6 @@ fn switch(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
 }
 
 fn current_row(
-    state: &State,
     current: &Current,
     colors: &palette::Colors,
     t: &tok::Theme,
@@ -551,7 +626,7 @@ fn secret_editor(
         .child(button)
 }
 
-fn footer(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
+fn footer(colors: &palette::Colors, t: &tok::Theme) -> El {
     row()
         .w_full()
         .h(28.0)
@@ -734,6 +809,30 @@ mod tests {
             ..PanelData::default()
         });
         assert!(state.pending.is_some());
+    }
+
+    #[test]
+    fn toggling_twice_closes_the_panel() {
+        let mut state = state();
+        state.trigger = [120.0, 0.0, 20.0, 33.0];
+        assert!(state.toggle(1280.0));
+        assert!(state.open);
+        assert!(!state.toggle(1280.0));
+        assert!(!state.open);
+    }
+
+    #[test]
+    fn escape_collapses_before_it_closes() {
+        let mut state = state();
+        state.open = true;
+        state.expanded = Some(
+            Path::try_from("/org/freedesktop/NetworkManager/AccessPoint/1").unwrap(),
+        );
+        assert!(escape(&mut state));
+        assert!(state.expanded.is_none());
+        assert!(state.open);
+        assert!(escape(&mut state));
+        assert!(!state.open);
     }
 
     #[test]

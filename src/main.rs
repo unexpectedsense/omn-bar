@@ -88,10 +88,10 @@ use std::time::{Duration, UNIX_EPOCH};
 use rune::time::LocalTime;
 use rune::tok::{self, type_};
 use rune::{
-    Align, AnyWindowSpec, App, AppSpec, Color, Cx, Display, DisplayTarget, El, ExclusiveZone,
-    Family, HelpLook, Live, OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, RunOptions,
-    ScreenEdge, SystemMaterial, TextStyle, Tx, Waker, WaylandLayer, WindowBackdrop, WindowSpec,
-    col, el, oklcha, row, text,
+    Align, AnyWindowSpec, App, AppSpec, Color, ContentSizing, Cx, Display, DisplayTarget, El,
+    ExclusiveZone, Family, HelpLook, KeyPolicy, Live, OverlayHandle, OverlayInput, OverlayOptions,
+    OverlaySpec, RunOptions, ScreenEdge, SystemMaterial, TextStyle, Tx, Waker, WaylandLayer,
+    WindowBackdrop, WindowSpec, col, el, oklcha, row, text,
 };
 
 mod apps;
@@ -177,6 +177,8 @@ struct Bar {
     network: network::State,
     /// The module's last laid-out rect, for anchoring the panel below it.
     network_rect: [f32; 4],
+    /// This display's Wi-Fi panel overlay, shown when the module is pressed.
+    network_panel: Option<OverlayHandle<network::panel::State>>,
     /// The provider inbox shared by every display and the panel.
     network_commands: network::provider::Commands,
     /// The count of observers that keep the bandwidth sample alive.
@@ -209,6 +211,7 @@ fn init() -> Bar {
         battery_config: battery::config::Config::default(),
         network: network::State::default(),
         network_rect: [0.0; 4],
+        network_panel: None,
         network_commands: network::provider::Commands::detached(),
         network_interest: network::provider::Interest::default(),
         scale: 1.0,
@@ -216,6 +219,20 @@ fn init() -> Bar {
         waker: None,
         slide: Live::new([0.0, 0.0]),
         fade: Live::new(1.0),
+    }
+}
+
+impl Bar {
+    /// Shows this display's panel under the module, or hides it if it is already open.
+    fn toggle_panel(&mut self) {
+        let (Some(panel), rect, width) = (self.network_panel.clone(), self.network_rect, self.width)
+        else {
+            return;
+        };
+        panel.update(move |state, _| {
+            state.trigger = rect;
+            state.toggle(width);
+        });
     }
 }
 
@@ -350,6 +367,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     let right = right.child(
         network::view(&s.network.snapshot, &colors, cx.is_reduced_motion(), &t)
             .on_layout(|s: &mut Bar, rect| s.network_rect = rect)
+            .on_press(|s: &mut Bar| s.toggle_panel())
             .on_hover_change(|s: &mut Bar, inside, _| {
                 if s.network.hovered != inside {
                     s.network.hovered = inside;
@@ -565,6 +583,7 @@ fn main() {
     }
     let (palette, warnings) = palette::load();
     let (battery_config, battery_warnings) = battery::config::load();
+    let (network_config, network_warnings) = network::config::load();
     let battery_contrast = battery::config::contrast_warning(&battery_config, &palette);
     let (specs, items_warnings) = items_json::load();
     let (names, names_warnings) = apps::load();
@@ -573,6 +592,7 @@ fn main() {
         .chain(items_warnings)
         .chain(names_warnings)
         .chain(battery_warnings)
+        .chain(network_warnings)
         .chain(battery_contrast)
     {
         eprintln!("omn-bar: {warning}");
@@ -590,8 +610,51 @@ fn main() {
         let (network_commands, provider_rx) = network::provider::channel();
         let network_interest = network::provider::Interest::default();
         let mut bars: Vec<OverlayHandle<Bar>> = Vec::new();
+        let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
         for display in displays {
             let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
+            let panel_handle = app.overlay(
+                OverlaySpec {
+                    name: "omn-bar-wifi",
+                    size: (network::panel::PANEL_W, network::panel::MIN_H),
+                    edge: ScreenEdge::Top,
+                    margin: 0.0,
+                    align: Align::Start,
+                    inset: 0.0,
+                    interactive: true,
+                    view: network::panel::view,
+                }
+                .options(OverlayOptions {
+                    display: target(display),
+                    input: OverlayInput::All,
+                    keys: KeyPolicy::OnDemand,
+                    prewarm: true,
+                    ..Default::default()
+                })
+                .sizing(ContentSizing::FitHeight)
+                .min_size((network::panel::PANEL_W, network::panel::MIN_H))
+                .max_size((network::panel::PANEL_W, network::panel::MAX_H))
+                .wayland_layer(WaylandLayer::Overlay)
+                .exclusive_zone(ExclusiveZone::Ignore)
+                .outside(
+                    match &display.name {
+                        Some(name) => format!("omn-bar-wifi-{name}"),
+                        None => "omn-bar-wifi".to_owned(),
+                    },
+                    network::panel::outside_press,
+                )
+                .on_key(network::panel::on_key),
+                network::panel::State::for_display(
+                    palette,
+                    network_config.clone(),
+                    network_commands.clone(),
+                    network_interest.clone(),
+                    display.name.clone(),
+                ),
+            );
+            let installed = panel_handle.clone();
+            panel_handle.update(move |state, _| state.set_handle(installed.clone()));
+            panels.push(panel_handle.clone());
             let handle = app.overlay(
                 OverlaySpec {
                     name: "omn-bar",
@@ -632,6 +695,7 @@ fn main() {
                     battery_config: battery_config.clone(),
                     network: network::State::default(),
                     network_rect: [0.0; 4],
+                    network_panel: Some(panel_handle),
                     network_commands: network_commands.clone(),
                     network_interest: network_interest.clone(),
                     scale: display.scale as f32,
@@ -651,6 +715,7 @@ fn main() {
             battery::watch(bars.clone());
             network::provider::spawn(
                 bars.clone(),
+                panels.clone(),
                 network_commands.clone(),
                 provider_rx,
                 network_interest.clone(),

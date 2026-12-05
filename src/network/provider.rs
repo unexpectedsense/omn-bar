@@ -312,10 +312,12 @@ struct InFlight {
 
 struct Provider {
     bars: Vec<OverlayHandle<crate::Bar>>,
+    panels: Vec<OverlayHandle<crate::network::panel::State>>,
     backend: Option<Box<dyn Backend>>,
     snapshot: Snapshot,
     panel: PanelData,
-    panel_open: bool,
+    /// How many displays' panels are open, so one closing does not starve the others.
+    panel_opens: usize,
     tracked: Arc<RwLock<Tracked>>,
     interest: Interest,
     counters: Option<(u64, u64, Instant)>,
@@ -327,15 +329,17 @@ struct Provider {
 impl Provider {
     fn new(
         bars: Vec<OverlayHandle<crate::Bar>>,
+        panels: Vec<OverlayHandle<crate::network::panel::State>>,
         tracked: Arc<RwLock<Tracked>>,
         interest: Interest,
     ) -> Provider {
         Provider {
             bars,
+            panels,
             backend: None,
             snapshot: Snapshot::default(),
             panel: PanelData::default(),
-            panel_open: false,
+            panel_opens: 0,
             tracked,
             interest,
             counters: None,
@@ -382,7 +386,7 @@ impl Provider {
         if repaint {
             self.publish_snapshot();
         }
-        if self.panel_open {
+        if self.panel_opens > 0 {
             self.panel = PanelData {
                 unavailable: true,
                 ..PanelData::default()
@@ -414,7 +418,7 @@ impl Provider {
         self.warned = false;
 
         let mut panel_error = None;
-        let panel = if self.panel_open {
+        let panel = if self.panel_opens > 0 {
             match backend.networks() {
                 Ok(mut data) => {
                     data.scanning = self.scan_deadline.is_some();
@@ -431,7 +435,7 @@ impl Provider {
         };
 
         let mut tracked = backend.tracked();
-        tracked.panel = self.panel_open;
+        tracked.panel = self.panel_opens > 0;
         if let Ok(mut guard) = self.tracked.write() {
             *guard = tracked;
         }
@@ -482,8 +486,14 @@ impl Provider {
         }
     }
 
-    /// Panel publishing arrives with the panel overlay (Task 6); the data is already reconciled.
-    fn publish_panel(&self) {}
+    /// Hands the latest panel data to every display's overlay.
+    fn publish_panel(&self) {
+        let next = self.panel.clone();
+        for panel in &self.panels {
+            let next = next.clone();
+            panel.update(move |state, _| state.apply(next.clone()));
+        }
+    }
 
     fn scan(&mut self) {
         self.scan_deadline = Some(Instant::now() + SCAN_FALLBACK);
@@ -508,17 +518,17 @@ impl Provider {
             Command::Interest => self.sample(),
             Command::Refresh => self.refresh(),
             Command::PanelOpened => {
-                self.panel_open = true;
+                self.panel_opens = self.panel_opens.saturating_add(1);
                 self.refresh();
                 self.panel.scanning = true;
                 self.publish_panel();
                 self.scan();
             }
             Command::PanelClosed => {
-                self.panel_open = false;
+                self.panel_opens = self.panel_opens.saturating_sub(1);
                 if let Some(backend) = self.backend.as_ref() {
                     let mut tracked = backend.tracked();
-                    tracked.panel = false;
+                    tracked.panel = self.panel_opens > 0;
                     if let Ok(mut guard) = self.tracked.write() {
                         *guard = tracked;
                     }
@@ -600,7 +610,7 @@ impl Provider {
                 }
             }
             Event::AccessPointAdded(_) | Event::AccessPointRemoved(_) => {
-                if self.panel_open {
+                if self.panel_opens > 0 {
                     self.refresh();
                 }
             }
@@ -629,7 +639,7 @@ impl Provider {
         let now = Instant::now();
         if self.scan_deadline.is_some_and(|deadline| now >= deadline) {
             self.scan_deadline = None;
-            if self.panel_open {
+            if self.panel_opens > 0 {
                 self.panel.scanning = false;
                 self.publish_panel();
             }
@@ -679,7 +689,13 @@ impl Provider {
 }
 
 /// Starts the NetworkManager provider and both signal subscriptions, once per process.
-pub fn spawn(bars: Vec<OverlayHandle<crate::Bar>>, commands: Commands, rx: Receiver<Message>, interest: Interest) {
+pub fn spawn(
+    bars: Vec<OverlayHandle<crate::Bar>>,
+    panels: Vec<OverlayHandle<crate::network::panel::State>>,
+    commands: Commands,
+    rx: Receiver<Message>,
+    interest: Interest,
+) {
     let tracked = Arc::new(RwLock::new(Tracked {
         manager: true,
         ..Tracked::default()
@@ -688,7 +704,7 @@ pub fn spawn(bars: Vec<OverlayHandle<crate::Bar>>, commands: Commands, rx: Recei
     watch_name(commands.clone());
 
     std::thread::spawn(move || {
-        let mut provider = Provider::new(bars, tracked, interest);
+        let mut provider = Provider::new(bars, panels, tracked, interest);
         provider.open();
         loop {
             let message = match provider.timeout() {
