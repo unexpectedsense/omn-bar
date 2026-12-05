@@ -126,7 +126,7 @@ for s in 3 2 1 0 connecting off ethernet limited unavailable; do
 done
 for s in list secret connecting error scanning; do
   cargo run -- --window omn-bar-panel --scene "panel-$s" --snap "snapshots/panel-$s.png" \
-    --size 300x540 --scale 2 --at 1.0
+    --size 270x540 --scale 2 --at 1.0
 done
 ```
 

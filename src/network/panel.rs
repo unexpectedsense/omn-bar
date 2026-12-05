@@ -15,7 +15,7 @@ use crate::network::{Current, Network, Outcome, PanelData, Path, Pose, arc_point
 use crate::palette;
 
 /// The card's width, its height bounds and the gap under the bar module.
-pub const PANEL_W: f32 = 300.0;
+pub const PANEL_W: f32 = 270.0;
 pub const MIN_H: f32 = 220.0;
 pub const MAX_H: f32 = 420.0;
 pub const PANEL_GAP: f32 = 6.0;

@@ -361,7 +361,7 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
 └───────────────────────────────┘
 ```
 
-- Width 300 pt, height fitted to content (min about 220, capped at 420 pt or whatever the display
+- Width 270 pt, height fitted to content (min about 220, capped at 420 pt or whatever the display
   leaves below the bar, whichever is shorter). Rounded card
   in the bar's tint with the same glass material, hairline border and 6 pt radius. Padding 12,
   listed row height 24 (the current row is 30), section gaps 6. The expanded editor sits 4 pt
@@ -485,13 +485,13 @@ created in a live run. The bar snapshots keep using the module crop on the first
 
 ```
 cargo run -- --window omn-bar-panel --scene panel-list --snap snapshots/panel-list.png \
-  --size 300x540 --scale 2 --at 1.0
+  --size 270x540 --scale 2 --at 1.0
 ```
 
 Indicator (`--crop network`): `network-3`, `network-1`, `network-0`, `network-connecting`,
 `network-off`, `network-ethernet`, `network-limited`.
 
-Panel (`--window omn-bar-panel --size 300x540`): `panel-list`, `panel-secret`,
+Panel (`--window omn-bar-panel --size 270x540`): `panel-list`, `panel-secret`,
 `panel-connecting`, `panel-error`.
 
 ## Limitations and workarounds
