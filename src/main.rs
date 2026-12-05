@@ -88,10 +88,10 @@ use std::time::{Duration, UNIX_EPOCH};
 use rune::time::LocalTime;
 use rune::tok::{self, type_};
 use rune::{
-    Align, App, AppSpec, Color, Cx, Display, DisplayTarget, El, ExclusiveZone, Family, HelpLook,
-    Live, OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, RunOptions, ScreenEdge,
-    SystemMaterial, TextStyle, Tx, Waker, WaylandLayer, WindowBackdrop, WindowSpec, col, el, oklcha,
-    row, text,
+    Align, AnyWindowSpec, App, AppSpec, Color, Cx, Display, DisplayTarget, El, ExclusiveZone,
+    Family, HelpLook, Live, OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, RunOptions,
+    ScreenEdge, SystemMaterial, TextStyle, Tx, Waker, WaylandLayer, WindowBackdrop, WindowSpec,
+    col, el, oklcha, row, text,
 };
 
 mod apps;
@@ -704,7 +704,27 @@ fn main() {
                 bar.update(move |s, _| s.model = model.clone());
             }
         });
-        vec![WindowSpec::from_app("omn-bar", app)]
+        let mut windows: Vec<AnyWindowSpec> = vec![WindowSpec::from_app("omn-bar", app).into()];
+        // The panel is an overlay in the live bar; headless runs host a plain window for its
+        // snapshots, with the same view the overlay uses.
+        if rune::is_headless() {
+            windows.push(
+                WindowSpec::new(
+                    "omn-bar-panel",
+                    AppSpec {
+                        scenes: PANEL_SCENES,
+                        ..AppSpec::new(
+                            "omn-bar-panel",
+                            (320.0, 540.0),
+                            panel_init,
+                            network::panel::view,
+                        )
+                    },
+                )
+                .into(),
+            );
+        }
+        windows
     });
 }
 
@@ -1088,6 +1108,139 @@ fn scene_network_limited(s: &mut Bar) {
 fn scene_network_unavailable(s: &mut Bar) {
     s.network.snapshot.kind = network::Kind::Unavailable;
 }
+
+/// A demo access point path for the headless panel scenes.
+fn ap(n: u8) -> network::Path {
+    network::Path::try_from(
+        format!("/org/freedesktop/NetworkManager/AccessPoint/{n}").as_str(),
+    )
+    .expect("a literal object path")
+}
+
+/// What the headless panel draws before a scene changes it: the connected network and three
+/// others, one of them locked.
+fn panel_demo() -> network::PanelData {
+    let current = network::Network {
+        ssid: "AGUIBAL-5.8Ghz".to_owned(),
+        ap: ap(1),
+        strength: 51,
+        bars: 2,
+        mhz: 5260,
+        secured: true,
+        profile: Some(network::Path::try_from(
+            "/org/freedesktop/NetworkManager/Settings/2",
+        )
+        .expect("a literal object path")),
+    };
+    network::PanelData {
+        networks: vec![
+            current.clone(),
+            network::Network {
+                ssid: "Casa".to_owned(),
+                ap: ap(2),
+                strength: 88,
+                bars: 3,
+                mhz: 2437,
+                secured: true,
+                profile: None,
+            },
+            network::Network {
+                ssid: "Cafe-Guest".to_owned(),
+                ap: ap(3),
+                strength: 60,
+                bars: 2,
+                mhz: 5180,
+                secured: true,
+                profile: None,
+            },
+            network::Network {
+                ssid: "Plaza".to_owned(),
+                ap: ap(4),
+                strength: 30,
+                bars: 1,
+                mhz: 2412,
+                secured: false,
+                profile: None,
+            },
+        ],
+        current: Some(network::Current {
+            ssid: current.ssid.clone(),
+            mhz: current.mhz,
+            bars: current.bars,
+            secured: current.secured,
+            active: network::Path::try_from(
+                "/org/freedesktop/NetworkManager/ActiveConnection/2",
+            )
+            .expect("a literal object path"),
+            device: network::Path::try_from("/org/freedesktop/NetworkManager/Devices/3")
+                .expect("a literal object path"),
+        }),
+        scanning: false,
+        unavailable: false,
+        wireless: true,
+        attempt: None,
+        outcome: None,
+    }
+}
+
+/// The panel's demo state for `--window omn-bar-panel`; the live bar never creates it.
+fn panel_init() -> network::panel::State {
+    let mut state = network::panel::State::for_display(
+        palette::Palette::default(),
+        network::config::Config::default(),
+        network::provider::Commands::detached(),
+        network::provider::Interest::default(),
+        None,
+    );
+    state.data = panel_demo();
+    state
+}
+
+fn scene_panel_list(state: &mut network::panel::State) {
+    state.data = panel_demo();
+}
+
+fn scene_panel_secret(state: &mut network::panel::State) {
+    state.data = panel_demo();
+    state.expanded = Some(ap(3));
+    state.secret = rune::TextEdit::new("hunter2!");
+}
+
+fn scene_panel_connecting(state: &mut network::panel::State) {
+    state.data = panel_demo();
+    state.data.attempt = Some(network::Attempt {
+        active: network::Path::try_from(
+            "/org/freedesktop/NetworkManager/ActiveConnection/9",
+        )
+        .expect("a literal object path"),
+        ssid: Some("Cafe-Guest".to_owned()),
+        mhz: Some(5180),
+        bars: Some(2),
+        secured: true,
+    });
+}
+
+fn scene_panel_error(state: &mut network::panel::State) {
+    state.data = panel_demo();
+    state.error = Some((
+        ap(3),
+        "No se pudo conectar; revisa la contraseña".to_owned(),
+    ));
+}
+
+fn scene_panel_scanning(state: &mut network::panel::State) {
+    state.data = panel_demo();
+    state.data.scanning = true;
+}
+
+/// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.
+const PANEL_SCENES: &[(&str, fn(&mut network::panel::State))] = &[
+    ("panel-list", scene_panel_list),
+    ("panel-secret", scene_panel_secret),
+    ("panel-connecting", scene_panel_connecting),
+    ("panel-error", scene_panel_error),
+    ("panel-scanning", scene_panel_scanning),
+];
 
 /// The headless states `--scene battery-*` and `--scene network-*` render; `--crop` keeps one
 /// module alone.
