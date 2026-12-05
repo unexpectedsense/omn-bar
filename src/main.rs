@@ -120,8 +120,8 @@ const CLOCK: TextStyle = TextStyle::new(12.5, 600.0).features("'tnum' 1");
 /// The launcher's glyph (U+F108, a desktop) comes from a Nerd Font: name the families that carry
 /// it, or Rune draws its missing-glyph box with the code point. The list is tried in order and
 /// falls back to the sans slot when none is installed.
-const ICON: TextStyle = TextStyle::new(13.5, 400.0)
-    .family(Family::Named("CaskaydiaMono Nerd Font, Symbols Nerd Font"));
+const ICON: TextStyle =
+    TextStyle::new(13.5, 400.0).family(Family::Named("CaskaydiaMono Nerd Font, Symbols Nerd Font"));
 /// The desktop glyph covers its square more than the others do, so the first icon sets it a touch
 /// smaller to match their weight, while Walker's mark carries less ink and can run a touch larger.
 const ICON_FIRST: TextStyle = TextStyle { size: 12.0, ..ICON };
@@ -253,18 +253,14 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     cx.help_look(HelpLook::system(dark).arrow(7.0));
 
     let workspaces = s.model.for_output(s.output.as_deref());
-    let mut left = row()
-        .h_full()
-        .items_center()
-        .gap(9.0)
-        .child(icon_button(
-            '\u{f108}',
-            ICON_FIRST,
-            Some("SUPER + ESCAPE"),
-            "omynix-menu",
-            colors.base,
-            t.hover,
-        ));
+    let mut left = row().h_full().items_center().gap(9.0).child(icon_button(
+        '\u{f108}',
+        ICON_FIRST,
+        Some("SUPER + ESCAPE"),
+        "omynix-menu",
+        colors.base,
+        t.hover,
+    ));
     if !workspaces.is_empty() {
         // The divider and the lines read as one region, so the extra room goes on its outside:
         // a little towards the first icon and a lot towards Walker.
@@ -335,10 +331,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         state,
         &colors,
     )
-    .absolute(
-        s.width / 2.0 - divider,
-        (SURFACE - center::PILL_H) / 2.0,
-    );
+    .absolute(s.width / 2.0 - divider, (SURFACE - center::PILL_H) / 2.0);
     let mut center = row()
         .grow(1.0)
         .h_full()
@@ -363,9 +356,16 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
             text(s.clock.date.clone())
                 .font(type_::LABEL)
                 .color(colors.variant),
-        );
-    let right = right.child(
-        network::view(&s.network.snapshot, &colors, cx.is_reduced_motion(), &t)
+        )
+        .child(el().w(1.0).h(13.0).fill(colors.divider));
+    let right = right
+        .child(
+            network::view(
+                &s.network.snapshot,
+                &colors,
+                cx.is_reduced_motion(),
+                &t,
+            )
             .on_layout(|s: &mut Bar, rect| s.network_rect = rect)
             .on_press(|s: &mut Bar| s.toggle_panel())
             .on_hover_change(|s: &mut Bar, inside, _| {
@@ -380,7 +380,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                         .command(network::provider::Command::Interest);
                 }
             }),
-    );
+        );
     // Future right-block modules go before the battery, so the battery stays flush with the
     // right edge. A machine with no battery draws no module at all.
     let right = match s.battery.reading {
@@ -455,7 +455,8 @@ fn icon_button(
 /// Rasterizes this display's configured drawings and keeps the overlay's waker, so a later change
 /// to `items.jsonc` can rasterize the new drawings without a restart.
 fn items_setup(bar: &mut Bar, waker: Waker) {
-    bar.items.load(waker.clone(), bar.scale, (*bar.specs).clone());
+    bar.items
+        .load(waker.clone(), bar.scale, (*bar.specs).clone());
     bar.icons.load(waker.clone(), bar.scale, &bar.names);
     bar.waker = Some(waker);
 }
@@ -548,7 +549,11 @@ fn pill(w: &niri::Workspace, dark: bool, accent: Color) -> El {
     } else {
         accent.alpha(WS_ALPHA_EMPTY)
     };
-    let width = if w.focused { WS_LINE_W_FOCUSED } else { WS_LINE_W };
+    let width = if w.focused {
+        WS_LINE_W_FOCUSED
+    } else {
+        WS_LINE_W
+    };
     let (idx, name) = (w.idx, w.name.clone());
     row()
         .key(format!("ws-{}", w.id))
@@ -561,7 +566,12 @@ fn pill(w: &niri::Workspace, dark: bool, accent: Color) -> El {
         .hover(t.hover)
         .hit()
         .on_press(move |_: &mut Bar| niri::focus_workspace(idx, name.clone()))
-        .child(el().w(width).h(WS_LINE_H).radius(WS_LINE_H / 2.0).fill(fill))
+        .child(
+            el().w(width)
+                .h(WS_LINE_H)
+                .radius(WS_LINE_H / 2.0)
+                .fill(fill),
+        )
 }
 
 fn poll(s: &mut Bar, _t: f64, tx: &mut Tx) -> bool {
@@ -1195,8 +1205,10 @@ fn scene_network_0(s: &mut Bar) {
 fn scene_network_connecting(s: &mut Bar) {
     s.network.snapshot.kind = network_wifi(2, network::Connectivity::Full);
     s.network.snapshot.attempt = Some(network::Attempt {
-        active: network::Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/1")
-            .expect("a valid object path"),
+        active: network::Path::try_from(
+            "/org/freedesktop/NetworkManager/ActiveConnection/1",
+        )
+        .expect("a valid object path"),
         ssid: Some("AGUIBAL-5.8Ghz".to_owned()),
         mhz: Some(5180),
         bars: Some(2),
