@@ -31,6 +31,29 @@ pub struct Pending {
     pub typed: bool,
 }
 
+/// What pressing a row should do.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RowAction {
+    Connect { secret: bool },
+    Expand,
+    Current,
+    Ignore,
+}
+
+/// The current network stays put; known or open networks connect; new secured ones ask first.
+pub fn row_action(row: &Network, current: &Option<Current>) -> RowAction {
+    if current
+        .as_ref()
+        .is_some_and(|current| current.ssid == row.ssid)
+    {
+        RowAction::Current
+    } else if row.profile.is_some() || !row.secured {
+        RowAction::Connect { secret: false }
+    } else {
+        RowAction::Expand
+    }
+}
+
 /// The panel's own state, one per display.
 pub struct State {
     pub data: PanelData,
@@ -244,6 +267,7 @@ pub fn on_key(state: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
                 return false;
             };
             let secret = state.secret.text.clone();
+            state.secret.clear();
             begin_connect(state, &target, Some(secret));
             true
         }
@@ -513,7 +537,6 @@ fn network_row(
             .is_some_and(|pending| pending.ssid == network.ssid);
     let target = network.clone();
     let secured = network.secured;
-    let profile = network.profile.is_some();
 
     let row = row()
         .key(format!("network-{}", network.ap.as_str()))
@@ -525,14 +548,14 @@ fn network_row(
         .hit()
         .role("button")
         .label(network.ssid.clone())
-        .on_press(move |state: &mut State| {
-            if secured && !profile {
+        .on_press(move |state: &mut State| match row_action(&target, &state.data.current) {
+            RowAction::Expand => {
                 state.expanded = Some(target.ap.clone());
                 state.error = None;
                 state.secret.clear();
-            } else {
-                begin_connect(state, &target, None);
             }
+            RowAction::Connect { .. } => begin_connect(state, &target, None),
+            RowAction::Current | RowAction::Ignore => {}
         })
         .child(if connecting {
             fan(Pose::Connecting, colors, reduced_motion)
@@ -592,6 +615,7 @@ fn secret_editor(
         .on_press(move |state: &mut State| {
             if state.secret.text.chars().count() >= 8 {
                 let secret = state.secret.text.clone();
+                state.secret.clear();
                 begin_connect(state, &target, Some(secret));
             }
         });
@@ -619,6 +643,7 @@ fn secret_editor(
                 .on_submit(move |state: &mut State, _tx: &mut Tx| {
                     if state.secret.text.chars().count() >= 8 {
                         let secret = state.secret.text.clone();
+                        state.secret.clear();
                         begin_connect(state, &submit, Some(secret));
                     }
                 }),
@@ -833,6 +858,41 @@ mod tests {
         assert!(state.open);
         assert!(escape(&mut state));
         assert!(!state.open);
+    }
+
+    #[test]
+    fn a_saved_or_open_network_connects_without_a_field() {
+        let open = row("Cafe", false, None);
+        assert_eq!(
+            row_action(&open, &None),
+            RowAction::Connect { secret: false }
+        );
+        let saved = row("Home", true, Some("/org/freedesktop/NetworkManager/Settings/1"));
+        assert_eq!(
+            row_action(&saved, &None),
+            RowAction::Connect { secret: false }
+        );
+    }
+
+    #[test]
+    fn a_new_secured_network_expands_the_field() {
+        let secured = row("Hotel", true, None);
+        assert_eq!(row_action(&secured, &None), RowAction::Expand);
+    }
+
+    #[test]
+    fn the_current_network_is_not_reconnected() {
+        let target = row("Home", true, None);
+        let current = Current {
+            ssid: "Home".to_owned(),
+            mhz: 5180,
+            bars: 3,
+            secured: true,
+            active: Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/1")
+                .unwrap(),
+            device: Path::try_from("/org/freedesktop/NetworkManager/Devices/2").unwrap(),
+        };
+        assert_eq!(row_action(&target, &Some(current)), RowAction::Current);
     }
 
     #[test]

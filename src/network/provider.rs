@@ -19,7 +19,7 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 use zbus::MatchRule;
 
 use crate::network::backend::{self, Backend, Progress, Tracked};
-use crate::network::{Bandwidth, Kind, Network, PanelData, Path, Snapshot, nm};
+use crate::network::{Attempt, Bandwidth, Kind, Network, Outcome, PanelData, Path, Snapshot, nm};
 
 /// How often the interface counters are sampled while someone is looking.
 const SAMPLE: Duration = Duration::from_secs(3);
@@ -148,6 +148,32 @@ pub fn rate(
         rx: now.0.saturating_sub(previous.0) as f64 / elapsed,
         tx: now.1.saturating_sub(previous.1) as f64 / elapsed,
         known: true,
+    }
+}
+
+/// The result of a finished attempt, or `None` while it is still connecting.
+pub fn outcome(seq: u64, attempt: &Attempt, progress: Progress, typed: bool) -> Option<Outcome> {
+    let ssid = attempt.ssid.clone().unwrap_or_default();
+    outcome_for(seq, ssid, progress, typed)
+}
+
+fn outcome_for(seq: u64, ssid: String, progress: Progress, typed: bool) -> Option<Outcome> {
+    match progress {
+        Progress::Connecting => None,
+        Progress::Activated => Some(Outcome {
+            seq,
+            ssid,
+            ok: true,
+            no_secrets: false,
+            typed,
+        }),
+        Progress::Failed { no_secrets } => Some(Outcome {
+            seq,
+            ssid,
+            ok: false,
+            no_secrets,
+            typed,
+        }),
     }
 }
 
@@ -306,7 +332,8 @@ fn watch_name(commands: Commands) {
 }
 
 struct InFlight {
-    active: Path,
+    attempt: Attempt,
+    typed: bool,
     deadline: Instant,
 }
 
@@ -323,6 +350,7 @@ struct Provider {
     counters: Option<(u64, u64, Instant)>,
     scan_deadline: Option<Instant>,
     in_flight: Option<InFlight>,
+    outcome_seq: u64,
     warned: bool,
 }
 
@@ -345,6 +373,7 @@ impl Provider {
             counters: None,
             scan_deadline: None,
             in_flight: None,
+            outcome_seq: 0,
             warned: false,
         }
     }
@@ -403,6 +432,11 @@ impl Provider {
 
     /// Re-reads the snapshot, and the panel list while the panel is open.
     fn refresh(&mut self) {
+        self.refresh_with(None);
+    }
+
+    /// Refreshes and, when an attempt just finished, delivers its outcome exactly once.
+    fn refresh_with(&mut self, outcome: Option<Outcome>) {
         let Some(backend) = self.backend.as_mut() else {
             self.unavailable();
             return;
@@ -423,6 +457,7 @@ impl Provider {
                 Ok(mut data) => {
                     data.scanning = self.scan_deadline.is_some();
                     data.attempt = snapshot.attempt.clone();
+                    data.outcome = outcome;
                     Some(data)
                 }
                 Err(err) => {
@@ -457,6 +492,8 @@ impl Provider {
         if let Some(panel) = panel {
             self.panel = panel;
             self.publish_panel();
+            // Delivered once: a later refresh or a panel opened later must not see it again.
+            self.panel.outcome = None;
         }
     }
 
@@ -556,27 +593,75 @@ impl Provider {
     }
 
     fn connect(&mut self, target: Network, secret: Option<String>) {
+        let typed = secret.is_some();
         let Some(backend) = self.backend.as_mut() else {
             return;
         };
-        match backend.connect(&target, secret.as_deref()) {
+        let result = backend.connect(&target, secret.as_deref());
+        // The secret has done its work; nothing below keeps it.
+        drop(secret);
+        match result {
             Ok(attempt) => {
                 self.in_flight = Some(InFlight {
-                    active: attempt.active.clone(),
+                    attempt: attempt.clone(),
+                    typed,
                     deadline: Instant::now() + CONNECT_FALLBACK,
                 });
                 self.snapshot.attempt = Some(attempt.clone());
                 self.publish_snapshot();
-                self.panel.attempt = Some(attempt);
+                self.panel.attempt = Some(attempt.clone());
+                // Follow the activation itself, not just whatever is primary right now.
+                if let Ok(mut guard) = self.tracked.write() {
+                    guard.active = Some(attempt.active.clone());
+                }
                 self.publish_panel();
             }
-            Err(err) => self.warn(err),
+            Err(err) => {
+                self.warn(err);
+                self.fail_before_connect(&target, typed);
+            }
         }
+    }
+
+    /// Publishes a failure for an attempt that never reached the bus.
+    fn fail_before_connect(&mut self, target: &Network, typed: bool) {
+        let seq = self.outcome_seq + 1;
+        let Some(outcome) = outcome_for(
+            seq,
+            target.ssid.clone(),
+            Progress::Failed { no_secrets: false },
+            typed,
+        ) else {
+            return;
+        };
+        self.outcome_seq = seq;
+        self.snapshot.attempt = None;
+        self.panel.attempt = None;
+        self.refresh_with(Some(outcome));
+    }
+
+    /// Consumes one attempt's result and publishes it with the refreshed data.
+    fn complete(&mut self, attempt: &Attempt, progress: Progress, typed: bool) {
+        let seq = self.outcome_seq + 1;
+        let Some(outcome) = outcome(seq, attempt, progress, typed) else {
+            return;
+        };
+        self.outcome_seq = seq;
+        self.in_flight = None;
+        self.snapshot.attempt = None;
+        self.panel.attempt = None;
+        self.refresh_with(Some(outcome));
     }
 
     /// Follows the active connection's own state, which the bus reports as `State` changes.
     fn progress(&mut self) {
-        let Some(active) = self.in_flight.as_ref().map(|flight| flight.active.clone()) else {
+        let Some((active, typed, attempt)) = self.in_flight.as_ref().map(|flight| {
+            (
+                flight.attempt.active.clone(),
+                flight.typed,
+                flight.attempt.clone(),
+            )
+        }) else {
             return;
         };
         let result = match self.backend.as_mut() {
@@ -584,10 +669,16 @@ impl Provider {
             None => return,
         };
         match result {
-            Ok(Progress::Connecting) => {}
-            Ok(Progress::Activated | Progress::Failed { .. }) | Err(_) => {
-                self.in_flight = None;
-                self.refresh();
+            Ok(Progress::Connecting) => {
+                // Keep the row's spinner visible while the activation climbs.
+                self.publish_snapshot();
+                self.panel.attempt = self.snapshot.attempt.clone();
+                self.publish_panel();
+            }
+            Ok(progress) => self.complete(&attempt, progress, typed),
+            Err(err) => {
+                self.warn(err);
+                self.complete(&attempt, Progress::Failed { no_secrets: false }, typed);
             }
         }
     }
@@ -602,7 +693,7 @@ impl Provider {
                 if self
                     .in_flight
                     .as_ref()
-                    .is_some_and(|flight| flight.active == path)
+                    .is_some_and(|flight| flight.attempt.active == path)
                 {
                     self.progress();
                 } else {
@@ -630,7 +721,9 @@ impl Provider {
             timeout = timeout.min(deadline.saturating_duration_since(now));
         }
         if let Some(flight) = &self.in_flight {
-            timeout = timeout.min(flight.deadline.saturating_duration_since(now));
+            timeout = timeout
+                .min(Duration::from_secs(1))
+                .min(flight.deadline.saturating_duration_since(now));
         }
         Some(timeout)
     }
@@ -644,10 +737,17 @@ impl Provider {
                 self.publish_panel();
             }
         }
-        if let Some(deadline) = self.in_flight.as_ref().map(|flight| flight.deadline) {
+        if let Some((deadline, attempt, typed)) = self
+            .in_flight
+            .as_ref()
+            .map(|flight| (flight.deadline, flight.attempt.clone(), flight.typed))
+        {
             if now >= deadline {
-                self.in_flight = None;
-                self.refresh();
+                eprintln!(
+                    "omn-bar: network: the connection to {} timed out",
+                    attempt.ssid.as_deref().unwrap_or("the network")
+                );
+                self.complete(&attempt, Progress::Failed { no_secrets: false }, typed);
             } else {
                 self.progress();
             }
@@ -733,6 +833,7 @@ pub fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::network::Attempt;
     use std::time::{Duration, Instant};
 
     fn path(text: &str) -> Path {
@@ -791,6 +892,50 @@ mod tests {
             "AccessPointAdded",
             true
         ));
+    }
+
+    fn attempt() -> Attempt {
+        Attempt {
+            active: path("/org/freedesktop/NetworkManager/ActiveConnection/1"),
+            ssid: Some("Home".to_owned()),
+            mhz: Some(5180),
+            bars: Some(3),
+            secured: true,
+        }
+    }
+
+    #[test]
+    fn a_typed_failure_builds_a_typed_outcome() {
+        let result = outcome(
+            1,
+            &attempt(),
+            Progress::Failed { no_secrets: false },
+            true,
+        )
+        .expect("a finished attempt has an outcome");
+        assert_eq!(result.ssid, "Home");
+        assert!(!result.ok);
+        assert!(result.typed);
+        assert!(!result.no_secrets);
+    }
+
+    #[test]
+    fn an_untyped_no_secrets_failure_asks_for_the_password() {
+        let result = outcome(
+            2,
+            &attempt(),
+            Progress::Failed { no_secrets: true },
+            false,
+        )
+        .expect("a finished attempt has an outcome");
+        assert!(!result.ok);
+        assert!(result.no_secrets);
+        assert!(!result.typed);
+    }
+
+    #[test]
+    fn a_connecting_attempt_has_no_outcome_yet() {
+        assert!(outcome(1, &attempt(), Progress::Connecting, false).is_none());
     }
 
     #[test]
