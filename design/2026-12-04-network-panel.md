@@ -381,8 +381,10 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
   listed row height 24 (the current row is 30), section gaps 6. The expanded editor sits 4 pt
   above its layout slot so the field hugs the row's name, and keeps 6 pt of padding below so the
   next row does not crowd it.
-- Header: `Wi-Fi` in `heading` and a drawn toggle; the toggle uses `accent` when on and
-  `variant` when off, and disables itself when unavailable.
+- Header: `Wi-Fi` in `heading` at 13 pt Inter Black and a drawn toggle; the toggle uses `accent`
+  when on and `variant` when off, and disables itself when unavailable. The family is named
+  explicitly because the built-in faces stop at SemiBold; naming it loads the installed Inter
+  weights, and a machine without them falls back to the closest bundled face.
 - Current row: fan (same component), SSID in `base`, a drawn check in `accent`, and a
   `Desconectar` action that calls `DeactivateConnection` on the current Wi-Fi active connection.
   Hidden when no Wi-Fi network is active.
@@ -393,8 +395,9 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
   fixed header, current row and footer instead of being clipped. It is split into two sections:
   `Redes conocidas` lists the saved Wi-Fi profiles minus the current SSID, and `Redes
   disponibles` lists the scan minus the current SSID and every known SSID, so a network appears
-  in one section only. A section with no rows is hidden; the empty-list message remains only
-  when both are empty.
+  in one section only. Section labels are 10.5 pt Inter Light in `variant`, a step under the
+  rows. A section with no rows is hidden; the empty-list message remains only when both are
+  empty.
 - Rows: fan, SSID, drawn lock when secured; hover uses Rune's hover style only (no own hover
   state). Saved rows add an `Olvidar` text action: the first press arms `¿Olvidar?`, the second
   deletes the profile, and connecting, opening or closing cancels it. A saved profile with no AP

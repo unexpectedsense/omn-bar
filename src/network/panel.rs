@@ -6,7 +6,7 @@
 
 use rune::tok::{self, type_};
 use rune::{
-    Align, Cx, El, Key, KeyEvent, LineCap, LoopSpec, OverlayHandle, OverlayPlacement,
+    Align, Cx, El, Family, Key, KeyEvent, LineCap, LoopSpec, OverlayHandle, OverlayPlacement,
     OutsideArea, PointerButton, ScrollSpec, Shape, SystemMaterial, TextEdit, TextStyle, Tx,
     WindowBackdrop, canvas, col, el, row, text, text_input,
 };
@@ -22,7 +22,12 @@ pub const MIN_H: f32 = 220.0;
 pub const MAX_H: f32 = 420.0;
 pub const PANEL_GAP: f32 = 6.0;
 
-const HEADING: TextStyle = TextStyle::new(13.0, 900.0);
+/// The card's title: the installed Inter at its blackest cut. The built-in faces stop at
+/// SemiBold, so naming the family loads the full set from the system; without it, weight 900
+/// still resolves to the closest bundled face.
+const HEADING: TextStyle = TextStyle::new(13.0, 900.0).family(Family::Named("Inter"));
+/// The section labels: light and a step under body size, so they separate rather than compete.
+const SECTION: TextStyle = TextStyle::new(10.5, 300.0).family(Family::Named("Inter"));
 const CHECK: [[f32; 2]; 3] = [[0.6, 3.8], [2.9, 6.1], [7.2, 1.2]];
 
 /// The attempt the panel is waiting on, whether typed here or started elsewhere.
@@ -708,7 +713,7 @@ fn list(
 
 fn section_title(label: &str, colors: &palette::Colors) -> El {
     text(label)
-        .font(type_::SECTION)
+        .font(SECTION)
         .color(colors.variant)
         .px(6.0)
         .pt(4.0)
