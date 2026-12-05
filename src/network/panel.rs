@@ -34,6 +34,15 @@ const CHECK: [[f32; 2]; 3] = [[0.6, 3.8], [2.9, 6.1], [7.2, 1.2]];
 const DETAILS_TITLE: TextStyle = TextStyle::new(14.0, 700.0).mono();
 /// The state line under the SSID: small, spaced out, uppercase in the copy.
 const DETAILS_STATUS: TextStyle = TextStyle::new(10.0, 500.0).mono().tracking(1.0);
+/// The grid's labels and values: mono, one step under the status.
+const DETAILS_LABEL: TextStyle = TextStyle::new(10.0, 400.0).mono();
+const DETAILS_VALUE: TextStyle = TextStyle::new(10.0, 500.0).mono();
+/// The DNS section title.
+const DETAILS_SECTION: TextStyle = TextStyle::new(10.0, 500.0).mono().tracking(1.0);
+/// The four DNS presets; the slight negative tracking lets "Personalizado" fit its quarter.
+const DETAILS_DNS: TextStyle = TextStyle::new(8.0, 500.0).mono().tracking(-0.3);
+/// The portal note and the VPN demo note.
+const DETAILS_NOTE: TextStyle = TextStyle::new(9.0, 400.0).mono();
 /// The SSID shown when no network is connected in a headless or demo scene.
 const DEMO_SSID: &str = "AGUIBAL-5.8Ghz";
 
@@ -57,6 +66,16 @@ pub enum DetailsState {
 
 /// The hand switch for the two static looks; change it to `Portal` and rebuild.
 pub const DETAILS_PREVIEW: DetailsState = DetailsState::Connected;
+
+/// The DNS presets shown by the static selector.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DnsChoice {
+    #[default]
+    Dhcp,
+    Cloudflare,
+    Google,
+    Custom,
+}
 
 /// The attempt the panel is waiting on, whether typed here or started elsewhere.
 #[derive(Clone, Debug, PartialEq)]
@@ -130,6 +149,8 @@ pub struct State {
     pub view: PanelView,
     /// The static details look in phase 1.
     pub details: DetailsState,
+    /// The DNS preset the static selector highlights.
+    pub dns: DnsChoice,
     pub last_outcome: u64,
 }
 
@@ -161,6 +182,7 @@ impl State {
             max_height: MAX_H,
             view: PanelView::Main,
             details: DETAILS_PREVIEW,
+            dns: DnsChoice::Dhcp,
             last_outcome: 0,
         }
     }
@@ -339,6 +361,11 @@ pub fn open_details(state: &mut State) {
 /// The back arrow and Escape: return to the main content without closing the panel.
 pub fn go_back(state: &mut State) {
     state.view = PanelView::Main;
+}
+
+/// Phase 1 only updates the visual selection.
+pub fn select_dns(state: &mut State, choice: DnsChoice) {
+    state.dns = choice;
 }
 
 /// Escape goes back from the details view first; from the main view it collapses an expanded
@@ -550,6 +577,9 @@ fn details_view(
     reduced_motion: bool,
 ) -> El {
     card = card.child(details_header(state, colors, t, dark, reduced_motion));
+    card = card.child(details_grid(colors));
+    card = card.child(el().w_full().h(1.0).fill(colors.divider));
+    card = card.child(dns_section(state, colors, t));
     card
 }
 
@@ -588,6 +618,114 @@ fn details_header(
                 ),
         )
         .child(qr_placeholder(colors))
+}
+
+fn details_grid(colors: &palette::Colors) -> El {
+    col()
+        .w_full()
+        .gap(4.0)
+        .child(detail_pair("Señal", "-52 dBm", "Frecuencia", "5 GHz", colors))
+        .child(detail_pair("IP", "192.168.1.34", "Gateway", "192.168.1.1", colors))
+        .child(detail_pair("Ping", "12 ms", "", "", colors))
+        .child(detail_full("DNS en uso", "192.168.1.1", colors))
+}
+
+fn detail_pair(
+    left_label: &str,
+    left_value: &str,
+    right_label: &str,
+    right_value: &str,
+    colors: &palette::Colors,
+) -> El {
+    row()
+        .w_full()
+        .gap(12.0)
+        .child(detail_cell(left_label, left_value, colors).grow(1.0))
+        .child(detail_cell(right_label, right_value, colors).grow(1.0))
+}
+
+fn detail_cell(label: &str, value: &str, colors: &palette::Colors) -> El {
+    if label.is_empty() {
+        return el();
+    }
+    row()
+        .gap(4.0)
+        .items_center()
+        .child(text(label).font(DETAILS_LABEL).color(colors.variant))
+        .child(el().grow(1.0))
+        .child(
+            text(value)
+                .font(DETAILS_VALUE)
+                .color(colors.base)
+                .align(Align::End)
+                .single_line()
+                .truncate(),
+        )
+}
+
+fn detail_full(label: &str, value: &str, colors: &palette::Colors) -> El {
+    row()
+        .w_full()
+        .items_center()
+        .child(text(label).font(DETAILS_LABEL).color(colors.variant))
+        .child(el().grow(1.0))
+        .child(text(value).font(DETAILS_VALUE).color(colors.base))
+}
+
+fn dns_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(
+            text("SERVIDOR DNS")
+                .font(DETAILS_SECTION)
+                .color(colors.variant)
+                .single_line()
+                .truncate(),
+        )
+        .child(
+            row()
+                .w_full()
+                .gap(2.0)
+                .child(dns_button(state, DnsChoice::Dhcp, "DHCP", colors, t))
+                .child(dns_button(state, DnsChoice::Cloudflare, "Cloudflare", colors, t))
+                .child(dns_button(state, DnsChoice::Google, "Google", colors, t))
+                .child(dns_button(state, DnsChoice::Custom, "Personalizado", colors, t)),
+        )
+        .child(
+            text("VPN activa: el DNS puede estar definido por la VPN")
+                .font(DETAILS_NOTE)
+                .color(colors.variant.alpha(0.7))
+                .w_full(),
+        )
+}
+
+fn dns_button(
+    state: &State,
+    choice: DnsChoice,
+    label: &'static str,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+) -> El {
+    let selected = state.dns == choice;
+    let mut button = text(label)
+        .font(DETAILS_DNS)
+        .color(if selected { colors.base } else { colors.variant })
+        .h(26.0)
+        .align(Align::Center)
+        .align_y(Align::Center)
+        .grow(1.0)
+        .radius(6.0)
+        .hit()
+        .role("button")
+        .label(label)
+        .on_press(move |state: &mut State| select_dns(state, choice));
+    if selected {
+        button = button.fill(t.control_off);
+    } else {
+        button = button.border(1.0, colors.divider);
+    }
+    button
 }
 
 fn back_button(colors: &palette::Colors, t: &tok::Theme) -> El {
@@ -1965,5 +2103,16 @@ mod tests {
             details_status(DetailsState::Connected, true).1,
             details_status(DetailsState::Portal, true).1
         );
+    }
+
+    #[test]
+    fn selecting_a_dns_preset_is_ui_only() {
+        let (commands, rx) = provider::channel();
+        let mut state = state();
+        state.commands = commands;
+        assert_eq!(state.dns, DnsChoice::Dhcp);
+        select_dns(&mut state, DnsChoice::Cloudflare);
+        assert_eq!(state.dns, DnsChoice::Cloudflare);
+        assert!(rx.try_recv().is_err(), "no system command goes out in phase 1");
     }
 }
