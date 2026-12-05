@@ -68,3 +68,9 @@ Done:
 - **Detect the compositor.** One binary has to pick its backend at start-up (an environment
   variable the compositors set, or probing their sockets) and fall back to a quiet bar with no
   workspaces when it does not recognise the desktop, instead of failing to start.
+
+## Display an estimate of the remaining usage time for the device—based on its current charge percentage—in a second row within the battery tooltip.
+
+## Reduce the border-radius of the tooltips and align their styles and colors with the application's color palette.
+
+## change hello in empty workspace for "HelloWorld!", and reduce the top padding to improve vertical centering, specifically for this particular case
