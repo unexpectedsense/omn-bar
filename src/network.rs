@@ -4,6 +4,7 @@
 //! [`PanelData`]. Equality is deliberately narrow: the drawn state is what schedules a repaint,
 //! so a bandwidth sample never redraws a resting bar.
 
+pub mod config;
 pub mod provider;
 
 /// An owned D-Bus object path, as used by every NetworkManager reference.
