@@ -456,6 +456,7 @@ fn current_row(
             row()
                 .h(22.0)
                 .px(6.0)
+                .items_center()
                 .radius(6.0)
                 .hover(t.hover)
                 .hit()
