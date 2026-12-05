@@ -43,6 +43,8 @@ const DETAILS_SECTION: TextStyle = TextStyle::new(10.0, 500.0).mono().tracking(1
 const DETAILS_DNS: TextStyle = TextStyle::new(8.0, 500.0).mono().tracking(-0.3);
 /// The portal note and the VPN demo note.
 const DETAILS_NOTE: TextStyle = TextStyle::new(9.0, 400.0).mono();
+/// The portal button's label.
+const DETAILS_BUTTON: TextStyle = TextStyle::new(10.0, 500.0).mono();
 /// The SSID shown when no network is connected in a headless or demo scene.
 const DEMO_SSID: &str = "AGUIBAL-5.8Ghz";
 
@@ -577,6 +579,9 @@ fn details_view(
     reduced_motion: bool,
 ) -> El {
     card = card.child(details_header(state, colors, t, dark, reduced_motion));
+    if let Some(block) = portal_box(state, colors, dark) {
+        card = card.child(block);
+    }
     card = card.child(details_grid(colors));
     card = card.child(el().w_full().h(1.0).fill(colors.divider));
     card = card.child(dns_section(state, colors, t));
@@ -618,6 +623,46 @@ fn details_header(
                 ),
         )
         .child(qr_placeholder(colors))
+}
+
+fn portal_box(state: &State, colors: &palette::Colors, dark: bool) -> Option<El> {
+    if state.details != DetailsState::Portal {
+        return None;
+    }
+    let ink = portal_ink(dark);
+    Some(
+        col()
+            .w_full()
+            .gap(6.0)
+            .padding(8.0)
+            .radius(8.0)
+            .fill(ink.alpha(0.08))
+            .border(1.0, ink.alpha(0.35))
+            .child(
+                row()
+                    .w_full()
+                    .h(28.0)
+                    .center()
+                    .gap(6.0)
+                    .radius(6.0)
+                    .fill(ink.alpha(0.12))
+                    .hit()
+                    .role("button")
+                    .label("Abrir portal cautivo")
+                    .child(text("↗").font(DETAILS_BUTTON).color(ink))
+                    .child(
+                        text("Abrir portal cautivo")
+                            .font(DETAILS_BUTTON)
+                            .color(ink),
+                    ),
+            )
+            .child(
+                text("Iniciá sesión o aceptá los términos de la red para acceder a internet.")
+                    .font(DETAILS_NOTE)
+                    .color(colors.variant)
+                    .w_full(),
+            ),
+    )
 }
 
 fn details_grid(colors: &palette::Colors) -> El {
@@ -2114,5 +2159,14 @@ mod tests {
         select_dns(&mut state, DnsChoice::Cloudflare);
         assert_eq!(state.dns, DnsChoice::Cloudflare);
         assert!(rx.try_recv().is_err(), "no system command goes out in phase 1");
+    }
+
+    #[test]
+    fn the_portal_block_only_exists_in_the_portal_state() {
+        let colors = palette::Palette::default().colors(true);
+        let mut state = state();
+        assert!(portal_box(&state, &colors, true).is_none());
+        state.details = DetailsState::Portal;
+        assert!(portal_box(&state, &colors, true).is_some());
     }
 }
