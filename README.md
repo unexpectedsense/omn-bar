@@ -107,9 +107,9 @@ disponibles` (the scan minus the current and known SSIDs, by signal). A lock mar
 networks. Saved rows add `Olvidar`, which asks for a second press before deleting the profile.
 
 Known and open networks connect on click, including a saved profile with no access point in
-range. A new protected network expands a password field (eight
-characters minimum) and `Conectar`, or Return; the secret is used for one volatile profile and is
-never stored, logged or kept in the panel after the attempt. A wrong key reopens the field, a
+range. A new protected network expands a password field (eight characters minimum) and
+`Conectar`, or Return; the secret is passed to NetworkManager once to create a saved profile,
+and omn-bar never stores, logs or keeps it after the attempt. A wrong key reopens the field, a
 saved profile missing its key expands it, and any other failure shows `No se pudo conectar` and
 leaves the row retryable. The footer's `Configuración de red…` runs `advanced_command` from
 [`network.jsonc`](#network-signals), by default
@@ -133,10 +133,11 @@ for s in list secret connecting error scanning; do
 done
 ```
 
-Limitations: there is no secret agent, so a new protected network is typed in the panel and kept
-only for the attempt; new profiles are volatile and NetworkManager drops them when the
-connection deactivates; there is no iwd backend yet (the backend trait is
-the seam); scan completion depends on `LastScan` (with a three-second fallback); access-point list
+Limitations: there is no secret agent, so a new protected network is typed in the panel; the
+resulting profile is saved to disk and joins `Redes conocidas`, where it can be reconnected or
+forgotten; omn-bar itself never stores or logs the password. There is no iwd backend yet (the
+backend trait is the seam); scan completion depends on `LastScan` (with a three-second fallback);
+access-point list
 events are dropped while no panel is open; the signal list scrolls when it outgrows the panel's
 height cap.
 

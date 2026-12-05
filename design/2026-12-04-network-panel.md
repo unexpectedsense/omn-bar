@@ -171,8 +171,8 @@ pub trait Backend: Send {
 scanning and is what an open panel and the AP list signals use. `connect` decides from the row:
 
 - `profile: Some(path)` and `secret: None` → `ActivateConnection(profile, device, ap)`.
-- any other row → `AddAndActivateConnection2` with `persist: "volatile"` and, when a secret is
-  given, the `802-11-wireless-security` section.
+- any other row → `AddAndActivateConnection2` (persisted as a saved profile) and, when a secret
+  is given, the `802-11-wireless-security` section.
 
 This keeps one command shape for the panel, and puts the only policy that needs D-Bus types
 (settings maps) inside the NM backend. `Attempt` carries the active-connection path to follow.
@@ -405,19 +405,18 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
   - Known SSID: `ActivateConnection(profile, device, ap)`.
   - Saved profile with no AP in range: `ActivateConnection(profile, device, "/")`.
   - Known SSID whose activation fails with `NO_SECRETS`: the row expands for a password and
-    starts a transient profile from the same SSID (see below); the saved profile is left
+    starts a profile for the same SSID with that key; the original saved profile is left
     untouched. The field opens only when an AP is in range; an out-of-range saved profile shows
     the error under its dim row instead.
-  - New open SSID: `AddAndActivateConnection2(settings, device, ap, {"persist": "volatile"})`
-    with `802-11-wireless` (`ssid`, `mode: infrastructure`) and no security section.
+  - New open SSID: `AddAndActivateConnection2(settings, device, ap, {})` with
+    `802-11-wireless` (`ssid`, `mode: infrastructure`) and no security section.
   - New secured SSID: the row expands with a `text_input(...).secure()` field and a `Conectar`
     button. Settings add `802-11-wireless-security` with `key-mgmt: wpa-psk` and `psk`. Enter in
     the field submits; Escape collapses the row. `Conectar` stays disabled until the password
     has at least 8 characters.
-  - Every added profile is `persist: "volatile"`: NetworkManager keeps it in memory, not on
-    disk, and drops it when the connection deactivates — including a failed attempt — so retries
-    do not accumulate transient profiles. This is what keeps a typed password out of
-    `~/.config/NetworkManager` with no secret agent.
+  - Every added profile is persisted to disk, so the network joins `Redes conocidas` and can be
+    reconnected or forgotten from the panel later. The typed secret goes to NetworkManager once
+    and is never stored, logged or kept by omn-bar after the attempt.
   - While connecting, the row's fan runs the connecting sweep and the row is not clickable.
   - Success is active-connection `State == 2`; failure is `4`. If the attempt carried a typed
     secret, any failure re-expands the field with `No se pudo conectar; revisa la contraseña`.
@@ -491,7 +490,7 @@ Pure, no bus:
 - `forget_press`: first press arms the confirmation, second sends `Forget`; a vanished profile
   clears the confirmation.
 - `settings_for`: open vs WPA-PSK map keys and values; psk only in the secured case; SSID bytes;
-  `persist` is `volatile` for every added profile.
+  the added profile is persisted (no `persist` option).
 - `profile_is_secured`: true only when the settings carry the security section.
 - `Snapshot::repaints`: raw signal changes within the same bars do not repaint; SSID, status,
   connectivity, bars and `attempt` do; bandwidth never does.

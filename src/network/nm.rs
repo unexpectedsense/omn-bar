@@ -322,8 +322,7 @@ impl Backend for Nm {
             active
         } else {
             let settings: Settings = backend::settings_for(&target.ssid, secret);
-            let mut options: HashMap<String, Value> = HashMap::new();
-            options.insert("persist".to_owned(), Value::from("volatile"));
+            let options: HashMap<String, Value> = HashMap::new();
             let (_, active, _): (Path, Path, HashMap<String, OwnedValue>) = self
                 .manager
                 .call(
@@ -413,7 +412,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn settings_are_volatile_and_grouped() {
+    fn settings_are_grouped() {
         let settings = backend::settings_for("Home", Some("password1"));
         assert!(settings.contains_key("connection"));
         assert!(settings.contains_key("802-11-wireless"));
