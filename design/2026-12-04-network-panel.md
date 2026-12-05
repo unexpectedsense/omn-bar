@@ -352,13 +352,12 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
 ┌───────────────────────────────┐
 │ Wi-Fi                    [◉]  │   header: title + radio switch
 │  ◕  AGUIBAL-5.8Ghz        ✓  │   current network, fan, Disconnect
+│  Configuración de red…        │   advanced command, right after the current row
 │  ───────────────────────────  │
 │  ◕  HOME-2.4                  │   known networks first, then by signal
 │  ◔  Cafe                      │
 │  ◔  [ password field ] [Conn] │   expanded secured row
 │  ◔  Hotel            error…   │   brief failure + retry
-│  ───────────────────────────  │
-│  Configuración de red…        │   advanced command
 └───────────────────────────────┘
 ```
 
@@ -404,8 +403,9 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
 - Password lifetime: typed only in the expanded row's `TextEdit`; moved into the command and
   dropped when the attempt ends. It is never written to the panel state after the command is
   built, never logged, and never in a snapshot.
-- Footer: `Configuración de red…` runs `advanced_command` as argv, expanding `$HOME` in each
-  argument. Default:
+- Footer: `Configuración de red…` sits right after the current row (or after the header when
+  nothing is connected), above the list divider. It runs `advanced_command` as argv, expanding
+  `$HOME` in each argument. Default:
   `["rio", "-e", "wifitui", "--theme=$HOME/.config/wifitui/theme.toml"]`.
 - Keyboard: the list is a `focus_group`; Up/Down move, Enter activates, Escape collapses an
   expanded row or closes the panel. The overlay requests keys when shown (decided), so Escape and

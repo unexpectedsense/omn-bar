@@ -361,11 +361,12 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     if let Some(current) = &state.data.current {
         card = card.child(current_row(current, &colors, &t, cx.is_reduced_motion()));
     }
-    card = card.child(el().w_full().h(1.0).fill(colors.divider));
-    card = card.child(list(state, &colors, &t, cx.is_reduced_motion()));
+    // The settings action belongs with the connected signal, not under every available network.
     if state.config.command().is_some() {
         card = card.child(footer(&colors, &t));
     }
+    card = card.child(el().w_full().h(1.0).fill(colors.divider));
+    card = card.child(list(state, &colors, &t, cx.is_reduced_motion()));
     card
 }
 
