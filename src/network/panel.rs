@@ -6,9 +6,9 @@
 
 use rune::tok::{self, type_};
 use rune::{
-    Align, Cx, El, Family, Key, KeyEvent, LineCap, LoopSpec, OverlayHandle, OverlayPlacement,
+    Align, Color, Cx, El, Family, Key, KeyEvent, LineCap, LoopSpec, OverlayHandle, OverlayPlacement,
     OutsideArea, PointerButton, ScrollSpec, Shape, SystemMaterial, TextEdit, TextStyle, Tx,
-    WindowBackdrop, canvas, col, el, row, text, text_input,
+    WindowBackdrop, canvas, col, el, oklch, row, text, text_input,
 };
 
 use crate::network::{
@@ -29,6 +29,34 @@ const HEADING: TextStyle = TextStyle::new(13.0, 900.0).family(Family::Named("Int
 /// The section labels: light and a step under body size, so they separate rather than compete.
 const SECTION: TextStyle = TextStyle::new(10.5, 300.0).family(Family::Named("Inter"));
 const CHECK: [[f32; 2]; 3] = [[0.6, 3.8], [2.9, 6.1], [7.2, 1.2]];
+
+/// The details view's title: mono, unlike the main list's Inter.
+const DETAILS_TITLE: TextStyle = TextStyle::new(14.0, 700.0).mono();
+/// The state line under the SSID: small, spaced out, uppercase in the copy.
+const DETAILS_STATUS: TextStyle = TextStyle::new(10.0, 500.0).mono().tracking(1.0);
+/// The SSID shown when no network is connected in a headless or demo scene.
+const DEMO_SSID: &str = "AGUIBAL-5.8Ghz";
+
+/// Which view the card shows; it always opens on `Main`.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum PanelView {
+    #[default]
+    Main,
+    Details,
+}
+
+/// Phase 1's two static looks.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum DetailsState {
+    #[default]
+    Connected,
+    /// The captive-portal look; reachable by changing `DETAILS_PREVIEW`.
+    #[allow(dead_code)]
+    Portal,
+}
+
+/// The hand switch for the two static looks; change it to `Portal` and rebuild.
+pub const DETAILS_PREVIEW: DetailsState = DetailsState::Connected;
 
 /// The attempt the panel is waiting on, whether typed here or started elsewhere.
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +126,10 @@ pub struct State {
     pub card: [f32; 4],
     /// The tallest card this display allows; a remembered rect is clamped to it on open.
     pub max_height: f32,
+    /// Which view the card shows; `toggle` and `shut` always return it to `Main`.
+    pub view: PanelView,
+    /// The static details look in phase 1.
+    pub details: DetailsState,
     pub last_outcome: u64,
 }
 
@@ -127,6 +159,8 @@ impl State {
             confirm_forget: None,
             card: [0.0, 0.0, PANEL_W, MAX_H],
             max_height: MAX_H,
+            view: PanelView::Main,
+            details: DETAILS_PREVIEW,
             last_outcome: 0,
         }
     }
@@ -204,6 +238,7 @@ impl State {
             return false;
         }
         self.open = true;
+        self.view = PanelView::Main;
         self.expanded = None;
         self.error = None;
         self.pending = None;
@@ -277,6 +312,7 @@ fn shut(state: &mut State) -> bool {
         return true;
     }
     state.open = false;
+    state.view = PanelView::Main;
     state.interest.leave();
     state.commands.command(provider::Command::PanelClosed);
     state.secret.clear();
@@ -295,9 +331,24 @@ fn shut(state: &mut State) -> bool {
     }
 }
 
-/// Escape collapses an expanded row first; when none is open it closes the panel.
+/// The footer's action: replace the main content with the network details.
+pub fn open_details(state: &mut State) {
+    state.view = PanelView::Details;
+}
+
+/// The back arrow and Escape: return to the main content without closing the panel.
+pub fn go_back(state: &mut State) {
+    state.view = PanelView::Main;
+}
+
+/// Escape goes back from the details view first; from the main view it collapses an expanded
+/// row before it closes the panel.
 pub fn escape(state: &mut State) -> bool {
     state.confirm_forget = None;
+    if state.view == PanelView::Details {
+        go_back(state);
+        return true;
+    }
     if state.expanded.take().is_some() {
         state.secret.clear();
         state.error = None;
@@ -425,7 +476,9 @@ pub fn forget_press(state: &mut State, saved: &Known) {
     }
 }
 
-/// The footer's command: `$HOME` is already expanded by the config.
+/// The footer's old action: run the external advanced command. The footer now opens the
+/// details view, but this stays for a future "Avanzado…" link.
+#[allow(dead_code)]
 pub fn launch(config: &crate::network::config::Config) -> bool {
     let Some(argv) = config.command() else {
         return false;
@@ -454,7 +507,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let t = tok::theme(dark);
     let colors = state.palette.colors(dark);
     let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
-    let mut card = col()
+    let card = col()
         .w(PANEL_W)
         .padding(12.0)
         .gap(6.0)
@@ -464,17 +517,154 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .radius(6.0)
         .border(1.0, colors.divider);
 
-    card = card.child(header(state, &colors, &t, cx.is_reduced_motion()));
+    match state.view {
+        PanelView::Main => main_view(card, state, &colors, &t, cx.is_reduced_motion()),
+        PanelView::Details => details_view(card, state, &colors, &t, dark, cx.is_reduced_motion()),
+    }
+}
+
+fn main_view(
+    mut card: El,
+    state: &State,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+    reduced_motion: bool,
+) -> El {
+    card = card.child(header(state, colors, t, reduced_motion));
     if let Some(current) = &state.data.current {
-        card = card.child(current_row(current, &colors, &t, cx.is_reduced_motion()));
+        card = card.child(current_row(current, colors, t, reduced_motion));
     }
     // The settings action belongs with the connected signal, not under every available network.
-    if state.config.command().is_some() {
-        card = card.child(footer(&colors, &t));
-    }
+    card = card.child(footer(colors, t));
     card = card.child(el().w_full().h(1.0).fill(colors.divider));
-    card = card.child(list(state, &colors, &t, cx.is_reduced_motion()));
+    card = card.child(list(state, colors, t, reduced_motion));
     card
+}
+
+fn details_view(
+    mut card: El,
+    state: &State,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+    dark: bool,
+    reduced_motion: bool,
+) -> El {
+    card = card.child(details_header(state, colors, t, dark, reduced_motion));
+    card
+}
+
+fn details_header(
+    state: &State,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+    dark: bool,
+    reduced_motion: bool,
+) -> El {
+    let (status, status_color) = details_status(state.details, dark);
+    let bars = state.data.current.as_ref().map_or(3, |current| current.bars);
+    row()
+        .w_full()
+        .gap(4.0)
+        .items_center()
+        .child(back_button(colors, t))
+        .child(fan(Pose::Wifi(bars), colors, reduced_motion))
+        .child(
+            col()
+                .grow(1.0)
+                .gap(1.0)
+                .child(
+                    text(details_ssid(&state.data))
+                        .font(DETAILS_TITLE)
+                        .color(colors.heading)
+                        .single_line()
+                        .truncate(),
+                )
+                .child(
+                    text(status)
+                        .font(DETAILS_STATUS)
+                        .color(status_color)
+                        .single_line()
+                        .truncate(),
+                ),
+        )
+        .child(qr_placeholder(colors))
+}
+
+fn back_button(colors: &palette::Colors, t: &tok::Theme) -> El {
+    row()
+        .w(20.0)
+        .h(22.0)
+        .center()
+        .radius(6.0)
+        .hover(t.hover)
+        .hit()
+        .role("button")
+        .label("Volver")
+        .on_press(|state: &mut State| go_back(state))
+        .child(
+            canvas(
+                Shape::new().stroke_with(
+                    vec![[7.0, 2.0], [2.0, 7.0], [7.0, 12.0]],
+                    false,
+                    1.6,
+                    LineCap::Round,
+                    colors.base,
+                ),
+            )
+            .size(9.0, 14.0),
+        )
+}
+
+fn qr_placeholder(colors: &palette::Colors) -> El {
+    let ink = colors.variant.alpha(0.5);
+    let finder = |x: f32, y: f32| {
+        vec![
+            [x, y],
+            [x + 4.0, y],
+            [x + 4.0, y + 4.0],
+            [x, y + 4.0],
+        ]
+    };
+    let shape = Shape::new()
+        .stroke_with(finder(0.5, 0.5), true, 1.0, LineCap::Round, ink)
+        .stroke_with(finder(9.5, 0.5), true, 1.0, LineCap::Round, ink)
+        .stroke_with(finder(0.5, 9.5), true, 1.0, LineCap::Round, ink)
+        .rect([6.5, 6.5, 1.5, 1.5], ink)
+        .rect([10.5, 6.5, 1.5, 1.5], ink)
+        .rect([6.5, 10.5, 1.5, 1.5], ink)
+        .rect([11.5, 11.5, 1.5, 1.5], ink);
+    canvas(shape).size(14.0, 14.0)
+}
+
+/// The SSID from the current network, or the demo name in a headless scene.
+fn details_ssid(data: &PanelData) -> &str {
+    data.current
+        .as_ref()
+        .map_or(DEMO_SSID, |current| current.ssid.as_str())
+}
+
+/// The state line and its ink: soft green when connected, muted red at a captive portal.
+fn details_status(details: DetailsState, dark: bool) -> (&'static str, Color) {
+    match details {
+        DetailsState::Connected => ("CONECTADO", connected_ink(dark)),
+        DetailsState::Portal => ("INICIO DE SESIÓN REQUERIDO", portal_ink(dark)),
+    }
+}
+
+fn connected_ink(dark: bool) -> Color {
+    if dark {
+        oklch(0.78, 0.09, 150.0)
+    } else {
+        oklch(0.50, 0.10, 150.0)
+    }
+}
+
+fn portal_ink(dark: bool) -> Color {
+    if dark {
+        oklch(0.72, 0.12, 25.0)
+    } else {
+        oklch(0.52, 0.15, 25.0)
+    }
 }
 
 fn header(
@@ -979,9 +1169,7 @@ fn footer(colors: &palette::Colors, t: &tok::Theme) -> El {
         .hit()
         .role("button")
         .label("Configuración de red…")
-        .on_press(|state: &mut State| {
-            launch(&state.config);
-        })
+        .on_press(|state: &mut State| open_details(state))
         .child(
             text("Configuración de red…")
                 .font(type_::LABEL)
@@ -1697,6 +1885,85 @@ mod tests {
         assert!(
             state.confirm_forget.is_none(),
             "the question must not survive a close/open"
+        );
+    }
+
+    #[test]
+    fn the_panel_opens_on_the_main_view() {
+        let mut state = state();
+        open_details(&mut state);
+        assert_eq!(state.view, PanelView::Details);
+        state.open = false;
+        assert!(state.toggle(1366.0));
+        assert_eq!(state.view, PanelView::Main);
+    }
+
+    #[test]
+    fn the_back_arrow_returns_to_the_main_view() {
+        let mut state = state();
+        state.open = true;
+        open_details(&mut state);
+        go_back(&mut state);
+        assert_eq!(state.view, PanelView::Main);
+        assert!(state.open, "going back does not close the panel");
+    }
+
+    #[test]
+    fn escape_returns_from_details_instead_of_closing() {
+        let mut state = state();
+        state.open = true;
+        open_details(&mut state);
+        assert!(escape(&mut state));
+        assert_eq!(state.view, PanelView::Main);
+        assert!(state.open, "Escape only goes back from details");
+    }
+
+    #[test]
+    fn opening_details_sends_no_provider_command() {
+        let (commands, rx) = provider::channel();
+        let mut state = state();
+        state.commands = commands;
+        open_details(&mut state);
+        go_back(&mut state);
+        assert!(rx.try_recv().is_err(), "phase 1 only changes the view");
+    }
+
+    #[test]
+    fn closing_from_details_clears_the_view() {
+        let mut state = state();
+        state.open = true;
+        open_details(&mut state);
+        // Without an overlay handle `shut` still clears the state and returns `false`.
+        shut(&mut state);
+        assert_eq!(state.view, PanelView::Main);
+        assert!(!state.open, "the next open must start on the main view");
+    }
+
+    #[test]
+    fn details_use_the_current_ssid_or_the_demo_name() {
+        let mut data = PanelData::default();
+        assert_eq!(details_ssid(&data), DEMO_SSID);
+        data.current = Some(Current {
+            ssid: "Casa".to_owned(),
+            mhz: 5180,
+            bars: 3,
+            secured: true,
+            active: Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/1").unwrap(),
+            device: Path::try_from("/org/freedesktop/NetworkManager/Devices/1").unwrap(),
+        });
+        assert_eq!(details_ssid(&data), "Casa");
+    }
+
+    #[test]
+    fn details_status_names_the_two_states() {
+        assert_eq!(details_status(DetailsState::Connected, true).0, "CONECTADO");
+        assert_eq!(
+            details_status(DetailsState::Portal, true).0,
+            "INICIO DE SESIÓN REQUERIDO"
+        );
+        assert_ne!(
+            details_status(DetailsState::Connected, true).1,
+            details_status(DetailsState::Portal, true).1
         );
     }
 }
