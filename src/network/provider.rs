@@ -23,6 +23,10 @@ use crate::network::{Attempt, Bandwidth, Kind, Network, Outcome, PanelData, Path
 
 /// How often the interface counters are sampled while someone is looking.
 const SAMPLE: Duration = Duration::from_secs(3);
+
+/// How long to wait before retrying a read that failed on a vanishing object.
+const RETRY: Duration = Duration::from_millis(250);
+
 /// A scan that never reports `LastScan` stops showing its spinner after this long.
 const SCAN_FALLBACK: Duration = Duration::from_secs(3);
 /// How long an activation may stay in flight before the provider gives up on it.
@@ -364,6 +368,7 @@ struct Provider {
     interest: Interest,
     counters: Option<(u64, u64, Instant)>,
     scan_deadline: Option<Instant>,
+    retry: Option<Instant>,
     in_flight: Option<InFlight>,
     outcome_seq: u64,
     warned: bool,
@@ -387,6 +392,7 @@ impl Provider {
             interest,
             counters: None,
             scan_deadline: None,
+            retry: None,
             in_flight: None,
             outcome_seq: 0,
             warned: false,
@@ -420,6 +426,7 @@ impl Provider {
         self.in_flight = None;
         self.counters = None;
         self.scan_deadline = None;
+        self.retry = None;
         let next = Snapshot {
             kind: Kind::Unavailable,
             attempt: None,
@@ -459,12 +466,16 @@ impl Provider {
         let mut snapshot = match backend.snapshot() {
             Ok(snapshot) => snapshot,
             Err(err) => {
+                // A connection object can vanish between NetworkManager's property update
+                // and this read. That is a race, not NetworkManager going away, so keep the
+                // backend and try again shortly; only the name watch may declare it gone.
                 self.warn(err);
-                self.unavailable();
+                self.retry = Some(Instant::now() + RETRY);
                 return;
             }
         };
         self.warned = false;
+        self.retry = None;
 
         let mut panel_error = None;
         let panel = if self.panel_opens > 0 {
@@ -735,12 +746,19 @@ impl Provider {
 
     /// How long the loop may block before the next bandwidth sample or scan fallback.
     fn timeout(&self) -> Option<Duration> {
-        if !self.interest.active() && self.scan_deadline.is_none() && self.in_flight.is_none() {
+        if !self.interest.active()
+            && self.scan_deadline.is_none()
+            && self.in_flight.is_none()
+            && self.retry.is_none()
+        {
             return None;
         }
         let now = Instant::now();
         let mut timeout = SAMPLE;
         if let Some(deadline) = self.scan_deadline {
+            timeout = timeout.min(deadline.saturating_duration_since(now));
+        }
+        if let Some(deadline) = self.retry {
             timeout = timeout.min(deadline.saturating_duration_since(now));
         }
         if let Some(flight) = &self.in_flight {
@@ -753,6 +771,10 @@ impl Provider {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        if self.retry.is_some_and(|deadline| now >= deadline) {
+            self.retry = None;
+            self.refresh();
+        }
         if self.scan_deadline.is_some_and(|deadline| now >= deadline) {
             self.scan_deadline = None;
             if self.panel_opens > 0 {
@@ -1004,6 +1026,90 @@ mod tests {
         assert_eq!(read_counters(&root, "wlo1"), Some((1200, 34)));
         assert_eq!(read_counters(&root, "missing"), None);
         drop(std::fs::remove_dir_all(root));
+    }
+
+    struct Flaky {
+        failures: usize,
+        snapshot: Snapshot,
+    }
+
+    impl Backend for Flaky {
+        fn snapshot(&mut self) -> Result<Snapshot, backend::Error> {
+            if self.failures > 0 {
+                self.failures -= 1;
+                return Err(backend::Error(
+                    "org.freedesktop.DBus.Error.UnknownMethod: Object does not exist".to_owned(),
+                ));
+            }
+            Ok(self.snapshot.clone())
+        }
+
+        fn networks(&mut self) -> Result<PanelData, backend::Error> {
+            Ok(PanelData::default())
+        }
+
+        fn scan(&mut self) -> Result<PanelData, backend::Error> {
+            Ok(PanelData::default())
+        }
+
+        fn connect(&mut self, _: &Network, _: Option<&str>) -> Result<Attempt, backend::Error> {
+            Err(backend::Error("unused".to_owned()))
+        }
+
+        fn progress(&mut self, _: &ObjectPath<'_>) -> Result<Progress, backend::Error> {
+            Ok(Progress::Connecting)
+        }
+
+        fn disconnect(
+            &mut self,
+            _: &ObjectPath<'_>,
+            _: &ObjectPath<'_>,
+        ) -> Result<(), backend::Error> {
+            Ok(())
+        }
+
+        fn set_wireless(&mut self, _: bool) -> Result<(), backend::Error> {
+            Ok(())
+        }
+
+        fn tracked(&self) -> Tracked {
+            Tracked::default()
+        }
+    }
+
+    #[test]
+    fn a_transient_read_error_keeps_the_provider_alive() {
+        let mut provider = Provider::new(
+            Vec::new(),
+            Vec::new(),
+            Arc::new(RwLock::new(Tracked::default())),
+            Interest::default(),
+        );
+        provider.backend = Some(Box::new(Flaky {
+            failures: 1,
+            snapshot: Snapshot {
+                kind: Kind::Disconnected { wireless: false },
+                attempt: None,
+                bandwidth: Bandwidth::default(),
+            },
+        }));
+
+        provider.refresh();
+        assert!(
+            provider.backend.is_some(),
+            "a raced read must not drop the backend"
+        );
+        assert!(provider.retry.is_some(), "the provider should retry the read");
+
+        // The retry deadline fires without waiting on the wall clock.
+        provider.retry = Some(Instant::now());
+        provider.tick();
+        assert!(provider.backend.is_some());
+        assert_eq!(
+            provider.snapshot.kind,
+            Kind::Disconnected { wireless: false }
+        );
+        assert!(provider.retry.is_none());
     }
 
     #[test]
