@@ -22,7 +22,7 @@ pub const MIN_H: f32 = 220.0;
 pub const MAX_H: f32 = 420.0;
 pub const PANEL_GAP: f32 = 6.0;
 
-const HEADING: TextStyle = TextStyle::new(13.0, 600.0);
+const HEADING: TextStyle = TextStyle::new(13.0, 900.0);
 const CHECK: [[f32; 2]; 3] = [[0.6, 3.8], [2.9, 6.1], [7.2, 1.2]];
 
 /// The attempt the panel is waiting on, whether typed here or started elsewhere.
@@ -708,7 +708,7 @@ fn list(
 
 fn section_title(label: &str, colors: &palette::Colors) -> El {
     text(label)
-        .font(type_::LABEL)
+        .font(type_::SECTION)
         .color(colors.variant)
         .px(6.0)
         .pt(4.0)
