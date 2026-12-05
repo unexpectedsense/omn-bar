@@ -1,0 +1,928 @@
+//! The Wi-Fi panel's state, its reducers and its view.
+//!
+//! The provider owns the data; this module owns the UI-only state that must survive an update:
+//! which row is expanded, the typed secret, the row an attempt belongs to, and the last error.
+//! A provider snapshot replaces [`PanelData`] and [`State::apply`] reconciles the rest.
+
+use rune::tok::{self, type_};
+use rune::{
+    Cx, El, Key, KeyEvent, LineCap, LoopSpec, OverlayHandle, OverlayPlacement, OutsideArea,
+    PointerButton, Shape, SystemMaterial, TextEdit, TextStyle, Tx, WindowBackdrop, canvas, col, el,
+    row, text, text_input,
+};
+
+use crate::network::{Current, Network, Outcome, PanelData, Path, Pose, arc_points, fan, provider};
+use crate::palette;
+
+/// The card's width, its height bounds and the gap under the bar module.
+pub const PANEL_W: f32 = 320.0;
+pub const MIN_H: f32 = 220.0;
+pub const MAX_H: f32 = 560.0;
+pub const PANEL_GAP: f32 = 6.0;
+
+const HEADING: TextStyle = TextStyle::new(13.0, 600.0);
+const CHECK: [[f32; 2]; 3] = [[0.6, 3.8], [2.9, 6.1], [7.2, 1.2]];
+
+/// The attempt the panel is waiting on, whether typed here or started elsewhere.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pending {
+    pub ap: Path,
+    pub ssid: String,
+    pub typed: bool,
+}
+
+/// What pressing a row should do.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RowAction {
+    Connect { secret: bool },
+    Expand,
+    Current,
+    /// A row that must not react, kept for backend-specific rows that the panel may hide later.
+    #[allow(dead_code)]
+    Ignore,
+}
+
+/// The current network stays put; known or open networks connect; new secured ones ask first.
+pub fn row_action(row: &Network, current: &Option<Current>) -> RowAction {
+    if current
+        .as_ref()
+        .is_some_and(|current| current.ssid == row.ssid)
+    {
+        RowAction::Current
+    } else if row.profile.is_some() || !row.secured {
+        RowAction::Connect { secret: false }
+    } else {
+        RowAction::Expand
+    }
+}
+
+/// The panel's own state, one per display.
+pub struct State {
+    pub data: PanelData,
+    pub palette: palette::Palette,
+    pub config: crate::network::config::Config,
+    pub commands: provider::Commands,
+    pub interest: provider::Interest,
+    pub open: bool,
+    pub handle: Option<OverlayHandle<State>>,
+    pub trigger: [f32; 4],
+    pub origin: (f32, f32),
+    pub expanded: Option<Path>,
+    pub secret: TextEdit,
+    pub pending: Option<Pending>,
+    pub error: Option<(Path, String)>,
+    pub last_outcome: u64,
+}
+
+impl State {
+    /// A closed panel for one display; the overlay handle arrives when it is created.
+    pub fn for_display(
+        palette: palette::Palette,
+        config: crate::network::config::Config,
+        commands: provider::Commands,
+        interest: provider::Interest,
+        _output: Option<String>,
+    ) -> State {
+        State {
+            data: PanelData::default(),
+            palette,
+            config,
+            commands,
+            interest,
+            open: false,
+            handle: None,
+            trigger: [0.0; 4],
+            origin: (0.0, 0.0),
+            expanded: None,
+            secret: TextEdit::new(""),
+            pending: None,
+            error: None,
+            last_outcome: 0,
+        }
+    }
+
+    /// Replaces the provider data while keeping the UI state that still applies.
+    pub fn apply(&mut self, mut next: PanelData) {
+        if let Some(outcome) = next.outcome.take() {
+            if outcome.seq > self.last_outcome {
+                self.last_outcome = outcome.seq;
+                self.finish(&outcome);
+            }
+        }
+        if let Some(ap) = &self.expanded {
+            if !next.networks.iter().any(|network| &network.ap == ap) {
+                self.expanded = None;
+                self.secret.clear();
+                self.error = None;
+            }
+        }
+        self.data = next;
+    }
+
+    /// Consumes one attempt's result; an old result for another row is ignored.
+    pub fn finish(&mut self, outcome: &Outcome) {
+        let Some(pending) = self.pending.as_ref() else {
+            return;
+        };
+        if pending.ssid != outcome.ssid {
+            return;
+        }
+        let ap = pending.ap.clone();
+        self.pending = None;
+        self.secret.clear();
+        if outcome.ok {
+            self.expanded = None;
+            self.error = None;
+        } else if outcome.typed || outcome.no_secrets {
+            self.expanded = Some(ap.clone());
+            self.error = Some((ap, "No se pudo conectar; revisa la contraseña".to_owned()));
+        } else {
+            self.error = Some((ap, "No se pudo conectar".to_owned()));
+        }
+    }
+
+    /// Installs the overlay handle once `App::overlay` has created it.
+    pub fn set_handle(&mut self, handle: OverlayHandle<State>) {
+        self.handle = Some(handle);
+    }
+
+    /// Opens under the trigger, or closes if already open; returns whether it is now open.
+    pub fn toggle(&mut self, display_width: f32) -> bool {
+        if self.open {
+            shut(self);
+            return false;
+        }
+        self.open = true;
+        self.expanded = None;
+        self.error = None;
+        self.pending = None;
+        self.secret.clear();
+        let placed = placement(self.trigger, display_width);
+        if let OverlayPlacement::Rect { x, y, .. } = placed {
+            self.origin = (x, y);
+        }
+        self.interest.enter();
+        self.commands.command(provider::Command::PanelOpened);
+        if let Some(handle) = &self.handle {
+            handle.set_placement(Some(placed));
+            handle.show();
+            handle.request_keys();
+            // Until the first frame reports the card's real height, assume the minimum.
+            handle.set_outside(Some(outside_area(
+                self.origin,
+                [0.0, 0.0, PANEL_W, MIN_H],
+                self.trigger,
+            )));
+        }
+        true
+    }
+
+    /// Keeps the outside catcher's card hole in step with the laid-out card.
+    pub fn card_layout(&mut self, rect: [f32; 4]) {
+        if !self.open {
+            return;
+        }
+        if let Some(handle) = &self.handle {
+            handle.set_outside(Some(outside_area(self.origin, rect, self.trigger)));
+        }
+    }
+}
+
+/// Where the card opens: centred under the bar module and clamped inside the display.
+pub fn placement(trigger: [f32; 4], display_width: f32) -> OverlayPlacement {
+    let max_x = (display_width - PANEL_W - 8.0).max(8.0);
+    let x = (trigger[0] + trigger[2] / 2.0 - PANEL_W / 2.0).clamp(8.0, max_x);
+    let y = trigger[1] + trigger[3] + PANEL_GAP;
+    OverlayPlacement::Rect {
+        x,
+        y,
+        width: PANEL_W,
+        height: MIN_H,
+    }
+}
+
+/// The click-through holes: the bar module and the card itself.
+pub fn outside_area(origin: (f32, f32), card: [f32; 4], trigger: [f32; 4]) -> OutsideArea {
+    OutsideArea {
+        holes: vec![
+            trigger,
+            [origin.0 + card[0], origin.1 + card[1], card[2], card[3]],
+        ],
+    }
+}
+
+/// The shared close path; `false` means there was no overlay to hide.
+fn shut(state: &mut State) -> bool {
+    if !state.open {
+        return true;
+    }
+    state.open = false;
+    state.interest.leave();
+    state.commands.command(provider::Command::PanelClosed);
+    state.secret.clear();
+    state.expanded = None;
+    state.error = None;
+    state.pending = None;
+    match &state.handle {
+        Some(handle) => {
+            handle.release_keys();
+            handle.set_outside(None);
+            handle.hide();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Escape collapses an expanded row first; when none is open it closes the panel.
+pub fn escape(state: &mut State) -> bool {
+    if state.expanded.take().is_some() {
+        state.secret.clear();
+        state.error = None;
+    } else {
+        shut(state);
+    }
+    true
+}
+
+/// The panel's keys: Escape collapses or closes, and Enter submits an enabled secret.
+pub fn on_key(state: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
+    match event.key {
+        Key::Escape => {
+            escape(state);
+            true
+        }
+        Key::Enter => {
+            let Some(ap) = state.expanded.clone() else {
+                return false;
+            };
+            if state.secret.text.chars().count() < 8 {
+                return false;
+            }
+            let Some(target) = state
+                .data
+                .networks
+                .iter()
+                .find(|network| network.ap == ap)
+                .cloned()
+            else {
+                return false;
+            };
+            let secret = state.secret.text.clone();
+            state.secret.clear();
+            begin_connect(state, &target, Some(secret));
+            true
+        }
+        _ => false,
+    }
+}
+
+/// A press outside the card and the trigger dismisses the panel.
+pub fn outside_press(state: &mut State, button: PointerButton, tx: &mut Tx) {
+    if button == PointerButton::Primary {
+        close(state, tx);
+    }
+}
+
+/// Closes once, releasing the provider interest and hiding the overlay.
+pub fn close(state: &mut State, tx: &mut Tx) {
+    if !shut(state) {
+        tx.close_window();
+    }
+}
+
+/// Sends the connect command and remembers which row and whether it carried a secret.
+pub fn begin_connect(state: &mut State, target: &Network, secret: Option<String>) {
+    state.pending = Some(Pending {
+        ap: target.ap.clone(),
+        ssid: target.ssid.clone(),
+        typed: secret.is_some(),
+    });
+    state.error = None;
+    state.secret.clear();
+    state.commands.command(provider::Command::Connect {
+        target: target.clone(),
+        secret,
+    });
+}
+
+/// The footer's command: `$HOME` is already expanded by the config.
+pub fn launch(config: &crate::network::config::Config) -> bool {
+    let Some(argv) = config.command() else {
+        return false;
+    };
+    let Some((program, args)) = argv.split_first() else {
+        return false;
+    };
+    match std::process::Command::new(program).args(args).spawn() {
+        Ok(mut child) => {
+            // Reap it on a thread so a long-lived bar does not collect zombies.
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+            true
+        }
+        Err(err) => {
+            eprintln!("omn-bar: network settings: {err}");
+            false
+        }
+    }
+}
+
+/// The panel's view; the headless `omn-bar-panel` window uses the same one.
+pub fn view(state: &State, cx: &mut Cx<State>) -> El {
+    let dark = cx.system_dark();
+    let t = tok::theme(dark);
+    let colors = state.palette.colors(dark);
+    let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let mut card = col()
+        .w(PANEL_W)
+        .padding(12.0)
+        .gap(6.0)
+        .on_layout(|state: &mut State, rect| state.card_layout(rect))
+        .fill(state.palette.tint(dark, blur))
+        .system_material(SystemMaterial::Glass)
+        .radius(12.0)
+        .border(1.0, colors.divider);
+
+    card = card.child(header(state, &colors, &t, cx.is_reduced_motion()));
+    if let Some(current) = &state.data.current {
+        card = card.child(current_row(current, &colors, &t, cx.is_reduced_motion()));
+    }
+    card = card.child(el().w_full().h(1.0).fill(colors.divider));
+    card = card.child(list(state, &colors, &t, cx.is_reduced_motion()));
+    if state.config.command().is_some() {
+        card = card.child(footer(&colors, &t));
+    }
+    card
+}
+
+fn header(
+    state: &State,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+    reduced_motion: bool,
+) -> El {
+    let mut header = row()
+        .h(28.0)
+        .items_center()
+        .child(text("Wi-Fi").font(HEADING).color(colors.heading));
+    if state.data.scanning {
+        let hint = text("Buscando…")
+            .font(type_::LABEL)
+            .color(colors.variant)
+            .ml(8.0);
+        header = header.child(if reduced_motion {
+            hint
+        } else {
+            hint.looping(LoopSpec::opacity(1.3, 0.0, 0.3, 1.0))
+        });
+    }
+    header
+        .child(el().grow(1.0))
+        .child(switch(state, colors, t))
+}
+
+fn switch(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
+    let on = state.data.wireless;
+    let disabled = state.data.unavailable;
+    let track = if disabled {
+        colors.variant.alpha(0.18)
+    } else if on {
+        colors.accent
+    } else {
+        colors.variant.alpha(0.35)
+    };
+    let knob_x = if on { 18.0 } else { 2.0 };
+    let knob = if disabled {
+        t.knob.alpha(0.55)
+    } else {
+        t.knob
+    };
+    row()
+        .w(34.0)
+        .h(18.0)
+        .radius(9.0)
+        .fill(track)
+        .hit()
+        .role("switch")
+        .label("Wi-Fi")
+        .on_press(|state: &mut State| {
+            if !state.data.unavailable {
+                state
+                    .commands
+                    .command(provider::Command::SetWireless(!state.data.wireless));
+            }
+        })
+        .child(
+            el()
+                .w(14.0)
+                .h(14.0)
+                .radius(7.0)
+                .fill(knob)
+                .absolute(knob_x, 2.0),
+        )
+}
+
+fn current_row(
+    current: &Current,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+    reduced_motion: bool,
+) -> El {
+    let active = current.active.clone();
+    let device = current.device.clone();
+    row()
+        .h(30.0)
+        .px(4.0)
+        .gap(8.0)
+        .items_center()
+        .child(fan(
+            Pose::Wifi(current.bars),
+            colors,
+            reduced_motion,
+        ))
+        .child(
+            text(current.ssid.clone())
+                .font(type_::LABEL)
+                .color(colors.base)
+                .grow(1.0)
+                .single_line()
+                .truncate(),
+        )
+        .child(check(colors))
+        .child(
+            row()
+                .h(22.0)
+                .px(6.0)
+                .radius(6.0)
+                .hover(t.hover)
+                .hit()
+                .role("button")
+                .label("Desconectar")
+                .on_press(move |state: &mut State| {
+                    state.commands.command(provider::Command::Disconnect {
+                        active: active.clone(),
+                        device: device.clone(),
+                    });
+                })
+                .child(text("Desconectar").font(type_::LABEL).color(colors.variant)),
+        )
+}
+
+fn list(
+    state: &State,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+    reduced_motion: bool,
+) -> El {
+    let mut list = col()
+        .key("network-list")
+        .w_full()
+        .gap(2.0)
+        .focus_group();
+    // The current network already has its row above; listing it again would show it twice.
+    let current = state
+        .data
+        .current
+        .as_ref()
+        .map(|current| current.ssid.as_str());
+    let rows: Vec<&Network> = state
+        .data
+        .networks
+        .iter()
+        .filter(|network| current != Some(network.ssid.as_str()))
+        .collect();
+    if rows.is_empty() {
+        let message = if state.data.unavailable {
+            "NetworkManager no está disponible"
+        } else if state.data.wireless {
+            "No hay redes"
+        } else {
+            "Wi-Fi desactivado"
+        };
+        list = list.child(
+            text(message)
+                .font(type_::LABEL)
+                .color(colors.variant)
+                .padding(8.0),
+        );
+    } else {
+        for network in rows {
+            list = list.child(network_row(state, network, colors, t, reduced_motion));
+        }
+    }
+    list
+}
+
+fn network_row(
+    state: &State,
+    network: &Network,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+    reduced_motion: bool,
+) -> El {
+    let expanded = state.expanded.as_ref() == Some(&network.ap);
+    let error = state
+        .error
+        .as_ref()
+        .filter(|(ap, _)| ap == &network.ap)
+        .map(|(_, message)| message.clone());
+    let connecting = state
+        .data
+        .attempt
+        .as_ref()
+        .is_some_and(|attempt| attempt.ssid.as_deref() == Some(network.ssid.as_str()))
+        || state
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.ssid == network.ssid);
+    let target = network.clone();
+    let secured = network.secured;
+
+    let row = row()
+        .key(format!("network-{}", network.ap.as_str()))
+        .h(34.0)
+        .px(6.0)
+        .gap(8.0)
+        .radius(8.0)
+        .hover(t.hover)
+        .hit()
+        .role("button")
+        .label(network.ssid.clone())
+        .on_press(move |state: &mut State| match row_action(&target, &state.data.current) {
+            RowAction::Expand => {
+                state.expanded = Some(target.ap.clone());
+                state.error = None;
+                state.secret.clear();
+            }
+            RowAction::Connect { .. } => begin_connect(state, &target, None),
+            RowAction::Current | RowAction::Ignore => {}
+        })
+        .child(if connecting {
+            fan(Pose::Connecting, colors, reduced_motion)
+        } else {
+            fan(Pose::Wifi(network.bars), colors, reduced_motion)
+        })
+        .child(
+            text(network.ssid.clone())
+                .font(type_::LABEL)
+                .color(colors.base)
+                .grow(1.0)
+                .single_line()
+                .truncate(),
+        )
+        .child(if secured {
+            lock(colors)
+        } else {
+            el().w(9.0)
+        });
+
+    let mut wrapper = col().w_full().gap(4.0).child(row);
+    if expanded {
+        wrapper = wrapper.child(secret_editor(state, network, colors, t));
+    }
+    if let Some(message) = error {
+        wrapper = wrapper.child(
+            text(message)
+                .font(type_::LABEL)
+                .color(colors.accent)
+                .px(12.0)
+                .pb(4.0)
+                .single_line()
+                .truncate(),
+        );
+    }
+    wrapper
+}
+
+fn secret_editor(
+    state: &State,
+    network: &Network,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+) -> El {
+    let target = network.clone();
+    let enabled = state.secret.text.chars().count() >= 8;
+    let submit = target.clone();
+    let mut button = text("Conectar")
+        .font(type_::LABEL)
+        .color(if enabled { colors.base } else { colors.variant.alpha(0.5) })
+        .h(24.0)
+        .px(8.0)
+        .radius(6.0)
+        .hit()
+        .role("button")
+        .label("Conectar")
+        .on_press(move |state: &mut State| {
+            if state.secret.text.chars().count() >= 8 {
+                let secret = state.secret.text.clone();
+                state.secret.clear();
+                begin_connect(state, &target, Some(secret));
+            }
+        });
+    if enabled {
+        button = button.default_button().hover(t.hover);
+    }
+
+    row()
+        .px(6.0)
+        .gap(6.0)
+        .items_center()
+        .child(
+            text_input(&state.secret, type_::LABEL)
+                .key("network-secret")
+                .grow(1.0)
+                .h(28.0)
+                .px(8.0)
+                .radius(7.0)
+                .fill(t.control_track)
+                .placeholder("Contraseña", colors.variant.alpha(0.6))
+                .single_line()
+                .secure()
+                .autofocus()
+                .on_edit(|state: &mut State| &mut state.secret)
+                .on_submit(move |state: &mut State, _tx: &mut Tx| {
+                    if state.secret.text.chars().count() >= 8 {
+                        let secret = state.secret.text.clone();
+                        state.secret.clear();
+                        begin_connect(state, &submit, Some(secret));
+                    }
+                }),
+        )
+        .child(button)
+}
+
+fn footer(colors: &palette::Colors, t: &tok::Theme) -> El {
+    row()
+        .w_full()
+        .h(28.0)
+        .center()
+        .radius(8.0)
+        .hover(t.hover)
+        .hit()
+        .role("button")
+        .label("Configuración de red…")
+        .on_press(|state: &mut State| {
+            launch(&state.config);
+        })
+        .child(
+            text("Configuración de red…")
+                .font(type_::LABEL)
+                .color(colors.variant),
+        )
+}
+
+fn check(colors: &palette::Colors) -> El {
+    canvas(
+        Shape::new().stroke_with(CHECK.to_vec(), false, 1.6, LineCap::Round, colors.accent),
+    )
+    .size(8.0, 8.0)
+}
+
+fn lock(colors: &palette::Colors) -> El {
+    el()
+        .size(9.0, 10.0)
+        .child(
+            canvas(
+                Shape::new().stroke_with(
+                    arc_points([4.5, 4.5], 2.5, -180.0, 180.0, 8),
+                    false,
+                    1.2,
+                    LineCap::Round,
+                    colors.variant,
+                ),
+            )
+            .size(9.0, 10.0),
+        )
+        .child(
+            el()
+                .w(7.0)
+                .h(5.0)
+                .radius(1.2)
+                .fill(colors.variant)
+                .absolute(1.0, 4.5),
+        )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::network::config;
+
+    fn state() -> State {
+        State::for_display(
+            palette::Palette::default(),
+            config::Config::default(),
+            provider::Commands::test_sender(),
+            provider::Interest::default(),
+            None,
+        )
+    }
+
+    fn row(ssid: &str, secured: bool, profile: Option<&str>) -> Network {
+        Network {
+            ssid: ssid.to_owned(),
+            ap: Path::try_from(
+                format!("/org/freedesktop/NetworkManager/AccessPoint/{}", ssid.len()).as_str(),
+            )
+            .unwrap(),
+            strength: 80,
+            bars: 3,
+            mhz: 5180,
+            secured,
+            profile: profile.map(|p| Path::try_from(p).unwrap()),
+        }
+    }
+
+    #[test]
+    fn data_updates_keep_the_typed_secret_for_the_same_row() {
+        let mut state = state();
+        let target = row("Home", true, None);
+        state.expanded = Some(target.ap.clone());
+        state.secret.insert("hunter2!");
+        state.apply(PanelData {
+            networks: vec![target.clone()],
+            ..PanelData::default()
+        });
+        assert_eq!(state.expanded, Some(target.ap.clone()));
+        assert_eq!(state.secret.text, "hunter2!");
+    }
+
+    #[test]
+    fn a_vanished_row_collapses_and_wipes_the_secret() {
+        let mut state = state();
+        let target = row("Home", true, None);
+        state.expanded = Some(target.ap.clone());
+        state.secret.insert("hunter2!");
+        state.apply(PanelData::default());
+        assert_eq!(state.expanded, None);
+        assert!(state.secret.text.is_empty());
+    }
+
+    #[test]
+    fn a_failed_typed_attempt_reopens_the_password_field() {
+        let mut state = state();
+        let target = row("Home", true, None);
+        state.pending = Some(Pending {
+            ap: target.ap.clone(),
+            ssid: target.ssid.clone(),
+            typed: true,
+        });
+        state.apply(PanelData {
+            networks: vec![target.clone()],
+            outcome: Some(Outcome {
+                seq: 1,
+                ssid: "Home".to_owned(),
+                ok: false,
+                no_secrets: false,
+                typed: true,
+            }),
+            ..PanelData::default()
+        });
+        assert_eq!(state.expanded, Some(target.ap));
+        assert_eq!(
+            state.error.as_ref().map(|(_, why)| why.as_str()),
+            Some("No se pudo conectar; revisa la contraseña")
+        );
+        assert!(state.secret.text.is_empty());
+        assert!(state.pending.is_none());
+    }
+
+    #[test]
+    fn a_successful_attempt_clears_the_pending_state_and_secret() {
+        let mut state = state();
+        let target = row("Home", true, None);
+        state.pending = Some(Pending {
+            ap: target.ap.clone(),
+            ssid: target.ssid.clone(),
+            typed: true,
+        });
+        state.expanded = Some(target.ap.clone());
+        state.secret.insert("hunter2!");
+        state.apply(PanelData {
+            networks: vec![target.clone()],
+            outcome: Some(Outcome {
+                seq: 1,
+                ssid: "Home".to_owned(),
+                ok: true,
+                no_secrets: false,
+                typed: true,
+            }),
+            ..PanelData::default()
+        });
+        assert!(state.pending.is_none());
+        assert_eq!(state.expanded, None);
+        assert!(state.secret.text.is_empty());
+    }
+
+    #[test]
+    fn an_old_outcome_is_ignored() {
+        let mut state = state();
+        state.last_outcome = 4;
+        state.pending = Some(Pending {
+            ap: row("Home", false, None).ap,
+            ssid: "Home".to_owned(),
+            typed: false,
+        });
+        state.apply(PanelData {
+            outcome: Some(Outcome {
+                seq: 3,
+                ssid: "Home".to_owned(),
+                ok: false,
+                no_secrets: false,
+                typed: false,
+            }),
+            ..PanelData::default()
+        });
+        assert!(state.pending.is_some());
+    }
+
+    #[test]
+    fn toggling_twice_closes_the_panel() {
+        let mut state = state();
+        state.trigger = [120.0, 0.0, 20.0, 33.0];
+        assert!(state.toggle(1280.0));
+        assert!(state.open);
+        assert!(!state.toggle(1280.0));
+        assert!(!state.open);
+    }
+
+    #[test]
+    fn escape_collapses_before_it_closes() {
+        let mut state = state();
+        state.open = true;
+        state.expanded = Some(
+            Path::try_from("/org/freedesktop/NetworkManager/AccessPoint/1").unwrap(),
+        );
+        assert!(escape(&mut state));
+        assert!(state.expanded.is_none());
+        assert!(state.open);
+        assert!(escape(&mut state));
+        assert!(!state.open);
+    }
+
+    #[test]
+    fn a_saved_or_open_network_connects_without_a_field() {
+        let open = row("Cafe", false, None);
+        assert_eq!(
+            row_action(&open, &None),
+            RowAction::Connect { secret: false }
+        );
+        let saved = row("Home", true, Some("/org/freedesktop/NetworkManager/Settings/1"));
+        assert_eq!(
+            row_action(&saved, &None),
+            RowAction::Connect { secret: false }
+        );
+    }
+
+    #[test]
+    fn a_new_secured_network_expands_the_field() {
+        let secured = row("Hotel", true, None);
+        assert_eq!(row_action(&secured, &None), RowAction::Expand);
+    }
+
+    #[test]
+    fn the_current_network_is_not_reconnected() {
+        let target = row("Home", true, None);
+        let current = Current {
+            ssid: "Home".to_owned(),
+            mhz: 5180,
+            bars: 3,
+            secured: true,
+            active: Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/1")
+                .unwrap(),
+            device: Path::try_from("/org/freedesktop/NetworkManager/Devices/2").unwrap(),
+        };
+        assert_eq!(row_action(&target, &Some(current)), RowAction::Current);
+    }
+
+    #[test]
+    fn placement_centres_under_the_trigger_and_clamps_to_the_display() {
+        let left = placement([10.0, 0.0, 20.0, 33.0], 1280.0);
+        let OverlayPlacement::Rect { x, y, width, .. } = left else {
+            panic!("a rect")
+        };
+        assert_eq!(width, PANEL_W);
+        assert!(x >= 8.0);
+        assert_eq!(y, 39.0);
+
+        let right = placement([1260.0, 0.0, 20.0, 33.0], 1280.0);
+        let OverlayPlacement::Rect { x, .. } = right else {
+            panic!("a rect")
+        };
+        assert!(x + PANEL_W <= 1272.0);
+    }
+
+    #[test]
+    fn outside_area_leaves_the_trigger_and_card_clickable() {
+        let area = outside_area(
+            (100.0, 39.0),
+            [0.0, 0.0, 320.0, 240.0],
+            [120.0, 0.0, 20.0, 33.0],
+        );
+        assert_eq!(area.holes.len(), 2);
+        assert_eq!(area.holes[0], [120.0, 0.0, 20.0, 33.0]);
+        assert_eq!(area.holes[1], [100.0, 39.0, 320.0, 240.0]);
+    }
+}

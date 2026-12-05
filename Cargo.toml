@@ -8,6 +8,7 @@ default-run = "omn-bar"
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 serde_json = "1"
+zbus = "5"
 
 # Cargo does not inherit [patch.crates-io] from dependencies; keep these on the same URL and rev as `rune`.
 [patch.crates-io]

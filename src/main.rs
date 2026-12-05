@@ -88,10 +88,10 @@ use std::time::{Duration, UNIX_EPOCH};
 use rune::time::LocalTime;
 use rune::tok::{self, type_};
 use rune::{
-    Align, App, AppSpec, Color, Cx, Display, DisplayTarget, El, ExclusiveZone, Family, HelpLook,
-    Live, OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, RunOptions, ScreenEdge,
-    SystemMaterial, TextStyle, Tx, Waker, WaylandLayer, WindowBackdrop, WindowSpec, col, el, oklcha,
-    row, text,
+    Align, AnyWindowSpec, App, AppSpec, Color, ContentSizing, Cx, Display, DisplayTarget, El,
+    ExclusiveZone, Family, HelpLook, KeyPolicy, Live, OverlayHandle, OverlayInput, OverlayOptions,
+    OverlaySpec, RunOptions, ScreenEdge, SystemMaterial, TextStyle, Tx, Waker, WaylandLayer,
+    WindowBackdrop, WindowSpec, col, el, oklcha, row, text,
 };
 
 mod apps;
@@ -102,6 +102,7 @@ mod items;
 mod items_json;
 mod jsonc;
 mod motion;
+mod network;
 mod niri;
 mod palette;
 
@@ -172,6 +173,16 @@ struct Bar {
     /// The battery's signal settings: which tokens colour it and when it blinks, from
     /// `battery.jsonc`.
     battery_config: battery::config::Config,
+    /// The network indicator: the last snapshot and whether its tooltip is open.
+    network: network::State,
+    /// The module's last laid-out rect, for anchoring the panel below it.
+    network_rect: [f32; 4],
+    /// This display's Wi-Fi panel overlay, shown when the module is pressed.
+    network_panel: Option<OverlayHandle<network::panel::State>>,
+    /// The provider inbox shared by every display and the panel.
+    network_commands: network::provider::Commands,
+    /// The count of observers that keep the bandwidth sample alive.
+    network_interest: network::provider::Interest,
     /// This display's device pixels per point, for rasterizing the drawings.
     scale: f32,
     /// The bar's width in points, as the display sees it: the centre group is placed from it.
@@ -198,11 +209,30 @@ fn init() -> Bar {
         hovered: None,
         battery: battery::State::default(),
         battery_config: battery::config::Config::default(),
+        network: network::State::default(),
+        network_rect: [0.0; 4],
+        network_panel: None,
+        network_commands: network::provider::Commands::detached(),
+        network_interest: network::provider::Interest::default(),
         scale: 1.0,
         width: 1280.0,
         waker: None,
         slide: Live::new([0.0, 0.0]),
         fade: Live::new(1.0),
+    }
+}
+
+impl Bar {
+    /// Shows this display's panel under the module, or hides it if it is already open.
+    fn toggle_panel(&mut self) {
+        let (Some(panel), rect, width) = (self.network_panel.clone(), self.network_rect, self.width)
+        else {
+            return;
+        };
+        panel.update(move |state, _| {
+            state.trigger = rect;
+            state.toggle(width);
+        });
     }
 }
 
@@ -334,6 +364,23 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 .font(type_::LABEL)
                 .color(colors.variant),
         );
+    let right = right.child(
+        network::view(&s.network.snapshot, &colors, cx.is_reduced_motion(), &t)
+            .on_layout(|s: &mut Bar, rect| s.network_rect = rect)
+            .on_press(|s: &mut Bar| s.toggle_panel())
+            .on_hover_change(|s: &mut Bar, inside, _| {
+                if s.network.hovered != inside {
+                    s.network.hovered = inside;
+                    if inside {
+                        s.network_interest.enter();
+                    } else {
+                        s.network_interest.leave();
+                    }
+                    s.network_commands
+                        .command(network::provider::Command::Interest);
+                }
+            }),
+    );
     // Future right-block modules go before the battery, so the battery stays flush with the
     // right edge. A machine with no battery draws no module at all.
     let right = match s.battery.reading {
@@ -536,6 +583,7 @@ fn main() {
     }
     let (palette, warnings) = palette::load();
     let (battery_config, battery_warnings) = battery::config::load();
+    let (network_config, network_warnings) = network::config::load();
     let battery_contrast = battery::config::contrast_warning(&battery_config, &palette);
     let (specs, items_warnings) = items_json::load();
     let (names, names_warnings) = apps::load();
@@ -544,6 +592,7 @@ fn main() {
         .chain(items_warnings)
         .chain(names_warnings)
         .chain(battery_warnings)
+        .chain(network_warnings)
         .chain(battery_contrast)
     {
         eprintln!("omn-bar: {warning}");
@@ -554,13 +603,64 @@ fn main() {
         let model = Arc::new(niri::Model::default());
         let mut app = App::new(AppSpec {
             poll: Some(poll),
-            scenes: BATTERY_SCENES,
+            scenes: SCENES,
             ..AppSpec::new("omn-bar", (1280.0, WINDOW_H), init, view)
         })
         .windowless();
+        let (network_commands, provider_rx) = network::provider::channel();
+        let network_interest = network::provider::Interest::default();
         let mut bars: Vec<OverlayHandle<Bar>> = Vec::new();
+        let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
         for display in displays {
             let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
+            let height = (display.size.1 as f32 / display.scale.max(0.1) as f32).max(64.0);
+            // Never ask for a card taller than what is left below the bar on this display.
+            let panel_max = network::panel::MAX_H.min(
+                (height - SURFACE - network::panel::PANEL_GAP)
+                    .max(network::panel::MIN_H),
+            );
+            let panel_handle = app.overlay(
+                OverlaySpec {
+                    name: "omn-bar-wifi",
+                    size: (network::panel::PANEL_W, network::panel::MIN_H),
+                    edge: ScreenEdge::Top,
+                    margin: 0.0,
+                    align: Align::Start,
+                    inset: 0.0,
+                    interactive: true,
+                    view: network::panel::view,
+                }
+                .options(OverlayOptions {
+                    display: target(display),
+                    input: OverlayInput::All,
+                    keys: KeyPolicy::OnDemand,
+                    prewarm: true,
+                    ..Default::default()
+                })
+                .sizing(ContentSizing::FitHeight)
+                .min_size((network::panel::PANEL_W, network::panel::MIN_H))
+                .max_size((network::panel::PANEL_W, panel_max))
+                .wayland_layer(WaylandLayer::Overlay)
+                .exclusive_zone(ExclusiveZone::Ignore)
+                .outside(
+                    match &display.name {
+                        Some(name) => format!("omn-bar-wifi-{name}"),
+                        None => "omn-bar-wifi".to_owned(),
+                    },
+                    network::panel::outside_press,
+                )
+                .on_key(network::panel::on_key),
+                network::panel::State::for_display(
+                    palette,
+                    network_config.clone(),
+                    network_commands.clone(),
+                    network_interest.clone(),
+                    display.name.clone(),
+                ),
+            );
+            let installed = panel_handle.clone();
+            panel_handle.update(move |state, _| state.set_handle(installed.clone()));
+            panels.push(panel_handle.clone());
             let handle = app.overlay(
                 OverlaySpec {
                     name: "omn-bar",
@@ -599,6 +699,11 @@ fn main() {
                     hovered: None,
                     battery: battery::State::default(),
                     battery_config: battery_config.clone(),
+                    network: network::State::default(),
+                    network_rect: [0.0; 4],
+                    network_panel: Some(panel_handle),
+                    network_commands: network_commands.clone(),
+                    network_interest: network_interest.clone(),
                     scale: display.scale as f32,
                     width,
                     waker: None,
@@ -609,11 +714,18 @@ fn main() {
             handle.show();
             bars.push(handle);
         }
-        // One reader for the whole process: the battery changes every five seconds, off the
-        // frame loop. A headless snapshot, or a `--scene` even outside one, keeps the state the
-        // scene set.
-        if starts_battery_provider(rune::is_headless(), std::env::args()) {
+        // One provider for the whole process: the battery changes every five seconds and the
+        // network follows the bus, both off the frame loop. A headless snapshot, or a `--scene`
+        // even outside one, keeps the state the scene set.
+        if starts_providers(rune::is_headless(), std::env::args()) {
             battery::watch(bars.clone());
+            network::provider::spawn(
+                bars.clone(),
+                panels.clone(),
+                network_commands.clone(),
+                provider_rx,
+                network_interest.clone(),
+            );
         }
         // One socket for every display: the binding hides and shows all of them together. Showing
         // remaps the surfaces at once and animates them back in; hiding fades first and unmaps only
@@ -655,7 +767,7 @@ fn main() {
                 eprintln!("omn-bar: no control socket at {}: {err}", path.display());
             }
         }
-        watch_config(bars.clone());
+        watch_config(bars.clone(), panels);
         let feeds = bars;
         niri::watch(move |model| {
             for bar in &feeds {
@@ -663,7 +775,27 @@ fn main() {
                 bar.update(move |s, _| s.model = model.clone());
             }
         });
-        vec![WindowSpec::from_app("omn-bar", app)]
+        let mut windows: Vec<AnyWindowSpec> = vec![WindowSpec::from_app("omn-bar", app).into()];
+        // The panel is an overlay in the live bar; headless runs host a plain window for its
+        // snapshots, with the same view the overlay uses.
+        if rune::is_headless() {
+            windows.push(
+                WindowSpec::new(
+                    "omn-bar-panel",
+                    AppSpec {
+                        scenes: PANEL_SCENES,
+                        ..AppSpec::new(
+                            "omn-bar-panel",
+                            (320.0, 540.0),
+                            panel_init,
+                            network::panel::view,
+                        )
+                    },
+                )
+                .into(),
+            );
+        }
+        windows
     });
 }
 
@@ -699,13 +831,15 @@ fn client_mode(name: &str) -> i32 {
 /// generator can retheme the desktop — or a developer add an item — while the bar runs. The stats
 /// run on this thread, never in the frame loop, and a half-written or broken file keeps what is
 /// already on screen.
-fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
+fn watch_config(bars: Vec<OverlayHandle<Bar>>, panels: Vec<OverlayHandle<network::panel::State>>) {
     let colours = palette::path();
     let battery_path = battery::config::path();
+    let network_path = network::config::path();
     let items_path = items_json::path();
     let names_path = apps::path();
     if colours.is_none()
         && battery_path.is_none()
+        && network_path.is_none()
         && items_path.is_none()
         && names_path.is_none()
     {
@@ -714,6 +848,7 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
     std::thread::spawn(move || {
         let mut last_colours = palette::stamp(colours.as_deref());
         let mut last_battery = battery::config::stamp(battery_path.as_deref());
+        let mut last_network = network::config::stamp(network_path.as_deref());
         let mut last_items = palette::stamp(items_path.as_deref());
         let mut last_names = palette::stamp(names_path.as_deref());
         loop {
@@ -721,12 +856,17 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
             let stamp = palette::stamp(colours.as_deref());
             if stamp != last_colours {
                 last_colours = stamp;
-                reload_colours(&bars);
+                reload_colours(&bars, &panels);
             }
             let stamp = battery::config::stamp(battery_path.as_deref());
             if stamp != last_battery {
                 last_battery = stamp;
                 reload_battery_config(&bars);
+            }
+            let stamp = network::config::stamp(network_path.as_deref());
+            if stamp != last_network {
+                last_network = stamp;
+                reload_network_config(&bars, &panels);
             }
             let stamp = palette::stamp(items_path.as_deref());
             if stamp != last_items {
@@ -743,7 +883,10 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>) {
 }
 
 /// Repaints every bar with the palette file's colours, or the theme's when the file is gone.
-fn reload_colours(bars: &[OverlayHandle<Bar>]) {
+fn reload_colours(
+    bars: &[OverlayHandle<Bar>],
+    panels: &[OverlayHandle<network::panel::State>],
+) {
     match palette::read() {
         Ok((next, warnings)) => {
             for warning in warnings {
@@ -757,12 +900,18 @@ fn reload_colours(bars: &[OverlayHandle<Bar>]) {
             for bar in bars {
                 bar.update(move |s, _| s.palette = next);
             }
+            for panel in panels {
+                panel.update(move |s, _| s.palette = next);
+            }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             // Removed while running: fall back to the theme's colours, but do not write the file
             // again behind the user's back.
             for bar in bars {
                 bar.update(move |s, _| s.palette = palette::Palette::default());
+            }
+            for panel in panels {
+                panel.update(move |s, _| s.palette = palette::Palette::default());
             }
         }
         Err(err) => eprintln!("omn-bar: {err}"),
@@ -791,6 +940,31 @@ fn reload_battery_config(bars: &[OverlayHandle<Bar>]) {
             // Removed while running: fall back to the built-in settings without recreating it.
             for bar in bars {
                 bar.update(move |s, _| s.battery_config = battery::config::Config::default());
+            }
+        }
+        Err(err) => eprintln!("omn-bar: {err}"),
+    }
+}
+
+/// Updates every panel with the network file's footer command, or the default when it is gone.
+fn reload_network_config(
+    _bars: &[OverlayHandle<Bar>],
+    panels: &[OverlayHandle<network::panel::State>],
+) {
+    match network::config::read() {
+        Ok((next, warnings)) => {
+            for warning in warnings {
+                eprintln!("omn-bar: {warning}");
+            }
+            for panel in panels {
+                let next = next.clone();
+                panel.update(move |s, _| s.config = next.clone());
+            }
+        }
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            // Removed while running: fall back to the built-in command without recreating it.
+            for panel in panels {
+                panel.update(|s, _| s.config = network::config::Config::default());
             }
         }
         Err(err) => eprintln!("omn-bar: {err}"),
@@ -864,9 +1038,9 @@ fn target(display: &Display) -> DisplayTarget {
     }
 }
 
-/// Whether this process owns the battery reader. A headless snapshot, or a `--scene` that pins
-/// the state even without one, must keep the scene it was given.
-fn starts_battery_provider(headless: bool, args: impl IntoIterator<Item = String>) -> bool {
+/// Whether this process owns the battery and network providers. A headless snapshot, or a
+/// `--scene` that pins the state even without one, must keep the scene it was given.
+fn starts_providers(headless: bool, args: impl IntoIterator<Item = String>) -> bool {
     !headless && !args.into_iter().any(|arg| arg == "--scene")
 }
 
@@ -991,15 +1165,215 @@ fn scene_battery_full(s: &mut Bar) {
     });
 }
 
-/// The headless states `--scene battery-*` renders; `--crop battery` keeps the module alone.
+fn network_wifi(bars: u8, connectivity: network::Connectivity) -> network::Kind {
+    network::Kind::Wifi {
+        ssid: "AGUIBAL-5.8Ghz".to_owned(),
+        iface: "wlo1".to_owned(),
+        mhz: 5180,
+        bars,
+        secured: true,
+        connectivity,
+    }
+}
+
+fn scene_network_3(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(3, network::Connectivity::Full);
+}
+
+fn scene_network_2(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(2, network::Connectivity::Full);
+}
+
+fn scene_network_1(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(1, network::Connectivity::Full);
+}
+
+fn scene_network_0(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(0, network::Connectivity::Full);
+}
+
+fn scene_network_connecting(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(2, network::Connectivity::Full);
+    s.network.snapshot.attempt = Some(network::Attempt {
+        active: network::Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/1")
+            .expect("a valid object path"),
+        ssid: Some("AGUIBAL-5.8Ghz".to_owned()),
+        mhz: Some(5180),
+        bars: Some(2),
+        secured: true,
+    });
+}
+
+fn scene_network_off(s: &mut Bar) {
+    s.network.snapshot.kind = network::Kind::Disconnected { wireless: false };
+}
+
+fn scene_network_ethernet(s: &mut Bar) {
+    s.network.snapshot.kind = network::Kind::Ethernet {
+        iface: Some("enp1s0".to_owned()),
+    };
+}
+
+fn scene_network_limited(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(3, network::Connectivity::Limited);
+}
+
+fn scene_network_unavailable(s: &mut Bar) {
+    s.network.snapshot.kind = network::Kind::Unavailable;
+}
+
+/// A demo access point path for the headless panel scenes.
+fn ap(n: u8) -> network::Path {
+    network::Path::try_from(
+        format!("/org/freedesktop/NetworkManager/AccessPoint/{n}").as_str(),
+    )
+    .expect("a literal object path")
+}
+
+/// What the headless panel draws before a scene changes it: the connected network and three
+/// others, one of them locked.
+fn panel_demo() -> network::PanelData {
+    let current = network::Network {
+        ssid: "AGUIBAL-5.8Ghz".to_owned(),
+        ap: ap(1),
+        strength: 51,
+        bars: 2,
+        mhz: 5260,
+        secured: true,
+        profile: Some(network::Path::try_from(
+            "/org/freedesktop/NetworkManager/Settings/2",
+        )
+        .expect("a literal object path")),
+    };
+    network::PanelData {
+        networks: vec![
+            current.clone(),
+            network::Network {
+                ssid: "Casa".to_owned(),
+                ap: ap(2),
+                strength: 88,
+                bars: 3,
+                mhz: 2437,
+                secured: true,
+                profile: None,
+            },
+            network::Network {
+                ssid: "Cafe-Guest".to_owned(),
+                ap: ap(3),
+                strength: 60,
+                bars: 2,
+                mhz: 5180,
+                secured: true,
+                profile: None,
+            },
+            network::Network {
+                ssid: "Plaza".to_owned(),
+                ap: ap(4),
+                strength: 30,
+                bars: 1,
+                mhz: 2412,
+                secured: false,
+                profile: None,
+            },
+        ],
+        current: Some(network::Current {
+            ssid: current.ssid.clone(),
+            mhz: current.mhz,
+            bars: current.bars,
+            secured: current.secured,
+            active: network::Path::try_from(
+                "/org/freedesktop/NetworkManager/ActiveConnection/2",
+            )
+            .expect("a literal object path"),
+            device: network::Path::try_from("/org/freedesktop/NetworkManager/Devices/3")
+                .expect("a literal object path"),
+        }),
+        scanning: false,
+        unavailable: false,
+        wireless: true,
+        attempt: None,
+        outcome: None,
+    }
+}
+
+/// The panel's demo state for `--window omn-bar-panel`; the live bar never creates it.
+fn panel_init() -> network::panel::State {
+    let mut state = network::panel::State::for_display(
+        palette::Palette::default(),
+        network::config::Config::default(),
+        network::provider::Commands::detached(),
+        network::provider::Interest::default(),
+        None,
+    );
+    state.data = panel_demo();
+    state
+}
+
+fn scene_panel_list(state: &mut network::panel::State) {
+    state.data = panel_demo();
+}
+
+fn scene_panel_secret(state: &mut network::panel::State) {
+    state.data = panel_demo();
+    state.expanded = Some(ap(3));
+    state.secret = rune::TextEdit::new("hunter2!");
+}
+
+fn scene_panel_connecting(state: &mut network::panel::State) {
+    state.data = panel_demo();
+    state.data.attempt = Some(network::Attempt {
+        active: network::Path::try_from(
+            "/org/freedesktop/NetworkManager/ActiveConnection/9",
+        )
+        .expect("a literal object path"),
+        ssid: Some("Cafe-Guest".to_owned()),
+        mhz: Some(5180),
+        bars: Some(2),
+        secured: true,
+    });
+}
+
+fn scene_panel_error(state: &mut network::panel::State) {
+    state.data = panel_demo();
+    state.error = Some((
+        ap(3),
+        "No se pudo conectar; revisa la contraseña".to_owned(),
+    ));
+}
+
+fn scene_panel_scanning(state: &mut network::panel::State) {
+    state.data = panel_demo();
+    state.data.scanning = true;
+}
+
+/// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.
+const PANEL_SCENES: &[(&str, fn(&mut network::panel::State))] = &[
+    ("panel-list", scene_panel_list),
+    ("panel-secret", scene_panel_secret),
+    ("panel-connecting", scene_panel_connecting),
+    ("panel-error", scene_panel_error),
+    ("panel-scanning", scene_panel_scanning),
+];
+
+/// The headless states `--scene battery-*` and `--scene network-*` render; `--crop` keeps one
+/// module alone.
 #[allow(clippy::type_complexity)]
-const BATTERY_SCENES: &[(&str, fn(&mut Bar))] = &[
+const SCENES: &[(&str, fn(&mut Bar))] = &[
     ("battery-85", scene_battery_85),
     ("battery-15", scene_battery_15),
     ("battery-5", scene_battery_5),
     ("battery-charging", scene_battery_charging),
     ("battery-plugged", scene_battery_plugged),
     ("battery-full", scene_battery_full),
+    ("network-3", scene_network_3),
+    ("network-2", scene_network_2),
+    ("network-1", scene_network_1),
+    ("network-0", scene_network_0),
+    ("network-connecting", scene_network_connecting),
+    ("network-off", scene_network_off),
+    ("network-ethernet", scene_network_ethernet),
+    ("network-limited", scene_network_limited),
+    ("network-unavailable", scene_network_unavailable),
 ];
 
 #[cfg(test)]
@@ -1017,12 +1391,12 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_keeps_its_own_battery_state() {
+    fn a_scene_keeps_its_own_state() {
         let no_args = || std::iter::empty::<String>();
-        assert!(starts_battery_provider(false, no_args()));
-        assert!(!starts_battery_provider(true, no_args()));
-        assert!(!starts_battery_provider(false, ["--scene".to_owned()]));
-        assert!(!starts_battery_provider(
+        assert!(starts_providers(false, no_args()));
+        assert!(!starts_providers(true, no_args()));
+        assert!(!starts_providers(false, ["--scene".to_owned()]));
+        assert!(!starts_providers(
             false,
             ["--scene".to_owned(), "battery-85".to_owned()]
         ));

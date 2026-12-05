@@ -1,0 +1,401 @@
+//! NetworkManager's blocking D-Bus backend.
+
+use std::collections::HashMap;
+
+use zbus::blocking::{Connection, Proxy};
+use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
+
+use crate::network::backend::{self, Backend, Error, Progress, Settings, Tracked};
+use crate::network::{
+    Attempt, Connectivity, Current, Kind, Network, PanelData, Path, Snapshot, decode_ssid,
+    dedupe_networks, is_secured, signal_bars, sort_networks,
+};
+
+const MANAGER_IFACE: &str = "org.freedesktop.NetworkManager";
+const DEVICE_IFACE: &str = "org.freedesktop.NetworkManager.Device";
+const WIRELESS_IFACE: &str = "org.freedesktop.NetworkManager.Device.Wireless";
+const AP_IFACE: &str = "org.freedesktop.NetworkManager.AccessPoint";
+const SETTINGS_IFACE: &str = "org.freedesktop.NetworkManager.Settings";
+const CONNECTION_IFACE: &str = "org.freedesktop.NetworkManager.Settings.Connection";
+const ACTIVE_IFACE: &str = "org.freedesktop.NetworkManager.Connection.Active";
+
+const DEVICE_TYPE_WIFI: u32 = 2;
+const STATE_ACTIVATED: u32 = 2;
+const STATE_DEACTIVATED: u32 = 4;
+const REASON_NO_SECRETS: u32 = 7;
+
+/// One access point's drawn facts.
+struct AccessPoint {
+    ssid: String,
+    strength: u8,
+    mhz: u32,
+    secured: bool,
+}
+
+/// The connection, its manager/settings proxies and the Wi-Fi device it found.
+pub struct Nm {
+    conn: Connection,
+    manager: Proxy<'static>,
+    settings: Proxy<'static>,
+    device: Option<Path>,
+    wireless: Option<Proxy<'static>>,
+    primary: Option<Path>,
+    activating: Option<Path>,
+    active_ap: Option<Path>,
+    settings_paths: Vec<Path>,
+}
+
+impl Nm {
+    /// Connects to the system bus and finds the first Wi-Fi device; Ethernet-only machines still
+    /// open, a machine without NetworkManager is an error.
+    pub fn open() -> Result<Nm, Error> {
+        let conn = Connection::system().map_err(Error::from)?;
+        let manager = Proxy::new_owned(conn.clone(), backend::NM_NAME, backend::NM_PATH, MANAGER_IFACE)
+            .map_err(Error::from)?;
+        let settings = Proxy::new_owned(conn.clone(), backend::NM_NAME, backend::SETTINGS_PATH, SETTINGS_IFACE)
+            .map_err(Error::from)?;
+        let mut nm = Nm {
+            conn,
+            manager,
+            settings,
+            device: None,
+            wireless: None,
+            primary: None,
+            activating: None,
+            active_ap: None,
+            settings_paths: Vec::new(),
+        };
+        let devices: Vec<OwnedObjectPath> = nm.manager.call("GetDevices", &()).map_err(Error::from)?;
+        for path in devices {
+            let device = nm.proxy(&path, DEVICE_IFACE)?;
+            let kind: u32 = device.get_property("DeviceType")?;
+            if kind == DEVICE_TYPE_WIFI {
+                nm.wireless = Some(nm.proxy(&path, WIRELESS_IFACE)?);
+                nm.device = Some(path);
+                break;
+            }
+        }
+        Ok(nm)
+    }
+
+    fn proxy(&self, path: &ObjectPath<'_>, iface: &'static str) -> Result<Proxy<'static>, Error> {
+        Proxy::new_owned(self.conn.clone(), backend::NM_NAME, path.to_owned(), iface)
+            .map_err(Error::from)
+    }
+
+    fn ap_info(&self, path: &ObjectPath<'_>) -> Result<AccessPoint, Error> {
+        let ap = self.proxy(path, AP_IFACE)?;
+        let ssid: Vec<u8> = ap.get_property("Ssid")?;
+        let strength: u8 = ap.get_property("Strength")?;
+        let mhz: u32 = ap.get_property("Frequency")?;
+        let flags: u32 = ap.get_property("Flags")?;
+        let wpa: u32 = ap.get_property("WpaFlags")?;
+        let rsn: u32 = ap.get_property("RsnFlags")?;
+        Ok(AccessPoint {
+            ssid: decode_ssid(&ssid),
+            strength,
+            mhz,
+            secured: is_secured(flags, wpa, rsn),
+        })
+    }
+
+    fn device_iface(&self) -> Result<String, Error> {
+        let Some(device) = &self.device else {
+            return Ok(String::new());
+        };
+        Ok(self.proxy(device, DEVICE_IFACE)?.get_property("Interface")?)
+    }
+
+    fn device_reason(&self) -> Option<u32> {
+        let device = self.device.as_ref()?;
+        let proxy = self.proxy(device, DEVICE_IFACE).ok()?;
+        proxy.get_property("StateReason").ok()
+    }
+
+    /// The AP an active connection points at, falling back to the device's active AP.
+    fn active_ap_of(&self, active: &Proxy<'static>) -> Result<Option<Path>, Error> {
+        let specific: Path = active.get_property("SpecificObject").unwrap_or_else(|_| root());
+        if specific.as_str() != "/" {
+            return Ok(Some(specific));
+        }
+        let Some(wireless) = &self.wireless else {
+            return Ok(None);
+        };
+        let ap: Path = wireless.get_property("ActiveAccessPoint").unwrap_or_else(|_| root());
+        Ok((ap.as_str() != "/").then_some(ap))
+    }
+
+    fn attempt(&self, path: &Path) -> Result<Attempt, Error> {
+        let active = self.proxy(path, ACTIVE_IFACE)?;
+        let id: String = active.get_property("Id").unwrap_or_default();
+        let ap = self.active_ap_of(&active)?;
+        let info = match &ap {
+            Some(ap) => self.ap_info(ap).ok(),
+            None => None,
+        };
+        Ok(Attempt {
+            active: path.clone(),
+            ssid: (!id.is_empty()).then_some(id),
+            mhz: info.as_ref().map(|ap| ap.mhz),
+            bars: info.as_ref().map(|ap| signal_bars(ap.strength)),
+            secured: info.as_ref().is_some_and(|ap| ap.secured),
+        })
+    }
+
+    fn kind_for(&mut self, primary: &Path, connectivity: u32) -> Result<Kind, Error> {
+        let active = self.proxy(primary, ACTIVE_IFACE)?;
+        let kind: String = active.get_property("Type")?;
+        if kind == "802-11-wireless" {
+            let Some(ap) = self.active_ap_of(&active)? else {
+                return Ok(Kind::Disconnected { wireless: true });
+            };
+            let info = self.ap_info(&ap)?;
+            self.active_ap = Some(ap);
+            return Ok(Kind::Wifi {
+                ssid: info.ssid,
+                iface: self.device_iface()?,
+                mhz: info.mhz,
+                bars: signal_bars(info.strength),
+                secured: info.secured,
+                connectivity: Connectivity::from_nm(connectivity),
+            });
+        }
+        let devices: Vec<Path> = active.get_property("Devices").unwrap_or_default();
+        let iface = devices.first().and_then(|device| {
+            self.proxy(device, DEVICE_IFACE)
+                .ok()?
+                .get_property::<String>("Interface")
+                .ok()
+        });
+        Ok(Kind::Ethernet { iface })
+    }
+
+    fn profiles(&self) -> Result<(HashMap<String, Path>, Vec<Path>), Error> {
+        let connections: Vec<Path> = self.settings.call("ListConnections", &())?;
+        let mut ssids = HashMap::new();
+        let mut paths = Vec::with_capacity(connections.len());
+        for path in connections {
+            paths.push(path.clone());
+            let connection = self.proxy(&path, CONNECTION_IFACE)?;
+            let settings: HashMap<String, HashMap<String, OwnedValue>> =
+                connection.call("GetSettings", &())?;
+            if backend::profile_is_wifi(&settings)
+                && let Some(ssid) = backend::profile_ssid(&settings)
+            {
+                ssids.entry(ssid).or_insert(path);
+            }
+        }
+        Ok((ssids, paths))
+    }
+
+    fn current(&self) -> Result<Option<Current>, Error> {
+        let Some(primary) = self.primary.clone() else {
+            return Ok(None);
+        };
+        let active = self.proxy(&primary, ACTIVE_IFACE)?;
+        let kind: String = active.get_property("Type")?;
+        if kind != "802-11-wireless" {
+            return Ok(None);
+        }
+        let Some(ap) = self.active_ap_of(&active)? else {
+            return Ok(None);
+        };
+        let Some(device) = self.device.clone() else {
+            return Ok(None);
+        };
+        let info = self.ap_info(&ap)?;
+        Ok(Some(Current {
+            ssid: info.ssid,
+            mhz: info.mhz,
+            bars: signal_bars(info.strength),
+            secured: info.secured,
+            active: primary,
+            device,
+        }))
+    }
+}
+
+impl Backend for Nm {
+    fn snapshot(&mut self) -> Result<Snapshot, Error> {
+        let primary: Path = self.manager.get_property("PrimaryConnection")?;
+        let activating: Path = self.manager.get_property("ActivatingConnection")?;
+        let wireless_enabled: bool = self.manager.get_property("WirelessEnabled")?;
+
+        self.primary = (primary.as_str() != "/").then_some(primary);
+        self.activating = (activating.as_str() != "/").then_some(activating);
+        self.active_ap = None;
+
+        let connectivity: u32 = self.manager.get_property("Connectivity")?;
+        let kind = match self.primary.clone() {
+            Some(primary) => self.kind_for(&primary, connectivity)?,
+            None => Kind::Disconnected {
+                wireless: wireless_enabled,
+            },
+        };
+        let attempt = match self.activating.clone() {
+            Some(active) => Some(self.attempt(&active)?),
+            None => None,
+        };
+        Ok(Snapshot {
+            kind,
+            attempt,
+            bandwidth: Default::default(),
+        })
+    }
+
+    fn networks(&mut self) -> Result<PanelData, Error> {
+        let (profiles, settings_paths) = self.profiles()?;
+        self.settings_paths = settings_paths;
+
+        let mut networks = Vec::new();
+        if let Some(wireless) = &self.wireless {
+            let access_points: Vec<Path> = wireless.call("GetAllAccessPoints", &())?;
+            for ap in access_points {
+                let Ok(info) = self.ap_info(&ap) else {
+                    continue;
+                };
+                networks.push(Network {
+                    profile: profiles.get(&info.ssid).cloned(),
+                    ssid: info.ssid,
+                    ap,
+                    strength: info.strength,
+                    bars: signal_bars(info.strength),
+                    mhz: info.mhz,
+                    secured: info.secured,
+                });
+            }
+        }
+        let mut networks = dedupe_networks(networks);
+        sort_networks(&mut networks);
+
+        let wireless: bool = self.manager.get_property("WirelessEnabled")?;
+        let attempt = match self.activating.clone() {
+            Some(active) => Some(self.attempt(&active)?),
+            None => None,
+        };
+        Ok(PanelData {
+            networks,
+            current: self.current()?,
+            scanning: false,
+            unavailable: false,
+            wireless,
+            attempt,
+            outcome: None,
+        })
+    }
+
+    fn scan(&mut self) -> Result<PanelData, Error> {
+        if let Some(wireless) = &self.wireless {
+            let options: HashMap<String, Value> = HashMap::new();
+            let _: () = wireless.call("RequestScan", &(options,))?;
+        }
+        self.networks()
+    }
+
+    fn connect(&mut self, target: &Network, secret: Option<&str>) -> Result<Attempt, Error> {
+        let device = self
+            .device
+            .clone()
+            .ok_or_else(|| Error("no Wi-Fi device".to_owned()))?;
+        let active = if target.profile.is_some() && secret.is_none() {
+            let profile = target.profile.clone().expect("checked above");
+            let active: Path =
+                self.manager.call("ActivateConnection", &(profile, device, target.ap.clone()))?;
+            active
+        } else {
+            let settings: Settings = backend::settings_for(&target.ssid, secret);
+            let mut options: HashMap<String, Value> = HashMap::new();
+            options.insert("persist".to_owned(), Value::from("volatile"));
+            let (_, active, _): (Path, Path, HashMap<String, OwnedValue>) = self
+                .manager
+                .call(
+                    "AddAndActivateConnection2",
+                    &(settings, device, target.ap.clone(), options),
+                )?;
+            active
+        };
+        self.activating = Some(active.clone());
+        Ok(Attempt {
+            active,
+            ssid: Some(target.ssid.clone()),
+            mhz: Some(target.mhz),
+            bars: Some(target.bars),
+            secured: target.secured,
+        })
+    }
+
+    fn progress(&mut self, active: &ObjectPath<'_>) -> Result<Progress, Error> {
+        let proxy = self.proxy(active, ACTIVE_IFACE)?;
+        let state: u32 = proxy.get_property("State")?;
+        match state {
+            STATE_ACTIVATED => Ok(Progress::Activated),
+            STATE_DEACTIVATED => Ok(Progress::Failed {
+                no_secrets: self.device_reason() == Some(REASON_NO_SECRETS),
+            }),
+            _ => Ok(Progress::Connecting),
+        }
+    }
+
+    fn disconnect(&mut self, active: &ObjectPath<'_>, _device: &ObjectPath<'_>) -> Result<(), Error> {
+        let _: () = self
+            .manager
+            .call("DeactivateConnection", &(active.to_owned(),))?;
+        Ok(())
+    }
+
+    fn set_wireless(&mut self, on: bool) -> Result<(), Error> {
+        self.manager
+            .set_property("WirelessEnabled", on)
+            .map_err(|err| Error(err.to_string()))
+    }
+
+    fn tracked(&self) -> Tracked {
+        Tracked {
+            manager: true,
+            device: self.device.clone(),
+            access_point: self.active_ap.clone(),
+            active: self.primary.clone().or_else(|| self.activating.clone()),
+            settings: self.settings_paths.clone(),
+            panel: false,
+        }
+    }
+}
+
+/// The root path NetworkManager uses for "none".
+fn root() -> Path {
+    Path::try_from("/").expect("the root path")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_volatile_and_grouped() {
+        let settings = backend::settings_for("Home", Some("password1"));
+        assert!(settings.contains_key("connection"));
+        assert!(settings.contains_key("802-11-wireless"));
+        assert!(settings.contains_key("802-11-wireless-security"));
+    }
+
+    #[test]
+    fn a_profile_ssid_is_decoded_lossily() {
+        let mut settings = HashMap::new();
+        let mut wifi = HashMap::new();
+        wifi.insert(
+            "ssid".to_owned(),
+            OwnedValue::try_from(Value::from(vec![0xffu8, 0xfe])).unwrap(),
+        );
+        settings.insert("802-11-wireless".to_owned(), wifi);
+        assert_eq!(backend::profile_ssid(&settings).as_deref(), Some("\u{fffd}\u{fffd}"));
+        assert!(backend::profile_is_wifi(&settings));
+    }
+
+    #[test]
+    fn a_hidden_ap_is_secured_only_when_a_flag_is_set() {
+        assert!(is_secured(1, 0, 0));
+        assert!(is_secured(0, 0x1, 0));
+        assert!(is_secured(0, 0, 0x2));
+        assert!(!is_secured(0, 0, 0));
+    }
+}
