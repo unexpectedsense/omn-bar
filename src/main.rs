@@ -613,6 +613,12 @@ fn main() {
         let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
         for display in displays {
             let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
+            let height = (display.size.1 as f32 / display.scale.max(0.1) as f32).max(64.0);
+            // Never ask for a card taller than what is left below the bar on this display.
+            let panel_max = network::panel::MAX_H.min(
+                (height - SURFACE - network::panel::PANEL_GAP)
+                    .max(network::panel::MIN_H),
+            );
             let panel_handle = app.overlay(
                 OverlaySpec {
                     name: "omn-bar-wifi",
@@ -633,7 +639,7 @@ fn main() {
                 })
                 .sizing(ContentSizing::FitHeight)
                 .min_size((network::panel::PANEL_W, network::panel::MIN_H))
-                .max_size((network::panel::PANEL_W, network::panel::MAX_H))
+                .max_size((network::panel::PANEL_W, panel_max))
                 .wayland_layer(WaylandLayer::Overlay)
                 .exclusive_zone(ExclusiveZone::Ignore)
                 .outside(

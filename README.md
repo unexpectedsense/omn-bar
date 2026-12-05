@@ -131,7 +131,8 @@ done
 ```
 
 Limitations: there is no secret agent, so a new protected network is typed in the panel and kept
-only for the attempt; new profiles are volatile; there is no iwd backend yet (the backend trait is
+only for the attempt; new profiles are volatile and NetworkManager drops them when the
+connection deactivates; there is no iwd backend yet (the backend trait is
 the seam); scan completion depends on `LastScan` (with a three-second fallback); access-point list
 events are dropped while no panel is open; a list taller than the display is clipped rather than
 scrolled.

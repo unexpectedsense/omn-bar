@@ -362,7 +362,8 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
 └───────────────────────────────┘
 ```
 
-- Width 320 pt, height fitted to content (min about 220, max the display work area). Rounded card
+- Width 320 pt, height fitted to content (min about 220, capped at 560 pt or whatever the display
+  leaves below the bar, whichever is shorter). Rounded card
   in the bar's tint with the same glass material, hairline border and 12 pt radius. Padding 12,
   row height 34, section gaps 6.
 - Header: `Wi-Fi` in `heading` and a drawn toggle; the toggle uses `accent` when on and
@@ -375,8 +376,9 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
   shimmer sits in the header while scanning; reduced motion shows a static dim label.
 - Rows: fan, SSID, drawn lock when secured; hover uses Rune's hover style only (no own hover
   state). Selected/known rows may use `heading`.
-- Ordering: known profiles first, then descending bars, then case-insensitive SSID. Dedup by
-  SSID keeps the strongest AP and its path. Empty SSIDs are dropped.
+- Ordering: known profiles first, then descending bars, then descending raw strength, then
+  case-insensitive SSID. Dedup by SSID keeps the strongest AP and its path. Empty SSIDs are
+  dropped.
 - Connect:
   - Known SSID: `ActivateConnection(profile, device, ap)`.
   - Known SSID whose activation fails with `NO_SECRETS`: the row expands for a password and
@@ -389,9 +391,9 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
     the field submits; Escape collapses the row. `Conectar` stays disabled until the password
     has at least 8 characters.
   - Every added profile is `persist: "volatile"`: NetworkManager keeps it in memory, not on
-    disk, and drops it when the connection deactivates. This is what keeps a typed password out
-    of `~/.config/NetworkManager` with no secret agent. The returned profile path is deleted
-    when the attempt fails, so retries do not accumulate transient profiles.
+    disk, and drops it when the connection deactivates — including a failed attempt — so retries
+    do not accumulate transient profiles. This is what keeps a typed password out of
+    `~/.config/NetworkManager` with no secret agent.
   - While connecting, the row's fan runs the connecting sweep and the row is not clickable.
   - Success is active-connection `State == 2`; failure is `4`. If the attempt carried a typed
     secret, any failure re-expands the field with `No se pudo conectar; revisa la contraseña`.
@@ -453,7 +455,8 @@ Pure, no bus:
 - `frequency_ghz`: 2412 -> `2.4`, 5180 -> `5.2`, always one decimal.
 - `decode_ssid`: valid UTF-8 and lossy replacement for invalid bytes.
 - `dedupe_networks`: empty hidden, duplicate SSID keeps the strongest and its AP path.
-- `sort_networks`: known first, then bars, then case-insensitive SSID; stable.
+- `sort_networks`: known first, then bars, then raw strength, then case-insensitive SSID;
+  stable.
 - `settings_for`: open vs WPA-PSK map keys and values; psk only in the secured case; SSID bytes;
   `persist` is `volatile` for every added profile.
 - `Snapshot::repaints`: raw signal changes within the same bars do not repaint; SSID, status,

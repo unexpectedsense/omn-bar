@@ -134,6 +134,10 @@ pub fn tracked_wants(
     }
 }
 
+/// A sample older than three cadences is an idle gap, not a rate: the delay between hover or
+/// panel visits must not be charged to the bytes that moved while nobody was looking.
+const STALE_AFTER: Duration = Duration::from_secs(9);
+
 /// The byte rate between two counter samples, using their real elapsed time.
 pub fn rate(
     previous: (u64, u64, Instant),
@@ -141,7 +145,7 @@ pub fn rate(
     at: Instant,
 ) -> Bandwidth {
     let elapsed = at.saturating_duration_since(previous.2).as_secs_f64();
-    if elapsed <= 0.0 {
+    if elapsed <= 0.0 || elapsed > STALE_AFTER.as_secs_f64() {
         return Bandwidth::default();
     }
     Bandwidth {
@@ -203,6 +207,17 @@ fn owned(path: &ObjectPath<'_>) -> Option<Path> {
     Path::try_from(path.as_str()).ok()
 }
 
+/// A `PropertiesChanged` body names its properties in two places: the changed map and the
+/// invalidated list. The provider only cares about the names, wherever they appear.
+fn changed_keys(
+    changed: HashMap<String, OwnedValue>,
+    invalidated: Vec<String>,
+) -> Vec<String> {
+    let mut keys: Vec<String> = changed.into_keys().collect();
+    keys.extend(invalidated);
+    keys
+}
+
 /// The process-wide NetworkManager signal subscription.
 fn watch_signals(commands: Commands, tracked: Arc<RwLock<Tracked>>) {
     std::thread::spawn(move || {
@@ -244,7 +259,7 @@ fn watch_signals(commands: Commands, tracked: Arc<RwLock<Tracked>>) {
 
             let event = match member.as_str() {
                 "PropertiesChanged" => {
-                    let Ok((_interface, _changed, invalidated)) = message
+                    let Ok((_interface, changed, invalidated)) = message
                         .body()
                         .deserialize::<(String, HashMap<String, OwnedValue>, Vec<String>)>()
                     else {
@@ -253,7 +268,7 @@ fn watch_signals(commands: Commands, tracked: Arc<RwLock<Tracked>>) {
                     match owned(path) {
                         Some(path) => Event::Changed {
                             path,
-                            changed: invalidated,
+                            changed: changed_keys(changed, invalidated),
                         },
                         None => continue,
                     }
@@ -552,7 +567,15 @@ impl Provider {
     fn command(&mut self, command: Command) {
         match command {
             Command::Wake => {}
-            Command::Interest => self.sample(),
+            Command::Interest => {
+                if self.interest.active() {
+                    self.sample();
+                } else {
+                    // Nothing is looking: the next hover starts a fresh interval rather than
+                    // dividing the bytes moved during the idle gap by no time at all.
+                    self.counters = None;
+                }
+            }
             Command::Refresh => self.refresh(),
             Command::PanelOpened => {
                 self.panel_opens = self.panel_opens.saturating_add(1);
@@ -939,6 +962,15 @@ mod tests {
     }
 
     #[test]
+    fn changed_keys_reads_both_halves_of_properties_changed() {
+        let mut changed = HashMap::new();
+        changed.insert("LastScan".to_owned(), OwnedValue::from(1u64));
+        let keys = changed_keys(changed, vec!["Ip4Address".to_owned()]);
+        assert!(keys.iter().any(|key| key == "LastScan"));
+        assert!(keys.iter().any(|key| key == "Ip4Address"));
+    }
+
+    #[test]
     fn a_rate_uses_the_real_elapsed_time() {
         let start = Instant::now();
         let bandwidth = rate(
@@ -949,6 +981,17 @@ mod tests {
         assert!(bandwidth.known);
         assert!((bandwidth.rx - 750_000.0).abs() < 1e-6);
         assert!((bandwidth.tx - 500.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_rate_after_a_long_gap_starts_over() {
+        let start = Instant::now();
+        let bandwidth = rate(
+            (0, 0, start),
+            (30_000_000, 30_000),
+            start + Duration::from_secs(60),
+        );
+        assert!(!bandwidth.known, "an idle gap must not become a rate");
     }
 
     #[test]
