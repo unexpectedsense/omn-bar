@@ -8,7 +8,9 @@ use rune::{El, LineCap, LoopSpec, Shape, canvas, el, row, tok};
 
 use crate::palette;
 
+pub mod backend;
 pub mod config;
+pub mod nm;
 pub mod provider;
 
 /// The module's slot in the right region.

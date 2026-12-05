@@ -1,0 +1,186 @@
+//! The small backend boundary: what the provider needs from NetworkManager, and the pure
+//! settings helpers that need no bus.
+
+use std::collections::HashMap;
+use std::fmt;
+
+use zbus::zvariant::{ObjectPath, OwnedValue, Value};
+
+use crate::network::{Attempt, Network, PanelData, Path, Snapshot, decode_ssid};
+
+/// The manager's well-known name and the two paths every read starts from.
+pub const NM_NAME: &str = "org.freedesktop.NetworkManager";
+pub const NM_PATH: &str = "/org/freedesktop/NetworkManager";
+pub const SETTINGS_PATH: &str = "/org/freedesktop/NetworkManager/Settings";
+
+/// A backend failure, reduced to the message the provider logs.
+#[derive(Debug)]
+pub struct Error(pub String);
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<zbus::Error> for Error {
+    fn from(err: zbus::Error) -> Error {
+        Error(err.to_string())
+    }
+}
+
+/// What one activation does next.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Progress {
+    Connecting,
+    Activated,
+    Failed { no_secrets: bool },
+}
+
+/// The settings map NetworkManager takes for `AddAndActivateConnection2`.
+pub type Settings = HashMap<String, HashMap<String, Value<'static>>>;
+
+/// The backend the provider drives; a future iwd backend implements the same shape.
+pub trait Backend: Send {
+    fn snapshot(&mut self) -> Result<Snapshot, Error>;
+    fn networks(&mut self) -> Result<PanelData, Error>;
+    fn scan(&mut self) -> Result<PanelData, Error>;
+    fn connect(&mut self, target: &Network, secret: Option<&str>) -> Result<Attempt, Error>;
+    fn progress(&mut self, active: &ObjectPath<'_>) -> Result<Progress, Error>;
+    fn disconnect(&mut self, active: &ObjectPath<'_>, device: &ObjectPath<'_>) -> Result<(), Error>;
+    fn set_wireless(&mut self, on: bool) -> Result<(), Error>;
+    /// The paths the signal thread should forward right now.
+    fn tracked(&self) -> Tracked;
+}
+
+/// The settings for one Wi-Fi profile; a secret adds the WPA-PSK section.
+pub fn settings_for(ssid: &str, secret: Option<&str>) -> Settings {
+    let mut settings = Settings::new();
+
+    let mut connection = HashMap::new();
+    connection.insert("id".to_owned(), Value::from(ssid.to_owned()));
+    connection.insert("type".to_owned(), Value::from("802-11-wireless"));
+    settings.insert("connection".to_owned(), connection);
+
+    let mut wifi = HashMap::new();
+    wifi.insert("ssid".to_owned(), Value::from(ssid.as_bytes().to_vec()));
+    wifi.insert("mode".to_owned(), Value::from("infrastructure"));
+    settings.insert("802-11-wireless".to_owned(), wifi);
+
+    if let Some(secret) = secret {
+        let mut security = HashMap::new();
+        security.insert("key-mgmt".to_owned(), Value::from("wpa-psk"));
+        security.insert("psk".to_owned(), Value::from(secret.to_owned()));
+        settings.insert("802-11-wireless-security".to_owned(), security);
+    }
+
+    settings
+}
+
+/// Whether a profile's settings describe Wi-Fi.
+pub fn profile_is_wifi(settings: &HashMap<String, HashMap<String, OwnedValue>>) -> bool {
+    settings.contains_key("802-11-wireless")
+}
+
+/// A profile's SSID, decoded lossily; `None` when the profile is not Wi-Fi.
+pub fn profile_ssid(settings: &HashMap<String, HashMap<String, OwnedValue>>) -> Option<String> {
+    let value = settings.get("802-11-wireless")?.get("ssid")?;
+    let bytes = Vec::<u8>::try_from(value.try_clone().ok()?).ok()?;
+    Some(decode_ssid(&bytes))
+}
+
+/// The paths the signal thread filters against; the provider ORs `panel` with its own flag.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tracked {
+    pub manager: bool,
+    pub device: Option<Path>,
+    pub access_point: Option<Path>,
+    pub active: Option<Path>,
+    pub settings: Vec<Path>,
+    pub panel: bool,
+}
+
+impl Tracked {
+    /// Whether a signal at `path` matters while these paths are tracked.
+    pub fn wants(&self, path: &ObjectPath<'_>) -> bool {
+        let path = path.as_str();
+        (self.manager && path == NM_PATH)
+            || self.device.as_ref().is_some_and(|p| p.as_str() == path)
+            || self.access_point.as_ref().is_some_and(|p| p.as_str() == path)
+            || self.active.as_ref().is_some_and(|p| p.as_str() == path)
+            || self.settings.iter().any(|p| p.as_str() == path)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn value<'a>(map: &'a Settings, section: &str, key: &str) -> &'a Value<'static> {
+        &map[section][key]
+    }
+
+    #[test]
+    fn an_open_network_has_no_security_section() {
+        let settings = settings_for("Cafe", None);
+        assert_eq!(
+            Vec::<u8>::try_from(
+                value(&settings, "802-11-wireless", "ssid")
+                    .try_clone()
+                    .unwrap()
+            )
+            .unwrap(),
+            b"Cafe".to_vec()
+        );
+        assert_eq!(
+            value(&settings, "802-11-wireless", "mode")
+                .downcast_ref::<&str>()
+                .unwrap(),
+            "infrastructure"
+        );
+        assert!(!settings.contains_key("802-11-wireless-security"));
+        assert_eq!(
+            value(&settings, "connection", "type")
+                .downcast_ref::<&str>()
+                .unwrap(),
+            "802-11-wireless"
+        );
+    }
+
+    #[test]
+    fn a_psk_network_carries_key_mgmt_and_the_secret() {
+        let settings = settings_for("Home", Some("correct horse"));
+        let security = &settings["802-11-wireless-security"];
+        assert_eq!(security["key-mgmt"].downcast_ref::<&str>().unwrap(), "wpa-psk");
+        assert_eq!(security["psk"].downcast_ref::<&str>().unwrap(), "correct horse");
+    }
+
+    #[test]
+    fn a_profile_without_wifi_settings_is_not_wifi() {
+        let mut settings = HashMap::new();
+        settings.insert("connection".to_owned(), HashMap::new());
+        assert!(!profile_is_wifi(&settings));
+        assert_eq!(profile_ssid(&settings), None);
+    }
+
+    #[test]
+    fn tracked_paths_are_the_manager_the_device_the_ap_and_its_profiles() {
+        let mut tracked = Tracked {
+            manager: true,
+            panel: false,
+            ..Tracked::default()
+        };
+        assert!(tracked.wants(&ObjectPath::from_static_str(NM_PATH).unwrap()));
+        assert!(!tracked.wants(&ObjectPath::from_static_str(SETTINGS_PATH).unwrap()));
+        tracked.device =
+            Some(Path::try_from("/org/freedesktop/NetworkManager/Devices/2").unwrap());
+        assert!(tracked.wants(
+            &ObjectPath::from_static_str("/org/freedesktop/NetworkManager/Devices/2").unwrap()
+        ));
+        assert!(!tracked.wants(
+            &ObjectPath::from_static_str("/org/freedesktop/NetworkManager/Devices/3").unwrap()
+        ));
+    }
+}
