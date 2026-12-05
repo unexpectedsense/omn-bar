@@ -193,7 +193,7 @@ impl Nm {
             let Ok(filename) = filename else {
                 continue;
             };
-            if filename.is_empty() {
+            if !profile_is_saved(&filename) {
                 continue;
             }
             let settings: zbus::Result<HashMap<String, HashMap<String, OwnedValue>>> =
@@ -458,6 +458,11 @@ fn root() -> Path {
     Path::try_from("/").expect("the root path")
 }
 
+/// A saved profile has a backing keyfile; a volatile one (`persist: volatile`) has no `Filename`.
+fn profile_is_saved(filename: &str) -> bool {
+    !filename.is_empty()
+}
+
 /// `AddAndActivateConnection2` options: an open network stays in memory, a protected one is
 /// saved so it joins the known list.
 fn connect_options(secured: bool) -> HashMap<String, Value<'static>> {
@@ -512,5 +517,16 @@ mod tests {
         assert!(is_secured(0, 0x1, 0));
         assert!(is_secured(0, 0, 0x2));
         assert!(!is_secured(0, 0, 0));
+    }
+
+    #[test]
+    fn a_profile_without_a_keyfile_is_volatile() {
+        assert!(profile_is_saved(
+            "/etc/NetworkManager/system-connections/home.nmconnection"
+        ));
+        assert!(
+            !profile_is_saved(""),
+            "an in-memory profile has no backing keyfile"
+        );
     }
 }

@@ -629,6 +629,14 @@ fn main() {
                 (height - SURFACE - network::panel::PANEL_GAP)
                     .max(network::panel::MIN_H),
             );
+            let mut panel_state = network::panel::State::for_display(
+                palette,
+                network_config.clone(),
+                network_commands.clone(),
+                network_interest.clone(),
+                display.name.clone(),
+            );
+            panel_state.max_height = panel_max;
             let panel_handle = app.overlay(
                 OverlaySpec {
                     name: "omn-bar-wifi",
@@ -660,13 +668,7 @@ fn main() {
                     network::panel::outside_press,
                 )
                 .on_key(network::panel::on_key),
-                network::panel::State::for_display(
-                    palette,
-                    network_config.clone(),
-                    network_commands.clone(),
-                    network_interest.clone(),
-                    display.name.clone(),
-                ),
+                panel_state,
             );
             let installed = panel_handle.clone();
             panel_handle.update(move |state, _| state.set_handle(installed.clone()));

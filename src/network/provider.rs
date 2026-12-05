@@ -1167,4 +1167,148 @@ mod tests {
         interest.leave();
         assert!(!interest.active());
     }
+
+    /// A backend that records the calls the provider makes, so command paths can be asserted.
+    struct Stub {
+        log: Arc<RwLock<Vec<&'static str>>>,
+        fail_forget: bool,
+        fail_connect_saved: bool,
+    }
+
+    impl Stub {
+        fn note(&self, call: &'static str) {
+            self.log.write().unwrap().push(call);
+        }
+    }
+
+    impl Backend for Stub {
+        fn snapshot(&mut self) -> Result<Snapshot, backend::Error> {
+            self.note("snapshot");
+            Ok(Snapshot {
+                kind: Kind::Disconnected { wireless: true },
+                attempt: None,
+                bandwidth: Bandwidth::default(),
+            })
+        }
+
+        fn networks(&mut self) -> Result<PanelData, backend::Error> {
+            self.note("networks");
+            Ok(PanelData::default())
+        }
+
+        fn scan(&mut self) -> Result<PanelData, backend::Error> {
+            self.note("scan");
+            Ok(PanelData::default())
+        }
+
+        fn connect(&mut self, _: &Network, _: Option<&str>) -> Result<Attempt, backend::Error> {
+            Err(backend::Error("unused".to_owned()))
+        }
+
+        fn connect_saved(&mut self, _: &Known) -> Result<Attempt, backend::Error> {
+            self.note("connect_saved");
+            if self.fail_connect_saved {
+                return Err(backend::Error("the activation never started".to_owned()));
+            }
+            Ok(attempt())
+        }
+
+        fn forget(&mut self, _: &ObjectPath<'_>) -> Result<(), backend::Error> {
+            self.note("forget");
+            if self.fail_forget {
+                return Err(backend::Error("the profile is gone".to_owned()));
+            }
+            Ok(())
+        }
+
+        fn progress(&mut self, _: &ObjectPath<'_>) -> Result<Progress, backend::Error> {
+            Ok(Progress::Connecting)
+        }
+
+        fn disconnect(
+            &mut self,
+            _: &ObjectPath<'_>,
+            _: &ObjectPath<'_>,
+        ) -> Result<(), backend::Error> {
+            Ok(())
+        }
+
+        fn set_wireless(&mut self, _: bool) -> Result<(), backend::Error> {
+            Ok(())
+        }
+
+        fn tracked(&self) -> Tracked {
+            Tracked::default()
+        }
+    }
+
+    fn stub(log: &Arc<RwLock<Vec<&'static str>>>) -> Stub {
+        Stub {
+            log: log.clone(),
+            fail_forget: false,
+            fail_connect_saved: false,
+        }
+    }
+
+    fn provider_with(backend: Stub) -> Provider {
+        let mut provider = Provider::new(
+            Vec::new(),
+            Vec::new(),
+            Arc::new(RwLock::new(Tracked::default())),
+            Interest::default(),
+        );
+        provider.backend = Some(Box::new(backend));
+        provider
+    }
+
+    #[test]
+    fn a_failed_forget_keeps_the_provider_alive_and_refreshes() {
+        let log = Arc::new(RwLock::new(Vec::new()));
+        let mut provider = provider_with(Stub {
+            fail_forget: true,
+            ..stub(&log)
+        });
+
+        provider.command(Command::Forget {
+            profile: path("/org/freedesktop/NetworkManager/Settings/1"),
+        });
+
+        assert_eq!(
+            *log.read().unwrap(),
+            ["forget", "snapshot"],
+            "the failed delete is still followed by a refresh"
+        );
+        assert!(
+            provider.backend.is_some(),
+            "a failed delete must not drop the backend"
+        );
+    }
+
+    #[test]
+    fn a_saved_connect_that_never_starts_reports_an_outcome() {
+        let log = Arc::new(RwLock::new(Vec::new()));
+        let mut provider = provider_with(Stub {
+            fail_connect_saved: true,
+            ..stub(&log)
+        });
+        provider.panel_opens = 1;
+
+        provider.command(Command::ConnectSaved(Known {
+            ssid: "Casa".to_owned(),
+            profile: path("/org/freedesktop/NetworkManager/Settings/2"),
+            secured: true,
+        }));
+
+        assert_eq!(
+            *log.read().unwrap(),
+            ["connect_saved", "snapshot", "networks"],
+            "a failure that never reached the bus still refreshes the panel"
+        );
+        assert!(provider.in_flight.is_none());
+        assert!(provider.snapshot.attempt.is_none());
+        assert_eq!(
+            provider.outcome_seq, 1,
+            "the failure must produce an outcome for the panel"
+        );
+    }
 }

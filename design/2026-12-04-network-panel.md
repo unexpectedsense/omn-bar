@@ -429,8 +429,8 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
     If the activation never reaches `State == 2`, the profile the attempt added is deleted, so a
     rejected key neither persists nor shadows a retry. `Filename` filtering keeps in-memory
     profiles out of `known`.
-  - While an attempt is pending, row presses are ignored; the pending row shows the connecting
-    sweep.
+  - While an attempt is pending or `WirelessEnabled` is off, row presses are ignored; the
+    pending row shows the connecting sweep.
   - Success is active-connection `State == 2`; failure is `4`. Any failure of an in-range
     secured row re-expands the field with `No se pudo conectar; revisa la contraseña`, so a
     rotated key can be typed again. An open row or an out-of-range saved profile keeps the plain
@@ -450,7 +450,10 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
   expanded row or closes the panel. The overlay requests keys when shown (decided), so Escape and
   arrows work immediately; focus is released when it hides.
 - Dismissal: Escape, a press outside (outside-press catcher with holes for the card and the
-  trigger), or a second press on the indicator.
+  trigger), or a second press on the indicator. The card hole follows `card_layout`; a reopen
+  starts from the last measured rect, clamped to the display's maximum, and the first open
+  starts at that maximum, so a first frame can only over-cover. A too-large hole lets a click
+  through, while a too-small one would close the panel.
 - Placement: `OverlayPlacement::Rect` at `y = SURFACE + 6`, with the card's right edge under the
   fan's right edge and clamped to the display, on the clicked display's output,
   `WaylandLayer::Overlay`, `ExclusiveZone::Ignore`, `ContentSizing::FitHeight`,
@@ -500,9 +503,17 @@ Pure, no bus:
 - `sort_networks`: known first, then bars, then raw strength, then case-insensitive SSID;
   stable.
 - `sections`: current excluded; empty SSIDs and duplicate saved SSIDs dropped; known in range
-  before out of range; available by signal; no SSID in both sections.
+  before out of range, in-range by signal and out-of-range by name; available by signal; no SSID
+  in both sections; a section with no rows is empty.
+- `begin_connect*`: a press is ignored while an attempt is pending or `WirelessEnabled` is off;
+  starting one disarms `Olvidar`.
+- `toggle`: a reopen clamps the remembered card to the display cap; the first open starts at it.
+- `profile_is_saved`: an empty `Filename` marks a volatile profile, a path marks a saved one.
 - `forget_press`: first press arms the confirmation, second sends `Forget` and drops the
-  field/error that belonged to the SSID; a vanished or current profile clears the confirmation.
+  field/error that belonged to the SSID; a vanished or current profile, a new connection and a
+  close/open clear the confirmation.
+- Provider commands: a failed `Forget` keeps the backend and still refreshes; a `ConnectSaved`
+  that never starts yields an outcome and leaves no attempt in flight.
 - `settings_for`: open vs WPA-PSK map keys and values; psk only in the secured case; SSID bytes.
 - `connect_options`: a secured profile has no `persist` option (saved); an open one is
   `volatile`.

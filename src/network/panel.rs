@@ -96,6 +96,8 @@ pub struct State {
     pub confirm_forget: Option<Path>,
     /// The last card rect the layout reported, so reopening starts with the right hole.
     pub card: [f32; 4],
+    /// The tallest card this display allows; a remembered rect is clamped to it on open.
+    pub max_height: f32,
     pub last_outcome: u64,
 }
 
@@ -124,6 +126,7 @@ impl State {
             error: None,
             confirm_forget: None,
             card: [0.0, 0.0, PANEL_W, MAX_H],
+            max_height: MAX_H,
             last_outcome: 0,
         }
     }
@@ -206,6 +209,8 @@ impl State {
         self.pending = None;
         self.confirm_forget = None;
         self.secret.clear();
+        // A card remembered from another layout must not poke past what this display allows.
+        self.card[3] = self.card[3].clamp(MIN_H, self.max_height.max(MIN_H));
         let placed = placement(self.trigger, display_width);
         if let OverlayPlacement::Rect { x, y, .. } = placed {
             self.origin = (x, y);
@@ -237,7 +242,7 @@ impl State {
     }
 
     /// The click-through holes: the bar module and the card as it was last laid out.
-    pub fn panel_hole(&self) -> OutsideArea {
+    fn panel_hole(&self) -> OutsideArea {
         outside_area(self.origin, self.card, self.trigger)
     }
 }
@@ -350,7 +355,7 @@ pub fn close(state: &mut State, tx: &mut Tx) {
 
 /// Sends the connect command and remembers which row and whether it carried a secret.
 pub fn begin_connect(state: &mut State, target: &Network, secret: Option<String>) {
-    if state.pending.is_some() {
+    if state.pending.is_some() || !state.data.wireless {
         return;
     }
     state.pending = Some(Pending {
@@ -372,7 +377,7 @@ pub fn begin_connect(state: &mut State, target: &Network, secret: Option<String>
 
 /// Starts a saved profile that has no access point in range.
 pub fn begin_connect_saved(state: &mut State, target: &Known) {
-    if state.pending.is_some() {
+    if state.pending.is_some() || !state.data.wireless {
         return;
     }
     state.pending = Some(Pending {
@@ -1554,6 +1559,55 @@ mod tests {
     }
 
     #[test]
+    fn known_rows_sort_in_range_by_signal_then_out_of_range_by_name() {
+        let weak = Network {
+            strength: 20,
+            bars: 1,
+            ..row("Debil", true, Some("/org/freedesktop/NetworkManager/Settings/2"))
+        };
+        let strong = Network {
+            strength: 90,
+            bars: 4,
+            ..row("Fuerte", true, Some("/org/freedesktop/NetworkManager/Settings/3"))
+        };
+        let data = PanelData {
+            networks: vec![weak, strong],
+            known: vec![
+                saved("Zulu", "/org/freedesktop/NetworkManager/Settings/4", true),
+                saved("Debil", "/org/freedesktop/NetworkManager/Settings/2", true),
+                saved("Alfa", "/org/freedesktop/NetworkManager/Settings/5", true),
+                saved("Fuerte", "/org/freedesktop/NetworkManager/Settings/3", true),
+            ],
+            ..PanelData::default()
+        };
+        let known: Vec<&str> = sections(&data)
+            .known
+            .iter()
+            .map(|(saved, _)| saved.ssid.as_str())
+            .collect();
+        assert_eq!(
+            known,
+            ["Fuerte", "Debil", "Alfa", "Zulu"],
+            "in range by signal, then out of range by name"
+        );
+    }
+
+    #[test]
+    fn a_section_with_no_rows_is_empty() {
+        let data = PanelData {
+            networks: vec![row("Cafe", false, None)],
+            ..PanelData::default()
+        };
+        let split = sections(&data);
+        assert!(split.known.is_empty(), "no saved profile means no title");
+        assert_eq!(split.available.len(), 1);
+
+        let no_data = PanelData::default();
+        let empty = sections(&no_data);
+        assert!(empty.known.is_empty() && empty.available.is_empty());
+    }
+
+    #[test]
     fn the_first_open_starts_with_a_maximum_size_hole() {
         let mut state = state();
         state.trigger = [1292.2, 3.0, 24.0, 26.0];
@@ -1562,6 +1616,87 @@ mod tests {
         assert_eq!(
             hole[3], MAX_H,
             "over-covering is safer until the card reports its height"
+        );
+    }
+
+    #[test]
+    fn a_reopened_hole_is_clamped_to_the_display_cap() {
+        let mut state = state();
+        state.max_height = 300.0;
+        state.card = [0.0, 0.0, PANEL_W, 900.0];
+        state.toggle(1366.0);
+        assert_eq!(
+            state.card[3], 300.0,
+            "a taller card remembered from another layout must not over-cover past the cap"
+        );
+    }
+
+    #[test]
+    fn a_press_while_an_attempt_is_pending_is_ignored() {
+        let (commands, rx) = provider::channel();
+        let mut state = state();
+        state.commands = commands;
+        let first = row("Casa", true, None);
+        let second = row("Cafe", false, None);
+        begin_connect(&mut state, &first, None);
+        assert!(rx.try_recv().is_ok(), "the first press starts an attempt");
+        begin_connect(&mut state, &second, None);
+        assert_eq!(
+            state.pending.as_ref().map(|pending| pending.ssid.as_str()),
+            Some("Casa")
+        );
+        assert!(
+            rx.try_recv().is_err(),
+            "a second command must not be sent while one is in flight"
+        );
+    }
+
+    #[test]
+    fn a_press_does_nothing_while_wireless_is_off() {
+        let (commands, rx) = provider::channel();
+        let mut state = state();
+        state.commands = commands;
+        state.data.wireless = false;
+        let target = row("Casa", true, None);
+        begin_connect(&mut state, &target, Some("password1".to_owned()));
+        assert!(state.pending.is_none(), "no attempt starts with the radio off");
+        assert!(rx.try_recv().is_err(), "no command goes out with the radio off");
+    }
+
+    #[test]
+    fn a_saved_press_does_nothing_while_wireless_is_off() {
+        let (commands, rx) = provider::channel();
+        let mut state = state();
+        state.commands = commands;
+        state.data.wireless = false;
+        let target = saved("Casa", "/org/freedesktop/NetworkManager/Settings/2", true);
+        begin_connect_saved(&mut state, &target);
+        assert!(state.pending.is_none(), "no attempt starts with the radio off");
+        assert!(rx.try_recv().is_err(), "no command goes out with the radio off");
+    }
+
+    #[test]
+    fn a_new_press_disarms_the_forget_confirmation() {
+        let mut state = state();
+        let target = saved("Casa", "/org/freedesktop/NetworkManager/Settings/2", true);
+        state.confirm_forget = Some(target.profile.clone());
+        begin_connect_saved(&mut state, &target);
+        assert!(
+            state.confirm_forget.is_none(),
+            "starting a connection cancels an armed Olvidar"
+        );
+    }
+
+    #[test]
+    fn reopening_disarms_the_forget_confirmation() {
+        let mut state = state();
+        state.confirm_forget = Some(
+            Path::try_from("/org/freedesktop/NetworkManager/Settings/2").unwrap(),
+        );
+        state.toggle(1366.0);
+        assert!(
+            state.confirm_forget.is_none(),
+            "the question must not survive a close/open"
         );
     }
 }
