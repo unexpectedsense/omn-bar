@@ -1,7 +1,8 @@
 //! The network panel's settings: `~/.config/omynix/apps/omn-bar/network.jsonc`, or
 //! `$OMN_BAR_NETWORK`.
 //!
-//! Right now the file only names the command the panel's footer opens:
+//! Right now the file only names a command reserved for a future "Avanzado…" link; the
+//! panel's footer opens the built-in details view instead.
 //!
 //! ```jsonc
 //! {
@@ -20,7 +21,7 @@ use serde_json::Value;
 
 use crate::jsonc;
 
-/// The command the footer runs when the file does not replace it.
+/// The command a future "Avanzado…" link runs when the file does not replace it.
 const DEFAULT_COMMAND: [&str; 4] = [
     "rio",
     "-e",
@@ -30,8 +31,8 @@ const DEFAULT_COMMAND: [&str; 4] = [
 
 /// The file the first run writes, with a note on the one choice.
 const FIRST_RUN: &str = r##"{
-  // The command the "Network settings…" footer opens. An empty list hides it.
-  // "$HOME" expands to your home directory when the command runs.
+  // A command reserved for a future "Avanzado…" link. The footer no longer runs it;
+  // an empty list simply leaves no command. "$HOME" expands when it runs.
   "advanced_command": ["rio", "-e", "wifitui", "--theme=$HOME/.config/wifitui/theme.toml"]
 }
 "##;
@@ -51,7 +52,7 @@ impl Default for Config {
 }
 
 impl Config {
-    /// The footer's command with `$HOME` expanded, or `None` when the list is empty.
+    /// The configured command with `$HOME` expanded, or `None` when the list is empty.
     pub fn command(&self) -> Option<Vec<String>> {
         if self.advanced_command.is_empty() {
             return None;
@@ -220,7 +221,7 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_array_disables_the_footer() {
+    fn an_empty_array_leaves_no_command() {
         let (config, warnings) = from_json(r#"{"advanced_command":[]}"#).expect("valid JSONC");
         assert!(warnings.is_empty());
         assert!(config.command().is_none());

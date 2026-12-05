@@ -358,6 +358,11 @@ fn shut(state: &mut State) -> bool {
 /// The footer's action: replace the main content with the network details.
 pub fn open_details(state: &mut State) {
     state.view = PanelView::Details;
+    // The details view has no password field: drop anything the main view was holding so no
+    // key path can submit a secret the user can no longer see.
+    state.secret.clear();
+    state.expanded = None;
+    state.error = None;
 }
 
 /// The back arrow and Escape: return to the main content without closing the panel.
@@ -395,6 +400,11 @@ pub fn on_key(state: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
             true
         }
         Key::Enter => {
+            // Enter submits the main view's expanded password field; the details view has no
+            // such field and must never reach the provider.
+            if state.view != PanelView::Main {
+                return false;
+            }
             let Some(ap) = state.expanded.clone() else {
                 return false;
             };
@@ -1398,6 +1408,7 @@ fn lock(colors: &palette::Colors) -> El {
 mod tests {
     use super::*;
     use crate::network::config;
+    use rune::Mods;
 
     fn state() -> State {
         State::for_display(
@@ -2170,5 +2181,29 @@ mod tests {
         assert!(portal_box(&state, &colors, true).is_none());
         state.details = DetailsState::Portal;
         assert!(portal_box(&state, &colors, true).is_some());
+    }
+
+    #[test]
+    fn enter_in_details_sends_no_provider_command() {
+        let (commands, rx) = provider::channel();
+        let mut state = state();
+        state.commands = commands;
+        let target = row("Casa", true, None);
+        state.data.networks = vec![target.clone()];
+        state.expanded = Some(target.ap.clone());
+        state.secret.text = "password1".to_owned();
+        open_details(&mut state);
+        let event = KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        };
+        let mut tx = Tx::default();
+        assert!(!on_key(&mut state, &event, &mut tx), "details ignores Enter");
+        assert!(
+            rx.try_recv().is_err(),
+            "the details view must not start a connection"
+        );
+        assert!(state.expanded.is_none(), "the hidden row is cleared");
+        assert!(state.secret.text.is_empty(), "the hidden secret is cleared");
     }
 }

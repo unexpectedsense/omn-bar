@@ -958,7 +958,8 @@ fn reload_battery_config(bars: &[OverlayHandle<Bar>]) {
     }
 }
 
-/// Updates every panel with the network file's footer command, or the default when it is gone.
+/// Updates every panel with the configured advanced command (reserved for a future link), or
+/// the default when the file is gone.
 fn reload_network_config(
     _bars: &[OverlayHandle<Bar>],
     panels: &[OverlayHandle<network::panel::State>],

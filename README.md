@@ -234,8 +234,10 @@ it again. Old `colors.jsonc` files with `battery`, `battery_warning`, `battery_c
 ### Network signals
 
 `~/.config/omynix/apps/omn-bar/network.jsonc`, or `$OMN_BAR_NETWORK`. The only key is
-`advanced_command`, the program and arguments the panel's footer runs; an empty list hides the
-footer. `$HOME` expands when the command runs, not when the file is read.
+`advanced_command`, a program and its arguments reserved for a future "Avanzado…" link in the
+details view. The footer no longer runs it, and an empty list no longer hides the footer; it
+just leaves no command to run. `$HOME` expands when the command would run, not when the file
+is read.
 
 ```jsonc
 {
