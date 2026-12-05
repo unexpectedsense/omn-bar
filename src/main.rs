@@ -173,6 +173,10 @@ struct Bar {
     /// The battery's signal settings: which tokens colour it and when it blinks, from
     /// `battery.jsonc`.
     battery_config: battery::config::Config,
+    /// The network indicator: the last snapshot and whether its tooltip is open.
+    network: network::State,
+    /// The module's last laid-out rect, for anchoring the panel below it.
+    network_rect: [f32; 4],
     /// This display's device pixels per point, for rasterizing the drawings.
     scale: f32,
     /// The bar's width in points, as the display sees it: the centre group is placed from it.
@@ -199,6 +203,8 @@ fn init() -> Bar {
         hovered: None,
         battery: battery::State::default(),
         battery_config: battery::config::Config::default(),
+        network: network::State::default(),
+        network_rect: [0.0; 4],
         scale: 1.0,
         width: 1280.0,
         waker: None,
@@ -335,6 +341,11 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 .font(type_::LABEL)
                 .color(colors.variant),
         );
+    let right = right.child(
+        network::view(&s.network.snapshot, &colors, cx.is_reduced_motion(), &t)
+            .on_layout(|s: &mut Bar, rect| s.network_rect = rect)
+            .on_hover_change(|s: &mut Bar, inside, _| s.network.hovered = inside),
+    );
     // Future right-block modules go before the battery, so the battery stays flush with the
     // right edge. A machine with no battery draws no module at all.
     let right = match s.battery.reading {
@@ -555,7 +566,7 @@ fn main() {
         let model = Arc::new(niri::Model::default());
         let mut app = App::new(AppSpec {
             poll: Some(poll),
-            scenes: BATTERY_SCENES,
+            scenes: SCENES,
             ..AppSpec::new("omn-bar", (1280.0, WINDOW_H), init, view)
         })
         .windowless();
@@ -600,6 +611,8 @@ fn main() {
                     hovered: None,
                     battery: battery::State::default(),
                     battery_config: battery_config.clone(),
+                    network: network::State::default(),
+                    network_rect: [0.0; 4],
                     scale: display.scale as f32,
                     width,
                     waker: None,
@@ -992,15 +1005,82 @@ fn scene_battery_full(s: &mut Bar) {
     });
 }
 
-/// The headless states `--scene battery-*` renders; `--crop battery` keeps the module alone.
+fn network_wifi(bars: u8, connectivity: network::Connectivity) -> network::Kind {
+    network::Kind::Wifi {
+        ssid: "AGUIBAL-5.8Ghz".to_owned(),
+        iface: "wlo1".to_owned(),
+        mhz: 5180,
+        bars,
+        secured: true,
+        connectivity,
+    }
+}
+
+fn scene_network_3(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(3, network::Connectivity::Full);
+}
+
+fn scene_network_2(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(2, network::Connectivity::Full);
+}
+
+fn scene_network_1(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(1, network::Connectivity::Full);
+}
+
+fn scene_network_0(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(0, network::Connectivity::Full);
+}
+
+fn scene_network_connecting(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(2, network::Connectivity::Full);
+    s.network.snapshot.attempt = Some(network::Attempt {
+        active: network::Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/1")
+            .expect("a valid object path"),
+        ssid: Some("AGUIBAL-5.8Ghz".to_owned()),
+        mhz: Some(5180),
+        bars: Some(2),
+        secured: true,
+    });
+}
+
+fn scene_network_off(s: &mut Bar) {
+    s.network.snapshot.kind = network::Kind::Disconnected { wireless: false };
+}
+
+fn scene_network_ethernet(s: &mut Bar) {
+    s.network.snapshot.kind = network::Kind::Ethernet {
+        iface: Some("enp1s0".to_owned()),
+    };
+}
+
+fn scene_network_limited(s: &mut Bar) {
+    s.network.snapshot.kind = network_wifi(3, network::Connectivity::Limited);
+}
+
+fn scene_network_unavailable(s: &mut Bar) {
+    s.network.snapshot.kind = network::Kind::Unavailable;
+}
+
+/// The headless states `--scene battery-*` and `--scene network-*` render; `--crop` keeps one
+/// module alone.
 #[allow(clippy::type_complexity)]
-const BATTERY_SCENES: &[(&str, fn(&mut Bar))] = &[
+const SCENES: &[(&str, fn(&mut Bar))] = &[
     ("battery-85", scene_battery_85),
     ("battery-15", scene_battery_15),
     ("battery-5", scene_battery_5),
     ("battery-charging", scene_battery_charging),
     ("battery-plugged", scene_battery_plugged),
     ("battery-full", scene_battery_full),
+    ("network-3", scene_network_3),
+    ("network-2", scene_network_2),
+    ("network-1", scene_network_1),
+    ("network-0", scene_network_0),
+    ("network-connecting", scene_network_connecting),
+    ("network-off", scene_network_off),
+    ("network-ethernet", scene_network_ethernet),
+    ("network-limited", scene_network_limited),
+    ("network-unavailable", scene_network_unavailable),
 ];
 
 #[cfg(test)]

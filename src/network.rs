@@ -4,8 +4,33 @@
 //! [`PanelData`]. Equality is deliberately narrow: the drawn state is what schedules a repaint,
 //! so a bandwidth sample never redraws a resting bar.
 
+use rune::{El, LineCap, LoopSpec, Shape, canvas, el, row, tok};
+
+use crate::palette;
+
 pub mod config;
 pub mod provider;
+
+/// The module's slot in the right region.
+const MODULE_W: f32 = 20.0;
+/// The row's hover target.
+const HIT_H: f32 = 26.0;
+/// The fan's drawing box.
+const ART_W: f32 = 16.0;
+const ART_H: f32 = 13.0;
+/// The fan's origin and its three radii.
+const CENTER: [f32; 2] = [3.0, 11.0];
+const RADII: [f32; 3] = [4.6, 8.2, 11.4];
+/// Arcs open to the upper right: from straight up to due right.
+const SWEEP_START: f32 = -90.0;
+const SWEEP_DEG: f32 = 90.0;
+const ARC_STEPS: usize = 8;
+const STROKE: f32 = 1.4;
+/// The dot at the fan's origin.
+const DOT_RADIUS: f32 = 1.3;
+const DOT_STEPS: usize = 12;
+/// The dimmed ink for arcs that are not lit.
+const DIM: f32 = 0.25;
 
 /// An owned D-Bus object path, as used by every NetworkManager reference.
 pub type Path = zbus::zvariant::OwnedObjectPath;
@@ -310,6 +335,208 @@ pub struct State {
     pub hovered: bool,
 }
 
+/// Points along an arc, including both ends.
+pub fn arc_points(
+    center: [f32; 2],
+    radius: f32,
+    start_deg: f32,
+    sweep_deg: f32,
+    steps: usize,
+) -> Vec<[f32; 2]> {
+    let start = start_deg.to_radians();
+    let sweep = sweep_deg.to_radians();
+    (0..=steps)
+        .map(|step| {
+            let angle = start + sweep * step as f32 / steps.max(1) as f32;
+            [center[0] + radius * angle.cos(), center[1] + radius * angle.sin()]
+        })
+        .collect()
+}
+
+/// A closed ring of points, used for the dot.
+pub fn circle_points(center: [f32; 2], radius: f32, steps: usize) -> Vec<[f32; 2]> {
+    (0..steps)
+        .map(|step| {
+            let angle = std::f32::consts::TAU * step as f32 / steps.max(1) as f32;
+            [center[0] + radius * angle.cos(), center[1] + radius * angle.sin()]
+        })
+        .collect()
+}
+
+/// The fan with `lit` arcs at full ink, the rest dimmed; `dim` dims the dot too.
+fn fan_shape(lit: u8, colors: &palette::Colors, dim: bool) -> Shape {
+    let dim_ink = colors.base.alpha(DIM);
+    let dot = if dim { dim_ink } else { colors.base };
+    let mut shape = Shape::new().fill(circle_points(CENTER, DOT_RADIUS, DOT_STEPS), dot);
+    for (index, radius) in RADII.iter().enumerate() {
+        let active = !dim && (index as u8) < lit;
+        shape = shape.stroke_with(
+            arc_points(CENTER, *radius, SWEEP_START, SWEEP_DEG, ARC_STEPS),
+            false,
+            STROKE,
+            LineCap::Round,
+            if active { colors.base } else { dim_ink },
+        );
+    }
+    shape
+}
+
+/// A dim fan crossed by a slash, for off, disconnected and unavailable.
+fn offline_fan(colors: &palette::Colors) -> Shape {
+    fan_shape(0, colors, true).line(
+        [2.0, 12.5],
+        [15.0, 1.5],
+        1.3,
+        LineCap::Round,
+        colors.variant,
+    )
+}
+
+/// A busy fan: a dim base with three full arcs lighting in sequence.
+fn connecting_fan(colors: &palette::Colors) -> El {
+    let mut art =
+        el().size(ART_W, ART_H)
+            .child(canvas(fan_shape(0, colors, true)).size(ART_W, ART_H));
+    for (index, radius) in RADII.iter().enumerate() {
+        let shape = Shape::new().stroke_with(
+            arc_points(CENTER, *radius, SWEEP_START, SWEEP_DEG, ARC_STEPS),
+            false,
+            STROKE,
+            LineCap::Round,
+            colors.base,
+        );
+        art = art.child(
+            canvas(shape)
+                .size(ART_W, ART_H)
+                .absolute(0.0, 0.0)
+                .looping(LoopSpec::opacity(
+                    1.2,
+                    index as f64 * 0.2,
+                    0.2,
+                    1.0,
+                )),
+        );
+    }
+    art
+}
+
+/// A horizontal cable: two contacts, the plug, its strain relief and a tail.
+fn cable(colors: &palette::Colors) -> El {
+    el().size(ART_W, ART_H)
+        .child(
+            el().size(0.8, 2.2)
+                .radius(0.4)
+                .fill(colors.base)
+                .absolute(2.0, 0.6),
+        )
+        .child(
+            el().size(0.8, 2.2)
+                .radius(0.4)
+                .fill(colors.base)
+                .absolute(5.7, 0.6),
+        )
+        .child(
+            el().size(6.5, 5.5)
+                .radius(1.4)
+                .fill(colors.base)
+                .absolute(1.0, 3.2),
+        )
+        .child(
+            el().size(2.0, 3.0)
+                .radius(0.7)
+                .fill(colors.base)
+                .absolute(7.5, 4.45),
+        )
+        .child(
+            canvas(
+                Shape::new().line(
+                    [9.5, 5.95],
+                    [14.2, 10.4],
+                    1.3,
+                    LineCap::Round,
+                    colors.base,
+                ),
+            )
+            .size(ART_W, ART_H)
+            .absolute(0.0, 0.0),
+        )
+}
+
+/// The drawn indicator for one pose.
+pub fn fan(pose: Pose, colors: &palette::Colors, reduced_motion: bool) -> El {
+    match pose {
+        Pose::Ethernet => cable(colors),
+        Pose::Connecting if reduced_motion => {
+            canvas(fan_shape(3, colors, false)).size(ART_W, ART_H)
+        }
+        Pose::Connecting => connecting_fan(colors),
+        Pose::Disconnected | Pose::RadioOff | Pose::Unavailable => {
+            canvas(offline_fan(colors)).size(ART_W, ART_H)
+        }
+        Pose::Limited => canvas(
+            fan_shape(3, colors, false).fill(
+                [[11.6, 12.6], [14.8, 12.6], [13.2, 9.4]],
+                colors.accent,
+            ),
+        )
+        .size(ART_W, ART_H),
+        Pose::Wifi(bars) => canvas(fan_shape(bars, colors, false)).size(ART_W, ART_H),
+    }
+}
+
+/// The accessible label, spoken instead of the drawing.
+fn label(snapshot: &Snapshot) -> String {
+    if let Some(attempt) = &snapshot.attempt {
+        return match &attempt.ssid {
+            Some(ssid) => format!("Connecting to {ssid}"),
+            None => "Connecting".to_owned(),
+        };
+    }
+    match &snapshot.kind {
+        Kind::Wifi {
+            ssid,
+            bars,
+            connectivity,
+            ..
+        } => {
+            if connectivity.warning() {
+                "Wi-Fi limited".to_owned()
+            } else {
+                format!("Wi-Fi {ssid}, {bars} bars")
+            }
+        }
+        Kind::Ethernet { .. } => "Ethernet".to_owned(),
+        Kind::Disconnected { wireless: true } => "Disconnected".to_owned(),
+        Kind::Disconnected { wireless: false } => "Wi-Fi off".to_owned(),
+        Kind::Unavailable => "NetworkManager unavailable".to_owned(),
+    }
+}
+
+/// The bar's network slot: the drawn fan and its two-line tooltip.
+pub fn view(
+    snapshot: &Snapshot,
+    colors: &palette::Colors,
+    reduced_motion: bool,
+    t: &tok::Theme,
+) -> El {
+    let mut module = row()
+        .key("network")
+        .role("image")
+        .label(label(snapshot))
+        .h(HIT_H)
+        .min_w(MODULE_W)
+        .px(4.0)
+        .center()
+        .hover(t.hover)
+        .hit()
+        .help(headline(snapshot))
+        .child(fan(pose(snapshot), colors, reduced_motion));
+    if let Some(row) = tooltip_row(snapshot) {
+        module = module.help_row(row);
+    }
+    module
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -480,6 +707,21 @@ mod tests {
             3,
         ));
         assert!(first.repaints(&second));
+    }
+
+    #[test]
+    fn an_arc_starts_and_ends_on_its_angles() {
+        let points = arc_points([0.0, 0.0], 10.0, -90.0, 90.0, 8);
+        assert_eq!(points.len(), 9);
+        assert!((points[0][0]).abs() < 1e-4 && (points[0][1] + 10.0).abs() < 1e-4);
+        assert!((points[8][0] - 10.0).abs() < 1e-4 && points[8][1].abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_dot_is_a_closed_ring_of_points() {
+        let points = circle_points([4.0, 5.0], 1.5, 12);
+        assert_eq!(points.len(), 12);
+        assert!(points.iter().all(|[x, y]| ((x - 4.0).powi(2) + (y - 5.0).powi(2) - 2.25).abs() < 1e-3));
     }
 
     #[test]
