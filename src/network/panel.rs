@@ -56,6 +56,17 @@ pub fn row_action(row: &Network, current: &Option<Current>) -> RowAction {
     }
 }
 
+/// Opens a secured row's field, or folds it away when the same row is pressed again.
+fn toggle_expanded(state: &mut State, ap: &Path) {
+    if state.expanded.as_ref() == Some(ap) {
+        state.expanded = None;
+    } else {
+        state.expanded = Some(ap.clone());
+    }
+    state.error = None;
+    state.secret.clear();
+}
+
 /// The panel's own state, one per display.
 pub struct State {
     pub data: PanelData,
@@ -553,11 +564,7 @@ fn network_row(
         .role("button")
         .label(network.ssid.clone())
         .on_press(move |state: &mut State| match row_action(&target, &state.data.current) {
-            RowAction::Expand => {
-                state.expanded = Some(target.ap.clone());
-                state.error = None;
-                state.secret.clear();
-            }
+            RowAction::Expand => toggle_expanded(state, &target.ap),
             RowAction::Connect { .. } => begin_connect(state, &target, None),
             RowAction::Current | RowAction::Ignore => {}
         })
@@ -887,6 +894,28 @@ mod tests {
     fn a_new_secured_network_expands_the_field() {
         let secured = row("Hotel", true, None);
         assert_eq!(row_action(&secured, &None), RowAction::Expand);
+    }
+
+    #[test]
+    fn pressing_the_expanded_row_again_folds_its_field() {
+        let mut state = state();
+        let target = row("Hotel", true, None);
+        toggle_expanded(&mut state, &target.ap);
+        assert_eq!(state.expanded, Some(target.ap.clone()));
+        state.secret.insert("hunter2!");
+        toggle_expanded(&mut state, &target.ap);
+        assert_eq!(state.expanded, None);
+        assert!(state.secret.text.is_empty());
+    }
+
+    #[test]
+    fn pressing_another_row_moves_the_field_to_it() {
+        let mut state = state();
+        let first = row("Hotel", true, None);
+        let second = row("Cafe", true, None);
+        toggle_expanded(&mut state, &first.ap);
+        toggle_expanded(&mut state, &second.ap);
+        assert_eq!(state.expanded, Some(second.ap));
     }
 
     #[test]
