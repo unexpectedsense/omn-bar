@@ -177,6 +177,10 @@ struct Bar {
     network: network::State,
     /// The module's last laid-out rect, for anchoring the panel below it.
     network_rect: [f32; 4],
+    /// The provider inbox shared by every display and the panel.
+    network_commands: network::provider::Commands,
+    /// The count of observers that keep the bandwidth sample alive.
+    network_interest: network::provider::Interest,
     /// This display's device pixels per point, for rasterizing the drawings.
     scale: f32,
     /// The bar's width in points, as the display sees it: the centre group is placed from it.
@@ -205,6 +209,8 @@ fn init() -> Bar {
         battery_config: battery::config::Config::default(),
         network: network::State::default(),
         network_rect: [0.0; 4],
+        network_commands: network::provider::Commands::detached(),
+        network_interest: network::provider::Interest::default(),
         scale: 1.0,
         width: 1280.0,
         waker: None,
@@ -344,7 +350,18 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     let right = right.child(
         network::view(&s.network.snapshot, &colors, cx.is_reduced_motion(), &t)
             .on_layout(|s: &mut Bar, rect| s.network_rect = rect)
-            .on_hover_change(|s: &mut Bar, inside, _| s.network.hovered = inside),
+            .on_hover_change(|s: &mut Bar, inside, _| {
+                if s.network.hovered != inside {
+                    s.network.hovered = inside;
+                    if inside {
+                        s.network_interest.enter();
+                    } else {
+                        s.network_interest.leave();
+                    }
+                    s.network_commands
+                        .command(network::provider::Command::Interest);
+                }
+            }),
     );
     // Future right-block modules go before the battery, so the battery stays flush with the
     // right edge. A machine with no battery draws no module at all.
@@ -570,6 +587,8 @@ fn main() {
             ..AppSpec::new("omn-bar", (1280.0, WINDOW_H), init, view)
         })
         .windowless();
+        let (network_commands, provider_rx) = network::provider::channel();
+        let network_interest = network::provider::Interest::default();
         let mut bars: Vec<OverlayHandle<Bar>> = Vec::new();
         for display in displays {
             let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
@@ -613,6 +632,8 @@ fn main() {
                     battery_config: battery_config.clone(),
                     network: network::State::default(),
                     network_rect: [0.0; 4],
+                    network_commands: network_commands.clone(),
+                    network_interest: network_interest.clone(),
                     scale: display.scale as f32,
                     width,
                     waker: None,
@@ -623,11 +644,17 @@ fn main() {
             handle.show();
             bars.push(handle);
         }
-        // One reader for the whole process: the battery changes every five seconds, off the
-        // frame loop. A headless snapshot, or a `--scene` even outside one, keeps the state the
-        // scene set.
-        if starts_battery_provider(rune::is_headless(), std::env::args()) {
+        // One provider for the whole process: the battery changes every five seconds and the
+        // network follows the bus, both off the frame loop. A headless snapshot, or a `--scene`
+        // even outside one, keeps the state the scene set.
+        if starts_providers(rune::is_headless(), std::env::args()) {
             battery::watch(bars.clone());
+            network::provider::spawn(
+                bars.clone(),
+                network_commands.clone(),
+                provider_rx,
+                network_interest.clone(),
+            );
         }
         // One socket for every display: the binding hides and shows all of them together. Showing
         // remaps the surfaces at once and animates them back in; hiding fades first and unmaps only
@@ -878,9 +905,9 @@ fn target(display: &Display) -> DisplayTarget {
     }
 }
 
-/// Whether this process owns the battery reader. A headless snapshot, or a `--scene` that pins
-/// the state even without one, must keep the scene it was given.
-fn starts_battery_provider(headless: bool, args: impl IntoIterator<Item = String>) -> bool {
+/// Whether this process owns the battery and network providers. A headless snapshot, or a
+/// `--scene` that pins the state even without one, must keep the scene it was given.
+fn starts_providers(headless: bool, args: impl IntoIterator<Item = String>) -> bool {
     !headless && !args.into_iter().any(|arg| arg == "--scene")
 }
 
@@ -1098,12 +1125,12 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_keeps_its_own_battery_state() {
+    fn a_scene_keeps_its_own_state() {
         let no_args = || std::iter::empty::<String>();
-        assert!(starts_battery_provider(false, no_args()));
-        assert!(!starts_battery_provider(true, no_args()));
-        assert!(!starts_battery_provider(false, ["--scene".to_owned()]));
-        assert!(!starts_battery_provider(
+        assert!(starts_providers(false, no_args()));
+        assert!(!starts_providers(true, no_args()));
+        assert!(!starts_providers(false, ["--scene".to_owned()]));
+        assert!(!starts_providers(
             false,
             ["--scene".to_owned(), "battery-85".to_owned()]
         ));
