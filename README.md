@@ -126,7 +126,7 @@ for s in 3 2 1 0 connecting off ethernet limited unavailable; do
 done
 for s in list secret connecting error scanning; do
   cargo run -- --window omn-bar-panel --scene "panel-$s" --snap "snapshots/panel-$s.png" \
-    --size 320x540 --scale 2 --at 1.0
+    --size 300x540 --scale 2 --at 1.0
 done
 ```
 
@@ -134,8 +134,8 @@ Limitations: there is no secret agent, so a new protected network is typed in th
 only for the attempt; new profiles are volatile and NetworkManager drops them when the
 connection deactivates; there is no iwd backend yet (the backend trait is
 the seam); scan completion depends on `LastScan` (with a three-second fallback); access-point list
-events are dropped while no panel is open; a list taller than the display is clipped rather than
-scrolled.
+events are dropped while no panel is open; the signal list scrolls when it outgrows the panel's
+height cap.
 
 ## Control
 
