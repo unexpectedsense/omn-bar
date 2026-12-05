@@ -87,6 +87,8 @@ pub struct State {
     pub pending: Option<Pending>,
     pub error: Option<(Path, String)>,
     pub confirm_forget: Option<Path>,
+    /// The last card rect the layout reported, so reopening starts with the right hole.
+    pub card: [f32; 4],
     pub last_outcome: u64,
 }
 
@@ -114,6 +116,7 @@ impl State {
             pending: None,
             error: None,
             confirm_forget: None,
+            card: [0.0, 0.0, PANEL_W, MIN_H],
             last_outcome: 0,
         }
     }
@@ -193,12 +196,9 @@ impl State {
             handle.set_placement(Some(placed));
             handle.show();
             handle.request_keys();
-            // Until the first frame reports the card's real height, assume the minimum.
-            handle.set_outside(Some(outside_area(
-                self.origin,
-                [0.0, 0.0, PANEL_W, MIN_H],
-                self.trigger,
-            )));
+            // The first frame may report a taller card; start from the last measured one so a
+            // reopen does not leave the lower half under the outside catcher.
+            handle.set_outside(Some(self.panel_hole()));
         }
         true
     }
@@ -208,9 +208,15 @@ impl State {
         if !self.open {
             return;
         }
+        self.card = rect;
         if let Some(handle) = &self.handle {
-            handle.set_outside(Some(outside_area(self.origin, rect, self.trigger)));
+            handle.set_outside(Some(self.panel_hole()));
         }
+    }
+
+    /// The click-through holes: the bar module and the card as it was last laid out.
+    pub fn panel_hole(&self) -> OutsideArea {
+        outside_area(self.origin, self.card, self.trigger)
     }
 }
 
@@ -680,6 +686,7 @@ fn saved_row(
         .h(24.0)
         .px(6.0)
         .gap(8.0)
+        .items_center()
         .radius(8.0)
         .hover(t.hover)
         .hit()
@@ -779,6 +786,7 @@ fn network_row(
         .h(24.0)
         .px(6.0)
         .gap(8.0)
+        .items_center()
         .radius(8.0)
         .hover(t.hover)
         .hit()
@@ -1291,5 +1299,35 @@ mod tests {
         assert_eq!(area.holes.len(), 2);
         assert_eq!(area.holes[0], [120.0, 0.0, 20.0, 33.0]);
         assert_eq!(area.holes[1], [100.0, 39.0, 320.0, 240.0]);
+    }
+
+    #[test]
+    fn reopening_keeps_the_last_measured_card_hole() {
+        let mut state = state();
+        state.origin = (1041.3, 35.0);
+        state.card = [0.0, 0.0, PANEL_W, MAX_H];
+
+        // A layout while open records the real card height.
+        state.open = true;
+        state.card_layout([0.0, 0.0, PANEL_W, 360.0]);
+        assert_eq!(state.card, [0.0, 0.0, PANEL_W, 360.0]);
+        assert_eq!(
+            state.panel_hole().holes[1],
+            [1041.3, 35.0, PANEL_W, 360.0],
+            "the hole follows the laid-out card, not the minimum"
+        );
+
+        // Reopening starts from the measured height instead of falling back to `MIN_H`.
+        state.open = false;
+        state.trigger = [1292.2, 3.0, 24.0, 26.0];
+        state.toggle(1366.0);
+        let hole = state.panel_hole().holes[1];
+        assert!((hole[0] - 1041.2999).abs() < 0.01);
+        assert_eq!(hole[1], 35.0);
+        assert_eq!(hole[2], PANEL_W);
+        assert_eq!(
+            hole[3], 360.0,
+            "a reopen keeps the measured card so the lower half stays clickable"
+        );
     }
 }
