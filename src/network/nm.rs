@@ -23,6 +23,7 @@ const DEVICE_TYPE_WIFI: u32 = 2;
 const STATE_ACTIVATED: u32 = 2;
 const STATE_DEACTIVATED: u32 = 4;
 const REASON_NO_SECRETS: u32 = 7;
+const UPDATE2_TO_DISK: u32 = 1;
 
 /// One access point's drawn facts.
 struct AccessPoint {
@@ -145,6 +146,7 @@ impl Nm {
             mhz: info.as_ref().map(|ap| ap.mhz),
             bars: info.as_ref().map(|ap| signal_bars(ap.strength)),
             secured: info.as_ref().is_some_and(|ap| ap.secured),
+            created: None,
         })
     }
 
@@ -182,15 +184,24 @@ impl Nm {
         let mut paths = Vec::with_capacity(connections.len());
         for path in connections {
             paths.push(path.clone());
-            let connection = self.proxy(&path, CONNECTION_IFACE)?;
+            let Ok(connection) = self.proxy(&path, CONNECTION_IFACE) else {
+                continue;
+            };
             // A volatile profile lives only in memory and has no backing file; the known list
             // only claims saved networks.
-            let filename: String = connection.get_property("Filename")?;
+            let filename: zbus::Result<String> = connection.get_property("Filename");
+            let Ok(filename) = filename else {
+                continue;
+            };
             if filename.is_empty() {
                 continue;
             }
-            let settings: HashMap<String, HashMap<String, OwnedValue>> =
-                connection.call("GetSettings", &())?;
+            let settings: zbus::Result<HashMap<String, HashMap<String, OwnedValue>>> =
+                connection.call("GetSettings", &());
+            let Ok(settings) = settings else {
+                // One unreadable profile must not hide every other network.
+                continue;
+            };
             if backend::profile_is_wifi(&settings)
                 && let Some(ssid) = backend::profile_ssid(&settings)
             {
@@ -227,6 +238,31 @@ impl Nm {
             active: primary,
             device,
         }))
+    }
+
+    /// Replaces a saved profile's key with the secret typed after its activation failed.
+    fn update_psk(&self, profile: &ObjectPath<'_>, secret: &str) -> Result<(), Error> {
+        let connection = self.proxy(profile, CONNECTION_IFACE)?;
+        let stored: HashMap<String, HashMap<String, OwnedValue>> =
+            connection.call("GetSettings", &())?;
+        let mut settings: Settings = HashMap::with_capacity(stored.len());
+        for (group, keys) in stored {
+            let values = keys
+                .into_iter()
+                .map(|(key, value)| (key, Value::from(value)))
+                .collect();
+            settings.insert(group, values);
+        }
+        let security = settings
+            .entry("802-11-wireless-security".to_owned())
+            .or_default();
+        security
+            .entry("key-mgmt".to_owned())
+            .or_insert_with(|| Value::from("wpa-psk".to_owned()));
+        security.insert("psk".to_owned(), Value::from(secret.to_owned()));
+        let _: HashMap<String, HashMap<String, OwnedValue>> =
+            connection.call("Update2", &(settings, UPDATE2_TO_DISK))?;
+        Ok(())
     }
 }
 
@@ -321,20 +357,27 @@ impl Backend for Nm {
             .device
             .clone()
             .ok_or_else(|| Error("no Wi-Fi device".to_owned()))?;
-        let active = if target.profile.is_some() && secret.is_none() {
-            let profile = target.profile.clone().expect("checked above");
-            let active: Path =
-                self.manager.call("ActivateConnection", &(profile, device, target.ap.clone()))?;
-            active
+        let mut created = None;
+        let active: Path = if let Some(profile) = &target.profile {
+            if let Some(secret) = secret {
+                // The saved key was rejected; replace it in place so a retry does not leave a
+                // second profile for the same SSID.
+                self.update_psk(profile, secret)?;
+            }
+            self.manager.call(
+                "ActivateConnection",
+                &(profile.clone(), device, target.ap.clone()),
+            )?
         } else {
             let settings: Settings = backend::settings_for(&target.ssid, secret);
             let options: HashMap<String, Value> = HashMap::new();
-            let (_, active, _): (Path, Path, HashMap<String, OwnedValue>) = self
+            let (profile, active, _): (Path, Path, HashMap<String, OwnedValue>) = self
                 .manager
                 .call(
                     "AddAndActivateConnection2",
                     &(settings, device, target.ap.clone(), options),
                 )?;
+            created = Some(profile);
             active
         };
         self.activating = Some(active.clone());
@@ -344,6 +387,7 @@ impl Backend for Nm {
             mhz: Some(target.mhz),
             bars: Some(target.bars),
             secured: target.secured,
+            created,
         })
     }
 
@@ -362,6 +406,7 @@ impl Backend for Nm {
             mhz: None,
             bars: None,
             secured: target.secured,
+            created: None,
         })
     }
 

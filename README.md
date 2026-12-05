@@ -110,8 +110,9 @@ Known and open networks connect on click, including a saved profile with no acce
 range. A new protected network expands a password field (eight characters minimum) and
 `Conectar`, or Return; the secret is passed to NetworkManager once to create a saved profile,
 and omn-bar never stores, logs or keeps it after the attempt. A wrong key reopens the field, a
-saved profile missing its key expands it, and any other failure shows `No se pudo conectar` and
-leaves the row retryable. The footer's `Configuración de red…` runs `advanced_command` from
+saved key that stopped working (the router's password changed) reopens it too when its AP is in
+range, and any other failure shows `No se pudo conectar` and leaves the row retryable. The
+footer's `Configuración de red…` runs `advanced_command` from
 [`network.jsonc`](#network-signals), by default
 `rio -e wifitui --theme=$HOME/.config/wifitui/theme.toml`.
 
@@ -135,11 +136,11 @@ done
 
 Limitations: there is no secret agent, so a new protected network is typed in the panel; the
 resulting profile is saved to disk and joins `Redes conocidas`, where it can be reconnected or
-forgotten; omn-bar itself never stores or logs the password. There is no iwd backend yet (the
-backend trait is the seam); scan completion depends on `LastScan` (with a three-second fallback);
-access-point list
-events are dropped while no panel is open; the signal list scrolls when it outgrows the panel's
-height cap.
+forgotten. NetworkManager writes the key in its own keyfile and keeps its default
+`autoconnect`, so a saved network may join on a later boot; omn-bar itself never stores or logs
+the password. There is no iwd backend yet (the backend trait is the seam); scan completion
+depends on `LastScan` (with a three-second fallback); access-point list events are dropped while
+no panel is open; the signal list scrolls when it outgrows the panel's height cap.
 
 ## Control
 

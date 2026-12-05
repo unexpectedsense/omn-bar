@@ -1213,6 +1213,7 @@ fn scene_network_connecting(s: &mut Bar) {
         mhz: Some(5180),
         bars: Some(2),
         secured: true,
+        created: None,
     });
 }
 
@@ -1371,6 +1372,7 @@ fn scene_panel_connecting(state: &mut network::panel::State) {
         mhz: Some(5180),
         bars: Some(2),
         secured: true,
+        created: None,
     });
 }
 

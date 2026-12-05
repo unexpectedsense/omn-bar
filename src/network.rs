@@ -150,6 +150,8 @@ pub struct Attempt {
     pub mhz: Option<u32>,
     pub bars: Option<u8>,
     pub secured: bool,
+    /// The profile `AddAndActivateConnection2` just created, when the attempt added one.
+    pub created: Option<Path>,
 }
 
 impl PartialEq for Attempt {
@@ -706,6 +708,7 @@ mod tests {
             mhz: Some(5180),
             bars: Some(bars),
             secured: true,
+            created: None,
         };
         let mut first = base.clone();
         first.attempt = Some(attempt(
@@ -750,6 +753,7 @@ mod tests {
             mhz: Some(5180),
             bars: Some(2),
             secured: true,
+            created: None,
         });
         assert_eq!(pose(&snapshot), Pose::Connecting);
     }

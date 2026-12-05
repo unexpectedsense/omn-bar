@@ -702,6 +702,14 @@ impl Provider {
 
     /// Consumes one attempt's result and publishes it with the refreshed data.
     fn complete(&mut self, attempt: &Attempt, progress: Progress, typed: bool) {
+        // A failed attempt that added a profile leaves it behind, including a rejected key.
+        // Delete it so it cannot shadow a retry; the profile only persists once it activates.
+        if matches!(progress, Progress::Failed { .. })
+            && let Some(created) = attempt.created.as_ref()
+            && let Some(backend) = self.backend.as_mut()
+        {
+            let _ = backend.forget(created);
+        }
         let seq = self.outcome_seq + 1;
         let Some(outcome) = outcome(seq, attempt, progress, typed) else {
             return;
@@ -972,6 +980,7 @@ mod tests {
             mhz: Some(5180),
             bars: Some(3),
             secured: true,
+            created: None,
         }
     }
 

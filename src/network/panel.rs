@@ -33,6 +33,8 @@ pub struct Pending {
     pub typed: bool,
     /// A saved profile activated without an access point in range.
     pub saved: bool,
+    /// The row advertises a protected network, so a failure may be a changed key.
+    pub secured: bool,
 }
 
 /// What pressing a row should do.
@@ -116,7 +118,7 @@ impl State {
             pending: None,
             error: None,
             confirm_forget: None,
-            card: [0.0, 0.0, PANEL_W, MIN_H],
+            card: [0.0, 0.0, PANEL_W, MAX_H],
             last_outcome: 0,
         }
     }
@@ -129,19 +131,29 @@ impl State {
                 self.finish(&outcome);
             }
         }
-        if let Some(ap) = &self.expanded {
-            if !next.networks.iter().any(|network| &network.ap == ap) {
-                self.expanded = None;
-                self.secret.clear();
+        if let Some(ap) = &self.expanded
+            && !next.networks.iter().any(|network| &network.ap == ap)
+        {
+            self.expanded = None;
+            self.secret.clear();
+        }
+        // An error is keyed by the access point or by the saved profile, so drop it when
+        // neither is in the new data.
+        if let Some((path, _)) = &self.error {
+            let present = next.networks.iter().any(|network| &network.ap == path)
+                || next.known.iter().any(|saved| &saved.profile == path);
+            if !present {
                 self.error = None;
             }
         }
-        if self
-            .confirm_forget
-            .as_ref()
-            .is_some_and(|profile| !next.known.iter().any(|saved| &saved.profile == profile))
-        {
-            self.confirm_forget = None;
+        if let Some(profile) = &self.confirm_forget {
+            let saved = next.known.iter().find(|saved| &saved.profile == profile);
+            let current = next.current.as_ref().map(|current| current.ssid.as_str());
+            // The row disappears when its profile is gone or becomes the current SSID, which
+            // would otherwise keep the confirmation armed out of sight.
+            if saved.is_none() || current == saved.map(|saved| saved.ssid.as_str()) {
+                self.confirm_forget = None;
+            }
         }
         self.data = next;
     }
@@ -156,12 +168,15 @@ impl State {
         }
         let ap = pending.ap.clone();
         let saved = pending.saved;
+        let secured = pending.secured;
         self.pending = None;
         self.secret.clear();
         if outcome.ok {
             self.expanded = None;
             self.error = None;
-        } else if (outcome.typed || outcome.no_secrets) && !saved {
+        } else if !saved && (outcome.typed || outcome.no_secrets || secured) {
+            // A protected row reopens the field: the saved key may have changed even when NM
+            // reports a supplicant failure instead of NO_SECRETS.
             self.expanded = Some(ap.clone());
             self.error = Some((ap, "No se pudo conectar; revisa la contraseña".to_owned()));
         } else {
@@ -197,7 +212,9 @@ impl State {
             handle.show();
             handle.request_keys();
             // The first frame may report a taller card; start from the last measured one so a
-            // reopen does not leave the lower half under the outside catcher.
+            // reopen does not leave the lower half under the outside catcher. On the very first
+            // open this starts at the maximum, which over-covers: a too-large hole only lets a
+            // click through, while a too-small one closes the panel.
             handle.set_outside(Some(self.panel_hole()));
         }
         true
@@ -328,13 +345,18 @@ pub fn close(state: &mut State, tx: &mut Tx) {
 
 /// Sends the connect command and remembers which row and whether it carried a secret.
 pub fn begin_connect(state: &mut State, target: &Network, secret: Option<String>) {
+    if state.pending.is_some() {
+        return;
+    }
     state.pending = Some(Pending {
         ap: target.ap.clone(),
         ssid: target.ssid.clone(),
         typed: secret.is_some(),
         saved: false,
+        secured: target.secured,
     });
     state.confirm_forget = None;
+    state.expanded = None;
     state.error = None;
     state.secret.clear();
     state.commands.command(provider::Command::Connect {
@@ -345,13 +367,18 @@ pub fn begin_connect(state: &mut State, target: &Network, secret: Option<String>
 
 /// Starts a saved profile that has no access point in range.
 pub fn begin_connect_saved(state: &mut State, target: &Known) {
+    if state.pending.is_some() {
+        return;
+    }
     state.pending = Some(Pending {
         ap: target.profile.clone(),
         ssid: target.ssid.clone(),
         typed: false,
         saved: true,
+        secured: target.secured,
     });
     state.confirm_forget = None;
+    state.expanded = None;
     state.error = None;
     state.secret.clear();
     state.commands.command(provider::Command::ConnectSaved(target.clone()));
@@ -571,9 +598,12 @@ pub fn sections(data: &PanelData) -> Sections<'_> {
         .iter()
         .map(|saved| saved.ssid.as_str())
         .collect();
+    let mut seen = std::collections::HashSet::new();
     let mut known: Vec<(&Known, Option<&Network>)> = data
         .known
         .iter()
+        .filter(|saved| !saved.ssid.is_empty())
+        .filter(|saved| seen.insert(saved.ssid.as_str()))
         .filter(|saved| current != Some(saved.ssid.as_str()))
         .map(|saved| {
             let network = data
@@ -631,6 +661,23 @@ fn list(
         .scroll(ScrollSpec::default())
         .focus_group();
     let sections = sections(&state.data);
+    // Wi-Fi off or NetworkManager gone: the saved rows would not activate, so say why instead
+    // of offering them.
+    let notice = if state.data.unavailable {
+        Some("NetworkManager no está disponible")
+    } else if !state.data.wireless {
+        Some("Wi-Fi desactivado")
+    } else {
+        None
+    };
+    if let Some(notice) = notice {
+        return list.child(
+            text(notice)
+                .font(type_::LABEL)
+                .color(colors.variant)
+                .padding(8.0),
+        );
+    }
     if !sections.known.is_empty() {
         list = list.child(section_title("Redes conocidas", colors));
         for (saved, network) in &sections.known {
@@ -649,15 +696,8 @@ fn list(
         }
     }
     if sections.known.is_empty() && sections.available.is_empty() {
-        let message = if state.data.unavailable {
-            "NetworkManager no está disponible"
-        } else if state.data.wireless {
-            "No hay redes"
-        } else {
-            "Wi-Fi desactivado"
-        };
         list = list.child(
-            text(message)
+            text("No hay redes")
                 .font(type_::LABEL)
                 .color(colors.variant)
                 .padding(8.0),
@@ -1129,6 +1169,7 @@ mod tests {
             ssid: target.ssid.clone(),
             typed: true,
             saved: false,
+            secured: true,
         });
         state.apply(PanelData {
             networks: vec![target.clone()],
@@ -1159,6 +1200,7 @@ mod tests {
             ssid: target.ssid.clone(),
             typed: true,
             saved: false,
+            secured: true,
         });
         state.expanded = Some(target.ap.clone());
         state.secret.insert("hunter2!");
@@ -1187,6 +1229,7 @@ mod tests {
             ssid: "Home".to_owned(),
             typed: false,
             saved: false,
+            secured: false,
         });
         state.apply(PanelData {
             outcome: Some(Outcome {
@@ -1372,5 +1415,148 @@ mod tests {
         assert!(state.expanded.is_none(), "the field closes with the profile");
         assert!(state.secret.text.is_empty());
         assert!(state.error.is_none(), "the error goes with the profile");
+    }
+
+    #[test]
+    fn a_failed_saved_secured_row_reopens_the_field_without_typing() {
+        let mut state = state();
+        let target = row("Casa", true, Some("/org/freedesktop/NetworkManager/Settings/2"));
+        state.pending = Some(Pending {
+            ap: target.ap.clone(),
+            ssid: target.ssid.clone(),
+            typed: false,
+            saved: false,
+            secured: true,
+        });
+        state.apply(PanelData {
+            networks: vec![target.clone()],
+            outcome: Some(Outcome {
+                seq: 1,
+                ssid: "Casa".to_owned(),
+                ok: false,
+                no_secrets: false,
+                typed: false,
+            }),
+            ..PanelData::default()
+        });
+        assert_eq!(state.expanded, Some(target.ap), "the saved key may have changed");
+        assert_eq!(
+            state.error.as_ref().map(|(_, why)| why.as_str()),
+            Some("No se pudo conectar; revisa la contraseña")
+        );
+    }
+
+    #[test]
+    fn an_open_row_failure_does_not_ask_for_a_password() {
+        let mut state = state();
+        let target = row("Cafe", false, None);
+        state.pending = Some(Pending {
+            ap: target.ap.clone(),
+            ssid: target.ssid.clone(),
+            typed: false,
+            saved: false,
+            secured: false,
+        });
+        state.apply(PanelData {
+            networks: vec![target.clone()],
+            outcome: Some(Outcome {
+                seq: 1,
+                ssid: "Cafe".to_owned(),
+                ok: false,
+                no_secrets: false,
+                typed: false,
+            }),
+            ..PanelData::default()
+        });
+        assert!(state.expanded.is_none());
+        assert_eq!(
+            state.error.as_ref().map(|(_, why)| why.as_str()),
+            Some("No se pudo conectar")
+        );
+    }
+
+    #[test]
+    fn an_out_of_range_failure_keeps_its_error_under_the_profile() {
+        let mut state = state();
+        let profile = "/org/freedesktop/NetworkManager/Settings/2";
+        let target = saved("Oficina", profile, true);
+        begin_connect_saved(&mut state, &target);
+        state.apply(PanelData {
+            known: vec![target.clone()],
+            outcome: Some(Outcome {
+                seq: 1,
+                ssid: "Oficina".to_owned(),
+                ok: false,
+                no_secrets: false,
+                typed: false,
+            }),
+            ..PanelData::default()
+        });
+        assert!(state.expanded.is_none(), "there is no AP to type into");
+        assert_eq!(
+            state.error.as_ref().map(|(path, _)| path.as_str()),
+            Some(profile),
+            "the error stays with the saved row"
+        );
+    }
+
+    #[test]
+    fn a_profile_error_disappears_when_the_profile_does() {
+        let mut state = state();
+        let profile = Path::try_from("/org/freedesktop/NetworkManager/Settings/2").unwrap();
+        state.error = Some((profile, "No se pudo conectar".to_owned()));
+        state.apply(PanelData::default());
+        assert!(
+            state.error.is_none(),
+            "an error must not outlive the row it belongs to"
+        );
+    }
+
+    #[test]
+    fn a_row_that_becomes_current_loses_its_forget_confirmation() {
+        let mut state = state();
+        let target = saved("Casa", "/org/freedesktop/NetworkManager/Settings/2", true);
+        state.confirm_forget = Some(target.profile.clone());
+        state.apply(PanelData {
+            known: vec![target],
+            current: Some(Current {
+                ssid: "Casa".to_owned(),
+                mhz: 5180,
+                bars: 3,
+                secured: true,
+                active: Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/1")
+                    .unwrap(),
+                device: Path::try_from("/org/freedesktop/NetworkManager/Devices/1").unwrap(),
+            }),
+            ..PanelData::default()
+        });
+        assert!(state.confirm_forget.is_none());
+    }
+
+    #[test]
+    fn sections_drop_empty_and_duplicate_known_ssids() {
+        let data = PanelData {
+            known: vec![
+                saved("", "/org/freedesktop/NetworkManager/Settings/1", false),
+                saved("Casa", "/org/freedesktop/NetworkManager/Settings/2", true),
+                saved("Casa", "/org/freedesktop/NetworkManager/Settings/3", true),
+            ],
+            ..PanelData::default()
+        };
+        let sections = sections(&data);
+        assert_eq!(sections.known.len(), 1);
+        assert_eq!(sections.known[0].0.ssid, "Casa");
+    }
+
+    #[test]
+    fn the_first_open_starts_with_a_maximum_size_hole() {
+        let mut state = state();
+        state.trigger = [1292.2, 3.0, 24.0, 26.0];
+        state.toggle(1366.0);
+        let hole = state.panel_hole().holes[1];
+        assert_eq!(
+            hole[3], MAX_H,
+            "over-covering is safer until the card reports its height"
+        );
     }
 }

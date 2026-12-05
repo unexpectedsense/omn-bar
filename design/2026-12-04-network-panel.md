@@ -45,7 +45,8 @@ look, and lets the indicator react to NetworkManager events instead of polling t
 ## Anti-goals
 
 - The bar must still start and draw when NetworkManager is missing, stopped or restarted.
-- No password may appear in logs, in the persistent state, or in a committed snapshot.
+- No password may appear in omn-bar's logs, its persistent state or a committed snapshot.
+  NetworkManager keeps the key of a saved profile in its own keyfile on disk.
 - A connect attempt must not freeze the bar; the panel stays responsive while it runs.
 
 ## Constraints
@@ -405,30 +406,36 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
 - Connect:
   - Known SSID: `ActivateConnection(profile, device, ap)`.
   - Saved profile with no AP in range: `ActivateConnection(profile, device, "/")`.
-  - Known SSID whose activation fails with `NO_SECRETS`: the row expands for a password and
-    starts a profile for the same SSID with that key; the original saved profile is left
-    untouched. The field opens only when an AP is in range; an out-of-range saved profile shows
-    the error under its dim row instead.
+  - Known SSID whose activation fails and the row is secured: the row expands for a password,
+    including when NetworkManager reports a supplicant failure (a changed key) instead of
+    `NO_SECRETS`. Submitting the secret calls `Settings.Connection.Update2` on the same profile
+    (read with `GetSettings`, replace `802-11-wireless-security.psk`) and activates it again, so
+    the saved profile keeps its other settings and no duplicate is left for the SSID. The field
+    opens only when an AP is in range; an out-of-range saved profile shows the error under its
+    dim row instead.
   - New open SSID: `AddAndActivateConnection2(settings, device, ap, {})` with
     `802-11-wireless` (`ssid`, `mode: infrastructure`) and no security section.
   - New secured SSID: the row expands with a `text_input(...).secure()` field and a `Conectar`
     button. Settings add `802-11-wireless-security` with `key-mgmt: wpa-psk` and `psk`. Enter in
     the field submits; Escape collapses the row. `Conectar` stays disabled until the password
     has at least 8 characters.
-  - Every added profile is persisted to disk, so the network joins `Redes conocidas` and can be
-    reconnected or forgotten from the panel later. The typed secret goes to NetworkManager once
-    and is never stored, logged or kept by omn-bar after the attempt.
-  - While connecting, the row's fan runs the connecting sweep and the row is not clickable.
-  - Success is active-connection `State == 2`; failure is `4`. If the attempt carried a typed
-    secret, any failure re-expands the field with `No se pudo conectar; revisa la contraseña`.
-    A known-profile failure without a typed secret shows `No se pudo conectar` and leaves the
-    row retryable. `StateReason == NO_SECRETS` on a known profile expands the field instead.
+  - Every added profile is persisted to disk and keeps NetworkManager's `autoconnect` default,
+    so the network joins `Redes conocidas` and may join on a later boot. If the activation never
+    reaches `State == 2`, the profile the attempt added is deleted, so a rejected key neither
+    persists nor shadows a retry. `Filename` filtering keeps in-memory profiles out of `known`.
+  - While an attempt is pending, row presses are ignored; the pending row shows the connecting
+    sweep.
+  - Success is active-connection `State == 2`; failure is `4`. Any failure of an in-range
+    secured row re-expands the field with `No se pudo conectar; revisa la contraseña`, so a
+    rotated key can be typed again. An open row or an out-of-range saved profile keeps the plain
+    `No se pudo conectar` error.
 - Forget: `Settings.Connection.Delete` on the profile's settings object. The `Olvidar` action is
   confirmed in place (first press arms `¿Olvidar?`, second deletes); the confirmation is panel
   state, never a dialog.
 - Password lifetime: typed only in the expanded row's `TextEdit`; moved into the command and
   dropped when the attempt ends. It is never written to the panel state after the command is
-  built, never logged, and never in a snapshot.
+  built, never logged, and never in a snapshot. NetworkManager stores the key of a saved
+  profile in its own keyfile; omn-bar only passes it over the bus.
 - Footer: `Configuración de red…` sits right after the current row (or after the header when
   nothing is connected), above the list divider. It runs `advanced_command` as argv, expanding
   `$HOME` in each argument. Default:
@@ -486,10 +493,10 @@ Pure, no bus:
 - `dedupe_networks`: empty hidden, duplicate SSID keeps the strongest and its AP path.
 - `sort_networks`: known first, then bars, then raw strength, then case-insensitive SSID;
   stable.
-- `sections`: current excluded; known in range before out of range; available by signal; no SSID
-  in both sections.
-- `forget_press`: first press arms the confirmation, second sends `Forget`; a vanished profile
-  clears the confirmation.
+- `sections`: current excluded; empty SSIDs and duplicate saved SSIDs dropped; known in range
+  before out of range; available by signal; no SSID in both sections.
+- `forget_press`: first press arms the confirmation, second sends `Forget` and drops the
+  field/error that belonged to the SSID; a vanished or current profile clears the confirmation.
 - `settings_for`: open vs WPA-PSK map keys and values; psk only in the secured case; SSID bytes;
   the added profile is persisted (no `persist` option).
 - `profile_is_secured`: true only when the settings carry the security section.
@@ -538,8 +545,9 @@ Panel (`--window omn-bar-panel --size 270x540`): `panel-list`, `panel-secret`,
 - **Scan completion:** NetworkManager has no "scan finished" signal; `scanning` clears when the
   device's `LastScan` changes, with a one-shot 3 s fallback.
 - **No secret agent:** a wrong or missing secret can produce a generic D-Bus failure instead of
-  a specific one. A typed-secret attempt re-expands the field on any failure; a known profile
-  re-expands it on `NO_SECRETS` and otherwise stays retryable.
+  a specific one. A typed-secret attempt re-expands the field on any failure; an in-range
+  secured saved row also re-expands it, so a rotated key is retypeable. A failed profile added
+  by an attempt is deleted; a saved profile that was retyped is updated in place.
 - **Saved new profiles:** a network added from the panel is written to disk with its key, so it
   joins `Redes conocidas` and reconnects without typing again. omn-bar itself never stores the
   secret; it goes to NetworkManager once during the attempt.
