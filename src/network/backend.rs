@@ -6,7 +6,7 @@ use std::fmt;
 
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
-use crate::network::{Attempt, Network, PanelData, Path, Snapshot, decode_ssid};
+use crate::network::{Attempt, Known, Network, PanelData, Path, Snapshot, decode_ssid};
 
 /// The manager's well-known name and the two paths every read starts from.
 pub const NM_NAME: &str = "org.freedesktop.NetworkManager";
@@ -48,6 +48,8 @@ pub trait Backend: Send {
     fn networks(&mut self) -> Result<PanelData, Error>;
     fn scan(&mut self) -> Result<PanelData, Error>;
     fn connect(&mut self, target: &Network, secret: Option<&str>) -> Result<Attempt, Error>;
+    fn connect_saved(&mut self, target: &Known) -> Result<Attempt, Error>;
+    fn forget(&mut self, profile: &ObjectPath<'_>) -> Result<(), Error>;
     fn progress(&mut self, active: &ObjectPath<'_>) -> Result<Progress, Error>;
     fn disconnect(&mut self, active: &ObjectPath<'_>, device: &ObjectPath<'_>) -> Result<(), Error>;
     fn set_wireless(&mut self, on: bool) -> Result<(), Error>;
@@ -89,6 +91,11 @@ pub fn profile_ssid(settings: &HashMap<String, HashMap<String, OwnedValue>>) -> 
     let value = settings.get("802-11-wireless")?.get("ssid")?;
     let bytes = Vec::<u8>::try_from(value.try_clone().ok()?).ok()?;
     Some(decode_ssid(&bytes))
+}
+
+/// Whether a profile's settings carry a security section.
+pub fn profile_is_secured(settings: &HashMap<String, HashMap<String, OwnedValue>>) -> bool {
+    settings.contains_key("802-11-wireless-security")
 }
 
 /// The paths the signal thread filters against; the provider ORs `panel` with its own flag.
@@ -155,6 +162,15 @@ mod tests {
         let security = &settings["802-11-wireless-security"];
         assert_eq!(security["key-mgmt"].downcast_ref::<&str>().unwrap(), "wpa-psk");
         assert_eq!(security["psk"].downcast_ref::<&str>().unwrap(), "correct horse");
+    }
+
+    #[test]
+    fn a_profile_is_secured_when_it_has_a_security_section() {
+        let mut settings = HashMap::new();
+        settings.insert("802-11-wireless".to_owned(), HashMap::new());
+        assert!(!profile_is_secured(&settings));
+        settings.insert("802-11-wireless-security".to_owned(), HashMap::new());
+        assert!(profile_is_secured(&settings));
     }
 
     #[test]

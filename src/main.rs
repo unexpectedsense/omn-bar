@@ -1267,7 +1267,10 @@ fn panel_demo() -> network::PanelData {
                 bars: 3,
                 mhz: 2437,
                 secured: true,
-                profile: None,
+                profile: Some(
+                    network::Path::try_from("/org/freedesktop/NetworkManager/Settings/3")
+                        .expect("a literal object path"),
+                ),
             },
             network::Network {
                 ssid: "Cafe-Guest".to_owned(),
@@ -1286,6 +1289,32 @@ fn panel_demo() -> network::PanelData {
                 mhz: 2412,
                 secured: false,
                 profile: None,
+            },
+        ],
+        known: vec![
+            network::Known {
+                ssid: current.ssid.clone(),
+                profile: network::Path::try_from(
+                    "/org/freedesktop/NetworkManager/Settings/2",
+                )
+                .expect("a literal object path"),
+                secured: true,
+            },
+            network::Known {
+                ssid: "Casa".to_owned(),
+                profile: network::Path::try_from(
+                    "/org/freedesktop/NetworkManager/Settings/3",
+                )
+                .expect("a literal object path"),
+                secured: true,
+            },
+            network::Known {
+                ssid: "Oficina".to_owned(),
+                profile: network::Path::try_from(
+                    "/org/freedesktop/NetworkManager/Settings/4",
+                )
+                .expect("a literal object path"),
+                secured: true,
             },
         ],
         current: Some(network::Current {

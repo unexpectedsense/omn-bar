@@ -100,11 +100,14 @@ from a resting bar.
 Clicking the indicator opens the panel below it, on the display whose bar was clicked. The header
 has the `Wi-Fi` title and a switch for `WirelessEnabled`; the current network gets a row with the
 fan, the SSID, a check and `Desconectar`. Opening scans once and then follows
-`AccessPointAdded`/`AccessPointRemoved`; rows are deduplicated by SSID (the strongest AP wins),
-empty SSIDs are hidden, and known profiles sort first, then by signal. A lock marks protected
-networks.
+`AccessPointAdded`/`AccessPointRemoved`; rows are deduplicated by SSID (the strongest AP wins)
+and empty SSIDs are hidden. The list is split into `Redes conocidas` (saved profiles minus the
+current one; in range first by signal, then the dimmed out-of-range ones by name) and `Redes
+disponibles` (the scan minus the current and known SSIDs, by signal). A lock marks protected
+networks. Saved rows add `Olvidar`, which asks for a second press before deleting the profile.
 
-Known and open networks connect on click. A new protected network expands a password field (eight
+Known and open networks connect on click, including a saved profile with no access point in
+range. A new protected network expands a password field (eight
 characters minimum) and `Conectar`, or Return; the secret is used for one volatile profile and is
 never stored, logged or kept in the panel after the attempt. A wrong key reopens the field, a
 saved profile missing its key expands it, and any other failure shows `No se pudo conectar` and

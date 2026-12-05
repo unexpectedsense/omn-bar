@@ -11,7 +11,9 @@ use rune::{
     WindowBackdrop, canvas, col, el, row, text, text_input,
 };
 
-use crate::network::{Current, Network, Outcome, PanelData, Path, Pose, arc_points, fan, provider};
+use crate::network::{
+    Current, Known, Network, Outcome, PanelData, Path, Pose, arc_points, fan, provider,
+};
 use crate::palette;
 
 /// The card's width, its height bounds and the gap under the bar module.
@@ -29,6 +31,8 @@ pub struct Pending {
     pub ap: Path,
     pub ssid: String,
     pub typed: bool,
+    /// A saved profile activated without an access point in range.
+    pub saved: bool,
 }
 
 /// What pressing a row should do.
@@ -82,6 +86,7 @@ pub struct State {
     pub secret: TextEdit,
     pub pending: Option<Pending>,
     pub error: Option<(Path, String)>,
+    pub confirm_forget: Option<Path>,
     pub last_outcome: u64,
 }
 
@@ -108,6 +113,7 @@ impl State {
             secret: TextEdit::new(""),
             pending: None,
             error: None,
+            confirm_forget: None,
             last_outcome: 0,
         }
     }
@@ -127,6 +133,13 @@ impl State {
                 self.error = None;
             }
         }
+        if self
+            .confirm_forget
+            .as_ref()
+            .is_some_and(|profile| !next.known.iter().any(|saved| &saved.profile == profile))
+        {
+            self.confirm_forget = None;
+        }
         self.data = next;
     }
 
@@ -139,12 +152,13 @@ impl State {
             return;
         }
         let ap = pending.ap.clone();
+        let saved = pending.saved;
         self.pending = None;
         self.secret.clear();
         if outcome.ok {
             self.expanded = None;
             self.error = None;
-        } else if outcome.typed || outcome.no_secrets {
+        } else if (outcome.typed || outcome.no_secrets) && !saved {
             self.expanded = Some(ap.clone());
             self.error = Some((ap, "No se pudo conectar; revisa la contraseña".to_owned()));
         } else {
@@ -167,6 +181,7 @@ impl State {
         self.expanded = None;
         self.error = None;
         self.pending = None;
+        self.confirm_forget = None;
         self.secret.clear();
         let placed = placement(self.trigger, display_width);
         if let OverlayPlacement::Rect { x, y, .. } = placed {
@@ -235,6 +250,7 @@ fn shut(state: &mut State) -> bool {
     state.expanded = None;
     state.error = None;
     state.pending = None;
+    state.confirm_forget = None;
     match &state.handle {
         Some(handle) => {
             handle.release_keys();
@@ -248,6 +264,7 @@ fn shut(state: &mut State) -> bool {
 
 /// Escape collapses an expanded row first; when none is open it closes the panel.
 pub fn escape(state: &mut State) -> bool {
+    state.confirm_forget = None;
     if state.expanded.take().is_some() {
         state.secret.clear();
         state.error = None;
@@ -309,13 +326,41 @@ pub fn begin_connect(state: &mut State, target: &Network, secret: Option<String>
         ap: target.ap.clone(),
         ssid: target.ssid.clone(),
         typed: secret.is_some(),
+        saved: false,
     });
+    state.confirm_forget = None;
     state.error = None;
     state.secret.clear();
     state.commands.command(provider::Command::Connect {
         target: target.clone(),
         secret,
     });
+}
+
+/// Starts a saved profile that has no access point in range.
+pub fn begin_connect_saved(state: &mut State, target: &Known) {
+    state.pending = Some(Pending {
+        ap: target.profile.clone(),
+        ssid: target.ssid.clone(),
+        typed: false,
+        saved: true,
+    });
+    state.confirm_forget = None;
+    state.error = None;
+    state.secret.clear();
+    state.commands.command(provider::Command::ConnectSaved(target.clone()));
+}
+
+/// Arms the forget confirmation on the first press and deletes the profile on the second.
+pub fn forget_press(state: &mut State, saved: &Known) {
+    if state.confirm_forget.as_ref() == Some(&saved.profile) {
+        state.confirm_forget = None;
+        state.commands.command(provider::Command::Forget {
+            profile: saved.profile.clone(),
+        });
+    } else {
+        state.confirm_forget = Some(saved.profile.clone());
+    }
 }
 
 /// The footer's command: `$HOME` is already expanded by the config.
@@ -484,6 +529,67 @@ fn current_row(
         )
 }
 
+/// The two list sections; a saved profile pairs with its AP when one is in range.
+pub struct Sections<'a> {
+    pub known: Vec<(&'a Known, Option<&'a Network>)>,
+    pub available: Vec<&'a Network>,
+}
+
+/// Splits the panel data into saved profiles and the rest of the scan.
+pub fn sections(data: &PanelData) -> Sections<'_> {
+    let current = data
+        .current
+        .as_ref()
+        .map(|current| current.ssid.as_str());
+    let known_ssids: Vec<&str> = data
+        .known
+        .iter()
+        .map(|saved| saved.ssid.as_str())
+        .collect();
+    let mut known: Vec<(&Known, Option<&Network>)> = data
+        .known
+        .iter()
+        .filter(|saved| current != Some(saved.ssid.as_str()))
+        .map(|saved| {
+            let network = data
+                .networks
+                .iter()
+                .find(|network| network.ssid == saved.ssid);
+            (saved, network)
+        })
+        .collect();
+    known.sort_by(|(a_saved, a_net), (b_saved, b_net)| {
+        b_net
+            .is_some()
+            .cmp(&a_net.is_some())
+            .then_with(|| match (a_net, b_net) {
+                (Some(a), Some(b)) => b.bars.cmp(&a.bars).then(b.strength.cmp(&a.strength)),
+                _ => std::cmp::Ordering::Equal,
+            })
+            .then_with(|| {
+                a_saved
+                    .ssid
+                    .to_lowercase()
+                    .cmp(&b_saved.ssid.to_lowercase())
+            })
+    });
+    let mut available: Vec<&Network> = data
+        .networks
+        .iter()
+        .filter(|network| {
+            current != Some(network.ssid.as_str())
+                && !known_ssids.contains(&network.ssid.as_str())
+        })
+        .collect();
+    available.sort_by(|a, b| {
+        b.bars
+            .cmp(&a.bars)
+            .then(b.strength.cmp(&a.strength))
+            .then_with(|| a.ssid.to_lowercase().cmp(&b.ssid.to_lowercase()))
+    });
+    Sections { known, available }
+}
+
 fn list(
     state: &State,
     colors: &palette::Colors,
@@ -499,19 +605,25 @@ fn list(
         .min_h(0.0)
         .scroll(ScrollSpec::default())
         .focus_group();
-    // The current network already has its row above; listing it again would show it twice.
-    let current = state
-        .data
-        .current
-        .as_ref()
-        .map(|current| current.ssid.as_str());
-    let rows: Vec<&Network> = state
-        .data
-        .networks
-        .iter()
-        .filter(|network| current != Some(network.ssid.as_str()))
-        .collect();
-    if rows.is_empty() {
+    let sections = sections(&state.data);
+    if !sections.known.is_empty() {
+        list = list.child(section_title("Redes conocidas", colors));
+        for (saved, network) in &sections.known {
+            list = list.child(match network {
+                Some(network) => {
+                    network_row(state, network, colors, t, reduced_motion, Some(saved))
+                }
+                None => saved_row(state, saved, colors, t, reduced_motion),
+            });
+        }
+    }
+    if !sections.available.is_empty() {
+        list = list.child(section_title("Redes disponibles", colors));
+        for network in &sections.available {
+            list = list.child(network_row(state, network, colors, t, reduced_motion, None));
+        }
+    }
+    if sections.known.is_empty() && sections.available.is_empty() {
         let message = if state.data.unavailable {
             "NetworkManager no está disponible"
         } else if state.data.wireless {
@@ -525,12 +637,115 @@ fn list(
                 .color(colors.variant)
                 .padding(8.0),
         );
-    } else {
-        for network in rows {
-            list = list.child(network_row(state, network, colors, t, reduced_motion));
-        }
     }
     list
+}
+
+fn section_title(label: &str, colors: &palette::Colors) -> El {
+    text(label)
+        .font(type_::LABEL)
+        .color(colors.variant)
+        .px(6.0)
+        .pt(4.0)
+        .pb(2.0)
+        .single_line()
+        .truncate()
+}
+
+fn saved_row(
+    state: &State,
+    saved: &Known,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+    reduced_motion: bool,
+) -> El {
+    let connecting = state
+        .data
+        .attempt
+        .as_ref()
+        .is_some_and(|attempt| attempt.ssid.as_deref() == Some(saved.ssid.as_str()))
+        || state
+            .pending
+            .as_ref()
+            .is_some_and(|pending| pending.ssid == saved.ssid);
+    let error = state
+        .error
+        .as_ref()
+        .filter(|(profile, _)| profile == &saved.profile)
+        .map(|(_, message)| message.clone());
+    let target = saved.clone();
+
+    let row = row()
+        .key(format!("saved-{}", saved.profile.as_str()))
+        .h(24.0)
+        .px(6.0)
+        .gap(8.0)
+        .radius(8.0)
+        .hover(t.hover)
+        .hit()
+        .role("button")
+        .label(format!("Conectar a {}", saved.ssid))
+        .on_press(move |state: &mut State| begin_connect_saved(state, &target))
+        .child(if connecting {
+            fan(Pose::Connecting, colors, reduced_motion)
+        } else {
+            el().w(16.0).h(13.0)
+        })
+        .child(
+            text(saved.ssid.clone())
+                .font(type_::LABEL)
+                .color(colors.variant)
+                .grow(1.0)
+                .single_line()
+                .truncate(),
+        )
+        .child(if saved.secured {
+            lock(colors)
+        } else {
+            el().w(9.0)
+        })
+        .child(forget_button(state, saved, colors, t));
+
+    let mut wrapper = col().w_full().child(row);
+    if let Some(message) = error {
+        wrapper = wrapper.child(
+            text(message)
+                .font(type_::LABEL)
+                .color(colors.accent)
+                .px(12.0)
+                .pt(4.0)
+                .pb(4.0)
+                .single_line()
+                .truncate(),
+        );
+    }
+    wrapper
+}
+
+fn forget_button(
+    state: &State,
+    saved: &Known,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+) -> El {
+    let confirming = state.confirm_forget.as_ref() == Some(&saved.profile);
+    let target = saved.clone();
+    text(if confirming { "¿Olvidar?" } else { "Olvidar" })
+        .font(type_::LABEL)
+        .color(if confirming {
+            colors.accent
+        } else {
+            colors.variant
+        })
+        .h(24.0)
+        .align_y(Align::Center)
+        .px(6.0)
+        .radius(6.0)
+        .hover(t.hover)
+        .hit()
+        .role("button")
+        .label(format!("Olvidar {}", saved.ssid))
+        .on_press(move |state: &mut State| forget_press(state, &target))
 }
 
 fn network_row(
@@ -539,6 +754,7 @@ fn network_row(
     colors: &palette::Colors,
     t: &tok::Theme,
     reduced_motion: bool,
+    forget: Option<&Known>,
 ) -> El {
     let expanded = state.expanded.as_ref() == Some(&network.ap);
     let error = state
@@ -591,6 +807,10 @@ fn network_row(
         } else {
             el().w(9.0)
         });
+    let row = match forget {
+        Some(saved) => row.child(forget_button(state, saved, colors, t)),
+        None => row,
+    };
 
     let mut wrapper = col().w_full().child(row);
     if expanded {
@@ -754,6 +974,100 @@ mod tests {
         }
     }
 
+    fn saved(ssid: &str, path: &str, secured: bool) -> Known {
+        Known {
+            ssid: ssid.to_owned(),
+            profile: Path::try_from(path).unwrap(),
+            secured,
+        }
+    }
+
+    #[test]
+    fn sections_put_known_profiles_first_and_never_duplicate_a_network() {
+        let current = row("Current", true, Some("/org/freedesktop/NetworkManager/Settings/1"));
+        let in_range = row("Casa", true, Some("/org/freedesktop/NetworkManager/Settings/2"));
+        let weak = Network {
+            strength: 30,
+            ..row("Cafe", false, None)
+        };
+        let strong = row("Plaza", false, None);
+        let data = PanelData {
+            networks: vec![current.clone(), in_range.clone(), weak, strong],
+            known: vec![
+                saved("Current", "/org/freedesktop/NetworkManager/Settings/1", true),
+                saved("Oficina", "/org/freedesktop/NetworkManager/Settings/3", true),
+                saved("Casa", "/org/freedesktop/NetworkManager/Settings/2", true),
+            ],
+            current: Some(Current {
+                ssid: "Current".to_owned(),
+                mhz: 5180,
+                bars: 3,
+                secured: true,
+                active: Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/1")
+                    .unwrap(),
+                device: Path::try_from("/org/freedesktop/NetworkManager/Devices/1").unwrap(),
+            }),
+            ..PanelData::default()
+        };
+        let sections = sections(&data);
+        let known: Vec<&str> = sections
+            .known
+            .iter()
+            .map(|(saved, _)| saved.ssid.as_str())
+            .collect();
+        assert_eq!(
+            known,
+            ["Casa", "Oficina"],
+            "in range first, out of range by name, current out"
+        );
+        let available: Vec<&str> = sections
+            .available
+            .iter()
+            .map(|network| network.ssid.as_str())
+            .collect();
+        assert_eq!(
+            available,
+            ["Plaza", "Cafe"],
+            "by signal, current and known removed"
+        );
+        assert_eq!(
+            sections.known[0].1.map(|network| network.ssid.as_str()),
+            Some("Casa")
+        );
+        assert!(sections.known[1].1.is_none());
+    }
+
+    #[test]
+    fn forgetting_a_profile_needs_a_second_press() {
+        let (commands, rx) = provider::channel();
+        let mut state = state();
+        state.commands = commands;
+        let target = saved("Oficina", "/org/freedesktop/NetworkManager/Settings/3", true);
+        forget_press(&mut state, &target);
+        assert_eq!(state.confirm_forget, Some(target.profile.clone()));
+        assert!(
+            rx.try_recv().is_err(),
+            "the first press only arms the confirmation"
+        );
+        forget_press(&mut state, &target);
+        assert_eq!(state.confirm_forget, None);
+        match rx.try_recv() {
+            Ok(provider::Message::Command(provider::Command::Forget { profile })) => {
+                assert_eq!(profile, target.profile);
+            }
+            _ => panic!("expected a Forget command"),
+        }
+    }
+
+    #[test]
+    fn a_forgotten_profile_clears_the_confirmation() {
+        let mut state = state();
+        let target = saved("Oficina", "/org/freedesktop/NetworkManager/Settings/3", true);
+        state.confirm_forget = Some(target.profile.clone());
+        state.apply(PanelData::default());
+        assert_eq!(state.confirm_forget, None);
+    }
+
     #[test]
     fn data_updates_keep_the_typed_secret_for_the_same_row() {
         let mut state = state();
@@ -787,6 +1101,7 @@ mod tests {
             ap: target.ap.clone(),
             ssid: target.ssid.clone(),
             typed: true,
+            saved: false,
         });
         state.apply(PanelData {
             networks: vec![target.clone()],
@@ -816,6 +1131,7 @@ mod tests {
             ap: target.ap.clone(),
             ssid: target.ssid.clone(),
             typed: true,
+            saved: false,
         });
         state.expanded = Some(target.ap.clone());
         state.secret.insert("hunter2!");
@@ -843,6 +1159,7 @@ mod tests {
             ap: row("Home", false, None).ap,
             ssid: "Home".to_owned(),
             typed: false,
+            saved: false,
         });
         state.apply(PanelData {
             outcome: Some(Outcome {

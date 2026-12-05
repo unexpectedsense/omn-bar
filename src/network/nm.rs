@@ -7,7 +7,7 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
 use crate::network::backend::{self, Backend, Error, Progress, Settings, Tracked};
 use crate::network::{
-    Attempt, Connectivity, Current, Kind, Network, PanelData, Path, Snapshot, decode_ssid,
+    Attempt, Connectivity, Current, Kind, Known, Network, PanelData, Path, Snapshot, decode_ssid,
     dedupe_networks, is_secured, signal_bars, sort_networks,
 };
 
@@ -29,6 +29,12 @@ struct AccessPoint {
     ssid: String,
     strength: u8,
     mhz: u32,
+    secured: bool,
+}
+
+/// One saved Wi-Fi profile's settings facts.
+struct Saved {
+    path: Path,
     secured: bool,
 }
 
@@ -170,7 +176,7 @@ impl Nm {
         Ok(Kind::Ethernet { iface })
     }
 
-    fn profiles(&self) -> Result<(HashMap<String, Path>, Vec<Path>), Error> {
+    fn profiles(&self) -> Result<(HashMap<String, Saved>, Vec<Path>), Error> {
         let connections: Vec<Path> = self.settings.call("ListConnections", &())?;
         let mut ssids = HashMap::new();
         let mut paths = Vec::with_capacity(connections.len());
@@ -182,7 +188,10 @@ impl Nm {
             if backend::profile_is_wifi(&settings)
                 && let Some(ssid) = backend::profile_ssid(&settings)
             {
-                ssids.entry(ssid).or_insert(path);
+                ssids.entry(ssid).or_insert(Saved {
+                    path,
+                    secured: backend::profile_is_secured(&settings),
+                });
             }
         }
         Ok((ssids, paths))
@@ -246,6 +255,14 @@ impl Backend for Nm {
     fn networks(&mut self) -> Result<PanelData, Error> {
         let (profiles, settings_paths) = self.profiles()?;
         self.settings_paths = settings_paths;
+        let known: Vec<Known> = profiles
+            .iter()
+            .map(|(ssid, saved)| Known {
+                ssid: ssid.clone(),
+                profile: saved.path.clone(),
+                secured: saved.secured,
+            })
+            .collect();
 
         let mut networks = Vec::new();
         if let Some(wireless) = &self.wireless {
@@ -255,7 +272,7 @@ impl Backend for Nm {
                     continue;
                 };
                 networks.push(Network {
-                    profile: profiles.get(&info.ssid).cloned(),
+                    profile: profiles.get(&info.ssid).map(|saved| saved.path.clone()),
                     ssid: info.ssid,
                     ap,
                     strength: info.strength,
@@ -275,6 +292,7 @@ impl Backend for Nm {
         };
         Ok(PanelData {
             networks,
+            known,
             current: self.current()?,
             scanning: false,
             unavailable: false,
@@ -322,6 +340,30 @@ impl Backend for Nm {
             bars: Some(target.bars),
             secured: target.secured,
         })
+    }
+
+    fn connect_saved(&mut self, target: &Known) -> Result<Attempt, Error> {
+        let device = self
+            .device
+            .clone()
+            .ok_or_else(|| Error("no Wi-Fi device".to_owned()))?;
+        let active: Path = self
+            .manager
+            .call("ActivateConnection", &(target.profile.clone(), device, root()))?;
+        self.activating = Some(active.clone());
+        Ok(Attempt {
+            active,
+            ssid: Some(target.ssid.clone()),
+            mhz: None,
+            bars: None,
+            secured: target.secured,
+        })
+    }
+
+    fn forget(&mut self, profile: &ObjectPath<'_>) -> Result<(), Error> {
+        let connection = self.proxy(profile, CONNECTION_IFACE)?;
+        let _: () = connection.call("Delete", &())?;
+        Ok(())
     }
 
     fn progress(&mut self, active: &ObjectPath<'_>) -> Result<Progress, Error> {

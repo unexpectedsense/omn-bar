@@ -19,7 +19,7 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 use zbus::MatchRule;
 
 use crate::network::backend::{self, Backend, Progress, Tracked};
-use crate::network::{Attempt, Bandwidth, Kind, Network, Outcome, PanelData, Path, Snapshot, nm};
+use crate::network::{Attempt, Bandwidth, Kind, Known, Network, Outcome, PanelData, Path, Snapshot, nm};
 
 /// How often the interface counters are sampled while someone is looking.
 const SAMPLE: Duration = Duration::from_secs(3);
@@ -44,6 +44,10 @@ pub enum Command {
     Connect {
         target: Network,
         secret: Option<String>,
+    },
+    ConnectSaved(Known),
+    Forget {
+        profile: Path,
     },
     Disconnect {
         active: Path,
@@ -623,6 +627,15 @@ impl Provider {
                 self.refresh();
             }
             Command::Connect { target, secret } => self.connect(target, secret),
+            Command::ConnectSaved(target) => self.connect_saved(target),
+            Command::Forget { profile } => {
+                if let Some(backend) = self.backend.as_mut() {
+                    if let Err(err) = backend.forget(&profile) {
+                        self.warn(err);
+                    }
+                }
+                self.refresh();
+            }
         }
     }
 
@@ -634,6 +647,19 @@ impl Provider {
         let result = backend.connect(&target, secret.as_deref());
         // The secret has done its work; nothing below keeps it.
         drop(secret);
+        self.started(result, &target.ssid, typed);
+    }
+
+    fn connect_saved(&mut self, target: Known) {
+        let Some(backend) = self.backend.as_mut() else {
+            return;
+        };
+        let result = backend.connect_saved(&target);
+        self.started(result, &target.ssid, false);
+    }
+
+    /// Follows an attempt that just started, or reports that it never reached the bus.
+    fn started(&mut self, result: Result<Attempt, backend::Error>, ssid: &str, typed: bool) {
         match result {
             Ok(attempt) => {
                 self.in_flight = Some(InFlight {
@@ -652,17 +678,17 @@ impl Provider {
             }
             Err(err) => {
                 self.warn(err);
-                self.fail_before_connect(&target, typed);
+                self.fail_before_connect(ssid, typed);
             }
         }
     }
 
     /// Publishes a failure for an attempt that never reached the bus.
-    fn fail_before_connect(&mut self, target: &Network, typed: bool) {
+    fn fail_before_connect(&mut self, ssid: &str, typed: bool) {
         let seq = self.outcome_seq + 1;
         let Some(outcome) = outcome_for(
             seq,
-            target.ssid.clone(),
+            ssid.to_owned(),
             Progress::Failed { no_secrets: false },
             typed,
         ) else {
@@ -1054,6 +1080,14 @@ mod tests {
 
         fn connect(&mut self, _: &Network, _: Option<&str>) -> Result<Attempt, backend::Error> {
             Err(backend::Error("unused".to_owned()))
+        }
+
+        fn connect_saved(&mut self, _: &Known) -> Result<Attempt, backend::Error> {
+            Err(backend::Error("unused".to_owned()))
+        }
+
+        fn forget(&mut self, _: &ObjectPath<'_>) -> Result<(), backend::Error> {
+            Ok(())
         }
 
         fn progress(&mut self, _: &ObjectPath<'_>) -> Result<Progress, backend::Error> {

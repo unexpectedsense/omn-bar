@@ -214,6 +214,7 @@ pub enum Progress {
 
 pub struct PanelData {
     pub networks: Vec<Network>,       // deduped and ordered by the pure helpers
+    pub known: Vec<Known>,            // every saved Wi-Fi profile
     pub current: Option<Current>,
     pub scanning: bool,
     pub unavailable: bool,
@@ -223,6 +224,12 @@ pub struct PanelData {
     pub attempt: Option<Attempt>,
     /// One attempt's result, delivered once; `seq` lets a panel ignore an old outcome.
     pub outcome: Option<Outcome>,
+}
+
+pub struct Known {
+    pub ssid: String,
+    pub profile: ObjectPath,
+    pub secured: bool,                // the profile has a security section
 }
 
 pub struct Outcome {
@@ -281,7 +288,9 @@ pub struct Current {
 - SSID: raw `ay` decoded with lossy UTF-8; empty SSIDs are hidden.
 - Secured: `Flags & 1` or non-zero `WpaFlags`/`RsnFlags`.
 - Known: a connection in Settings with `802-11-wireless.ssid` equal to the network's SSID; the
-  profile path travels with the `Network` row.
+  profile path travels with the `Network` row. Profiles with no matching AP are still returned in
+  `known`, so the panel can list them dimmed.
+- Forget: `Delete` on the matching `Settings.Connection` object; the panel confirms in place.
 - Connectivity `limited` or `portal` draws the warning.
 - `scanning` starts when `RequestScan` is sent and clears when the device's `LastScan` changes;
   a one-shot 3 s fallback clears it if no `LastScan` update arrives. Reduced motion replaces the
@@ -354,8 +363,11 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
 │  ◕  AGUIBAL-5.8Ghz        ✓  │   current network, fan, Disconnect
 │  Configuración de red…        │   advanced command, right after the current row
 │  ───────────────────────────  │
-│  ◕  HOME-2.4                  │   known networks first, then by signal
-│  ◔  Cafe                      │
+│  Redes conocidas              │   saved profiles, current excluded
+│  ◕  Casa              🔒 Olvidar │   in range: fan, lock, forget
+│     Oficina           🔒 Olvidar │   out of range: dim text, no fan
+│  Redes disponibles            │   scan minus current and known
+│  ◔  Cafe-Guest           🔒   │
 │  ◔  [ password field ] [Conn] │   expanded secured row
 │  ◔  Hotel            error…   │   brief failure + retry
 └───────────────────────────────┘
@@ -376,17 +388,26 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
   `GetAllAccessPoints`, updated by `AccessPointAdded`/`Removed` until close. A subtle looping
   shimmer sits in the header while scanning; reduced motion shows a static dim label. The list
   is the only scrollable region: when the card reaches its height cap, the rows scroll under the
-  fixed header, current row and footer instead of being clipped.
+  fixed header, current row and footer instead of being clipped. It is split into two sections:
+  `Redes conocidas` lists the saved Wi-Fi profiles minus the current SSID, and `Redes
+  disponibles` lists the scan minus the current SSID and every known SSID, so a network appears
+  in one section only. A section with no rows is hidden; the empty-list message remains only
+  when both are empty.
 - Rows: fan, SSID, drawn lock when secured; hover uses Rune's hover style only (no own hover
-  state). Selected/known rows may use `heading`.
-- Ordering: known profiles first, then descending bars, then descending raw strength, then
-  case-insensitive SSID. Dedup by SSID keeps the strongest AP and its path. Empty SSIDs are
-  dropped.
+  state). Saved rows add an `Olvidar` text action: the first press arms `¿Olvidar?`, the second
+  deletes the profile, and connecting, opening or closing cancels it. A saved profile with no AP
+  in range keeps the icon slot empty and uses `variant` ink; its lock comes from the profile.
+- Ordering: saved profiles with an AP in range first, by descending bars then raw strength, then
+  the out-of-range profiles by case-insensitive SSID; available networks by descending bars,
+  then raw strength, then case-insensitive SSID. Dedup by SSID keeps the strongest AP and its
+  path. Empty SSIDs are dropped.
 - Connect:
   - Known SSID: `ActivateConnection(profile, device, ap)`.
+  - Saved profile with no AP in range: `ActivateConnection(profile, device, "/")`.
   - Known SSID whose activation fails with `NO_SECRETS`: the row expands for a password and
     starts a transient profile from the same SSID (see below); the saved profile is left
-    untouched.
+    untouched. The field opens only when an AP is in range; an out-of-range saved profile shows
+    the error under its dim row instead.
   - New open SSID: `AddAndActivateConnection2(settings, device, ap, {"persist": "volatile"})`
     with `802-11-wireless` (`ssid`, `mode: infrastructure`) and no security section.
   - New secured SSID: the row expands with a `text_input(...).secure()` field and a `Conectar`
@@ -402,6 +423,9 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
     secret, any failure re-expands the field with `No se pudo conectar; revisa la contraseña`.
     A known-profile failure without a typed secret shows `No se pudo conectar` and leaves the
     row retryable. `StateReason == NO_SECRETS` on a known profile expands the field instead.
+- Forget: `Settings.Connection.Delete` on the profile's settings object. The `Olvidar` action is
+  confirmed in place (first press arms `¿Olvidar?`, second deletes); the confirmation is panel
+  state, never a dialog.
 - Password lifetime: typed only in the expanded row's `TextEdit`; moved into the command and
   dropped when the attempt ends. It is never written to the panel state after the command is
   built, never logged, and never in a snapshot.
@@ -462,8 +486,13 @@ Pure, no bus:
 - `dedupe_networks`: empty hidden, duplicate SSID keeps the strongest and its AP path.
 - `sort_networks`: known first, then bars, then raw strength, then case-insensitive SSID;
   stable.
+- `sections`: current excluded; known in range before out of range; available by signal; no SSID
+  in both sections.
+- `forget_press`: first press arms the confirmation, second sends `Forget`; a vanished profile
+  clears the confirmation.
 - `settings_for`: open vs WPA-PSK map keys and values; psk only in the secured case; SSID bytes;
   `persist` is `volatile` for every added profile.
+- `profile_is_secured`: true only when the settings carry the security section.
 - `Snapshot::repaints`: raw signal changes within the same bars do not repaint; SSID, status,
   connectivity, bars and `attempt` do; bandwidth never does.
 - `network::config`: first-run file parses, partial defaults, malformed keeps last, empty command

@@ -204,6 +204,14 @@ pub struct Network {
     pub profile: Option<Path>,
 }
 
+/// A saved Wi-Fi profile, whether or not an access point is in range.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Known {
+    pub ssid: String,
+    pub profile: Path,
+    pub secured: bool,
+}
+
 /// The network the device is actually on.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Current {
@@ -229,6 +237,7 @@ pub struct Outcome {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelData {
     pub networks: Vec<Network>,
+    pub known: Vec<Known>,
     pub current: Option<Current>,
     pub scanning: bool,
     pub unavailable: bool,
@@ -241,6 +250,7 @@ impl Default for PanelData {
     fn default() -> PanelData {
         PanelData {
             networks: Vec::new(),
+            known: Vec::new(),
             current: None,
             scanning: false,
             unavailable: false,
