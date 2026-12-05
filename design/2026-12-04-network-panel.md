@@ -364,8 +364,8 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
 
 - Width 320 pt, height fitted to content (min about 220, capped at 560 pt or whatever the display
   leaves below the bar, whichever is shorter). Rounded card
-  in the bar's tint with the same glass material, hairline border and 12 pt radius. Padding 12,
-  row height 34, section gaps 6.
+  in the bar's tint with the same glass material, hairline border and 6 pt radius. Padding 12,
+  listed row height 24 (the current row is 30), section gaps 6.
 - Header: `Wi-Fi` in `heading` and a drawn toggle; the toggle uses `accent` when on and
   `variant` when off, and disables itself when unavailable.
 - Current row: fan (same component), SSID in `base`, a drawn check in `accent`, and a
@@ -410,9 +410,10 @@ interest is an `AtomicUsize` of open panels, so sampling stops only when the las
   arrows work immediately; focus is released when it hides.
 - Dismissal: Escape, a press outside (outside-press catcher with holes for the card and the
   trigger), or a second press on the indicator.
-- Placement: `OverlayPlacement::Rect` at `y = SURFACE + 6`, `x` centred on the indicator and
-  clamped to the display, on the clicked display's output, `WaylandLayer::Overlay`,
-  `ExclusiveZone::Ignore`, `ContentSizing::FitHeight`, `KeyPolicy::OnDemand`.
+- Placement: `OverlayPlacement::Rect` at `y = SURFACE + 6`, with the card's right edge under the
+  fan's right edge and clamped to the display, on the clicked display's output,
+  `WaylandLayer::Overlay`, `ExclusiveZone::Ignore`, `ContentSizing::FitHeight`,
+  `KeyPolicy::OnDemand`.
 
 ## Config
 

@@ -188,10 +188,11 @@ impl State {
     }
 }
 
-/// Where the card opens: centred under the bar module and clamped inside the display.
+/// Where the card opens: its right edge under the fan's, clamped inside the display.
 pub fn placement(trigger: [f32; 4], display_width: f32) -> OverlayPlacement {
     let max_x = (display_width - PANEL_W - 8.0).max(8.0);
-    let x = (trigger[0] + trigger[2] / 2.0 - PANEL_W / 2.0).clamp(8.0, max_x);
+    let icon_right = trigger[0] + trigger[2] - crate::network::ICON_RIGHT_INSET;
+    let x = (icon_right - PANEL_W).clamp(8.0, max_x);
     let y = trigger[1] + trigger[3] + PANEL_GAP;
     OverlayPlacement::Rect {
         x,
@@ -342,7 +343,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .on_layout(|state: &mut State, rect| state.card_layout(rect))
         .fill(state.palette.tint(dark, blur))
         .system_material(SystemMaterial::Glass)
-        .radius(12.0)
+        .radius(6.0)
         .border(1.0, colors.divider);
 
     card = card.child(header(state, &colors, &t, cx.is_reduced_motion()));
@@ -479,7 +480,7 @@ fn list(
     let mut list = col()
         .key("network-list")
         .w_full()
-        .gap(2.0)
+        .gap(1.0)
         .focus_group();
     // The current network already has its row above; listing it again would show it twice.
     let current = state
@@ -542,7 +543,7 @@ fn network_row(
 
     let row = row()
         .key(format!("network-{}", network.ap.as_str()))
-        .h(34.0)
+        .h(24.0)
         .px(6.0)
         .gap(8.0)
         .radius(8.0)
@@ -898,20 +899,29 @@ mod tests {
     }
 
     #[test]
-    fn placement_centres_under_the_trigger_and_clamps_to_the_display() {
-        let left = placement([10.0, 0.0, 20.0, 33.0], 1280.0);
-        let OverlayPlacement::Rect { x, y, width, .. } = left else {
+    fn placement_aligns_the_card_right_with_the_fan_and_clamps_to_the_display() {
+        let trigger = [900.0, 0.0, 24.0, 33.0];
+        let placed = placement(trigger, 1280.0);
+        let OverlayPlacement::Rect { x, y, width, .. } = placed else {
             panic!("a rect")
         };
         assert_eq!(width, PANEL_W);
-        assert!(x >= 8.0);
         assert_eq!(y, 39.0);
+        let right = trigger[0] + trigger[2] - crate::network::ICON_RIGHT_INSET;
+        assert!((x + PANEL_W - right).abs() < 0.01);
+
+        let left = placement([10.0, 0.0, 20.0, 33.0], 1280.0);
+        let OverlayPlacement::Rect { x, .. } = left else {
+            panic!("a rect")
+        };
+        assert_eq!(x, 8.0);
 
         let right = placement([1260.0, 0.0, 20.0, 33.0], 1280.0);
         let OverlayPlacement::Rect { x, .. } = right else {
             panic!("a rect")
         };
         assert!(x + PANEL_W <= 1272.0);
+        assert!(x >= 8.0);
     }
 
     #[test]
