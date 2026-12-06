@@ -88,10 +88,10 @@ use std::time::{Duration, UNIX_EPOCH};
 use rune::time::LocalTime;
 use rune::tok::{self, type_};
 use rune::{
-    Align, AnyWindowSpec, App, AppSpec, Color, ContentSizing, Cx, Display, DisplayTarget, El,
-    ExclusiveZone, Family, HelpLook, KeyPolicy, Live, OverlayHandle, OverlayInput, OverlayOptions,
-    OverlaySpec, RunOptions, ScreenEdge, SystemMaterial, TextStyle, Tx, Waker, WaylandLayer,
-    WindowBackdrop, WindowSpec, col, el, oklcha, row, text,
+    Align, AnyWindowSpec, App, AppSpec, Color, ContentSizing, Cursor, Cx, Display, DisplayTarget,
+    El, ExclusiveZone, Family, HelpLook, KeyPolicy, Live, OverlayHandle, OverlayInput,
+    OverlayOptions, OverlaySpec, RunOptions, ScreenEdge, SystemMaterial, TextStyle, Tx, Waker,
+    WaylandLayer, WindowBackdrop, WindowSpec, col, el, oklcha, row, text,
 };
 
 mod apps;
@@ -105,6 +105,7 @@ mod motion;
 mod network;
 mod niri;
 mod palette;
+mod toggle;
 
 /// Bar height in points, a touch taller than waybar's own bar; the glass is exactly this tall,
 /// flush with the display edge.
@@ -127,6 +128,14 @@ const ICON: TextStyle =
 /// smaller to match their weight, while Walker's mark carries less ink and can run a touch larger.
 const ICON_FIRST: TextStyle = TextStyle { size: 12.0, ..ICON };
 const ICON_WALKER: TextStyle = TextStyle { size: 16.0, ..ICON };
+/// The control centre's icon: two toggles, off over on, like the reference glyph. The pair is
+/// static, stands as tall as the Wi-Fi fan (13.4 pt) and is a touch narrower than a strict
+/// proportional shrink, so the pills read slightly flatter.
+const CONTROL_W: f32 = 16.5;
+const CONTROL_H: f32 = 6.03;
+const CONTROL_STACK_GAP: f32 = 1.34;
+/// The room between the control icon and the clock: the right row's own 8 pt gap plus 2.
+const CONTROL_GAP: f32 = 2.0;
 /// The bar's horizontal inset, shared by the first icon and the clock so both edges line up.
 const EDGE_X: f32 = 12.0;
 /// Workspaces are waybar's thin rounded lines: one per workspace, next to each other, narrow
@@ -351,6 +360,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         right = right.child(item_cluster(&s.items.right, s.hovered, &colors, &t));
     }
     let right = right
+        .child(control_button(&colors, &t, dark).mr(CONTROL_GAP))
         .child(text(s.clock.time.clone()).font(CLOCK).color(colors.base))
         .child(el().w(1.0).h(13.0).fill(colors.divider))
         .child(
@@ -424,6 +434,29 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 )
                 .child(group)
                 .child(el().key("edge").w_full().h(1.0).fill(hairline)),
+        )
+}
+
+/// The control centre's button: the reference icon as two static toggles, off over on. The
+/// popup's switch is the next step, so pressing it does nothing yet.
+fn control_button(colors: &palette::Colors, t: &tok::Theme, dark: bool) -> El {
+    let switches = toggle::toggle_colors(dark, colors.accent);
+    row()
+        .h(24.0)
+        .px(5.0)
+        .center()
+        .radius(6.0)
+        .hover(t.hover)
+        .hit()
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label("Centro de control")
+        .help("Centro de control")
+        .child(
+            col()
+                .gap(CONTROL_STACK_GAP)
+                .child(toggle::icon(false, &switches, CONTROL_W, CONTROL_H))
+                .child(toggle::icon(true, &switches, CONTROL_W, CONTROL_H)),
         )
 }
 
@@ -792,6 +825,21 @@ fn main() {
         // The panel is an overlay in the live bar; headless runs host a plain window for its
         // snapshots, with the same view the overlay uses.
         if rune::is_headless() {
+            windows.push(
+                WindowSpec::new(
+                    "omn-bar-toggle",
+                    AppSpec {
+                        scenes: TOGGLE_SCENES,
+                        ..AppSpec::new(
+                            "omn-bar-toggle",
+                            (120.0, 80.0),
+                            toggle_preview_init,
+                            toggle_preview,
+                        )
+                    },
+                )
+                .into(),
+            );
             windows.push(
                 WindowSpec::new(
                     "omn-bar-panel",
@@ -1418,6 +1466,60 @@ fn scene_panel_details_custom(state: &mut network::panel::State) {
     state.dns_editing = true;
     state.dns_custom = rune::TextEdit::new("1.1.1.1, 1.0.0.1");
 }
+
+/// The toggle's headless preview, one state per scene; `--window omn-bar-toggle` renders it.
+#[derive(Clone, Copy, Default)]
+struct TogglePreview {
+    on: bool,
+    dark: bool,
+}
+
+fn toggle_preview_init() -> TogglePreview {
+    TogglePreview::default()
+}
+
+fn toggle_preview(state: &TogglePreview, _cx: &mut Cx<TogglePreview>) -> El {
+    // The default dark accent is the bar's own #4392f7; reuse it in both modes so the on ramp
+    // stays the same token pair, as the theme defines it.
+    let accent = tok::accent(0, true);
+    let colors = toggle::toggle_colors(state.dark, accent);
+    let backdrop = if state.dark { "#0b1620" } else { "#f2f2f4" };
+    col()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .fill(rune::color::hex(backdrop).unwrap())
+        .child(toggle::view(state.on, &colors))
+}
+
+fn scene_toggle_dark_off(state: &mut TogglePreview) {
+    state.on = false;
+    state.dark = true;
+}
+
+fn scene_toggle_dark_on(state: &mut TogglePreview) {
+    state.on = true;
+    state.dark = true;
+}
+
+fn scene_toggle_light_off(state: &mut TogglePreview) {
+    state.on = false;
+    state.dark = false;
+}
+
+fn scene_toggle_light_on(state: &mut TogglePreview) {
+    state.on = true;
+    state.dark = false;
+}
+
+/// The toggle's headless scenes; `--window omn-bar-toggle --scene toggle-*` renders one.
+const TOGGLE_SCENES: &[(&str, fn(&mut TogglePreview))] = &[
+    ("toggle-dark-off", scene_toggle_dark_off),
+    ("toggle-dark-on", scene_toggle_dark_on),
+    ("toggle-light-off", scene_toggle_light_off),
+    ("toggle-light-on", scene_toggle_light_on),
+];
 
 /// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.
 const PANEL_SCENES: &[(&str, fn(&mut network::panel::State))] = &[
