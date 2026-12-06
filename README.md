@@ -141,15 +141,6 @@ for s in list secret connecting error scanning details details-portal details-cu
 done
 ```
 
-The control centre card opens from the switch icon left of the date. Its snapshots regenerate with:
-
-```sh
-for s in off on; do
-  cargo run -- --window omn-bar-controls --scene "controls-$s" \
-    --snap "snapshots/controls-dark-$s.png" --size 220x140 --scale 2 --theme dark --at 1.0
-done
-```
-
 Limitations: there is no secret agent, so a new protected network is typed in the panel; the
 resulting profile is saved to disk and joins `Known networks`, where it can be reconnected or
 forgotten. An open network is used only for the session and is not saved. NetworkManager writes
@@ -182,6 +173,19 @@ A niri binding:
 
 ```kdl
 Mod+Shift+ArrowUp { spawn "omn-bar" "toggle"; }
+```
+
+## Control centre
+
+The switch icon left of the date opens a small card. For now it holds a `Look & feel` toggle
+that flips locally and drives no setting; it keeps its state while the bar runs. Escape, a
+primary press outside the card, or the icon again closes it. Its snapshots regenerate with:
+
+```sh
+for s in off on; do
+  cargo run -- --window omn-bar-controls --scene "controls-$s" \
+    --snap "snapshots/controls-dark-$s.png" --size 220x140 --scale 2 --theme dark --at 1.0
+done
 ```
 
 ## Configuration
