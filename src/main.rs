@@ -117,8 +117,9 @@ const TIP_ROOM: f32 = 76.0;
 /// The overlay surface: the bar plus the tooltip tail.
 const WINDOW_H: f32 = SURFACE + TIP_ROOM;
 
-const CLOCK: TextStyle =
-    TextStyle::new(12.5, 600.0).family(Family::Named("Inter")).features("'tnum' 1");
+const CLOCK: TextStyle = TextStyle::new(12.5, 600.0)
+    .family(Family::Named("Inter"))
+    .features("'tnum' 1");
 /// The launcher's glyph (U+F108, a desktop) comes from a Nerd Font: name the families that carry
 /// it, or Rune draws its missing-glyph box with the code point. The list is tried in order and
 /// falls back to the sans slot when none is installed.
@@ -235,7 +236,8 @@ fn init() -> Bar {
 impl Bar {
     /// Shows this display's panel under the module, or hides it if it is already open.
     fn toggle_panel(&mut self) {
-        let (Some(panel), rect, width) = (self.network_panel.clone(), self.network_rect, self.width)
+        let (Some(panel), rect, width) =
+            (self.network_panel.clone(), self.network_rect, self.width)
         else {
             return;
         };
@@ -361,7 +363,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     }
     let right = right
         .child(control_button(&colors, &t, dark).mr(CONTROL_GAP))
-        .child(text(s.clock.time.clone()).font(CLOCK).color(colors.base))
+        // .child(text(s.clock.time.clone()).font(CLOCK).color(colors.base))
         .child(el().w(1.0).h(13.0).fill(colors.divider))
         .child(
             text(s.clock.date.clone())
@@ -369,14 +371,8 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 .color(colors.variant),
         )
         .child(el().w(1.0).h(13.0).fill(colors.divider));
-    let right = right
-        .child(
-            network::view(
-                &s.network.snapshot,
-                &colors,
-                cx.is_reduced_motion(),
-                &t,
-            )
+    let right = right.child(
+        network::view(&s.network.snapshot, &colors, cx.is_reduced_motion(), &t)
             .on_layout(|s: &mut Bar, rect| s.network_rect = rect)
             .on_press(|s: &mut Bar| s.toggle_panel())
             .on_hover_change(|s: &mut Bar, inside, _| {
@@ -391,7 +387,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                         .command(network::provider::Command::Interest);
                 }
             }),
-        );
+    );
     // Future right-block modules go before the battery, so the battery stays flush with the
     // right edge. A machine with no battery draws no module at all.
     let right = match s.battery.reading {
@@ -659,10 +655,8 @@ fn main() {
             let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
             let height = (display.size.1 as f32 / display.scale.max(0.1) as f32).max(64.0);
             // Never ask for a card taller than what is left below the bar on this display.
-            let panel_max = network::panel::MAX_H.min(
-                (height - SURFACE - network::panel::PANEL_GAP)
-                    .max(network::panel::MIN_H),
-            );
+            let panel_max = network::panel::MAX_H
+                .min((height - SURFACE - network::panel::PANEL_GAP).max(network::panel::MIN_H));
             let mut panel_state = network::panel::State::for_display(
                 palette,
                 network_config.clone(),
@@ -944,10 +938,7 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>, panels: Vec<OverlayHandle<network
 }
 
 /// Repaints every bar with the palette file's colours, or the theme's when the file is gone.
-fn reload_colours(
-    bars: &[OverlayHandle<Bar>],
-    panels: &[OverlayHandle<network::panel::State>],
-) {
+fn reload_colours(bars: &[OverlayHandle<Bar>], panels: &[OverlayHandle<network::panel::State>]) {
     match palette::read() {
         Ok((next, warnings)) => {
             for warning in warnings {
@@ -1257,10 +1248,8 @@ fn scene_network_0(s: &mut Bar) {
 fn scene_network_connecting(s: &mut Bar) {
     s.network.snapshot.kind = network_wifi(2, network::Connectivity::Full);
     s.network.snapshot.attempt = Some(network::Attempt {
-        active: network::Path::try_from(
-            "/org/freedesktop/NetworkManager/ActiveConnection/1",
-        )
-        .expect("a valid object path"),
+        active: network::Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/1")
+            .expect("a valid object path"),
         ssid: Some("AGUIBAL-5.8Ghz".to_owned()),
         mhz: Some(5180),
         bars: Some(2),
@@ -1289,10 +1278,8 @@ fn scene_network_unavailable(s: &mut Bar) {
 
 /// A demo access point path for the headless panel scenes.
 fn ap(n: u8) -> network::Path {
-    network::Path::try_from(
-        format!("/org/freedesktop/NetworkManager/AccessPoint/{n}").as_str(),
-    )
-    .expect("a literal object path")
+    network::Path::try_from(format!("/org/freedesktop/NetworkManager/AccessPoint/{n}").as_str())
+        .expect("a literal object path")
 }
 
 /// What the headless panel draws before a scene changes it: the connected network and three
@@ -1305,10 +1292,10 @@ fn panel_demo() -> network::PanelData {
         bars: 2,
         mhz: 5260,
         secured: true,
-        profile: Some(network::Path::try_from(
-            "/org/freedesktop/NetworkManager/Settings/2",
-        )
-        .expect("a literal object path")),
+        profile: Some(
+            network::Path::try_from("/org/freedesktop/NetworkManager/Settings/2")
+                .expect("a literal object path"),
+        ),
     };
     network::PanelData {
         networks: vec![
@@ -1347,26 +1334,20 @@ fn panel_demo() -> network::PanelData {
         known: vec![
             network::Known {
                 ssid: current.ssid.clone(),
-                profile: network::Path::try_from(
-                    "/org/freedesktop/NetworkManager/Settings/2",
-                )
-                .expect("a literal object path"),
+                profile: network::Path::try_from("/org/freedesktop/NetworkManager/Settings/2")
+                    .expect("a literal object path"),
                 secured: true,
             },
             network::Known {
                 ssid: "Casa".to_owned(),
-                profile: network::Path::try_from(
-                    "/org/freedesktop/NetworkManager/Settings/3",
-                )
-                .expect("a literal object path"),
+                profile: network::Path::try_from("/org/freedesktop/NetworkManager/Settings/3")
+                    .expect("a literal object path"),
                 secured: true,
             },
             network::Known {
                 ssid: "Oficina".to_owned(),
-                profile: network::Path::try_from(
-                    "/org/freedesktop/NetworkManager/Settings/4",
-                )
-                .expect("a literal object path"),
+                profile: network::Path::try_from("/org/freedesktop/NetworkManager/Settings/4")
+                    .expect("a literal object path"),
                 secured: true,
             },
         ],
@@ -1375,10 +1356,8 @@ fn panel_demo() -> network::PanelData {
             mhz: current.mhz,
             bars: current.bars,
             secured: current.secured,
-            active: network::Path::try_from(
-                "/org/freedesktop/NetworkManager/ActiveConnection/2",
-            )
-            .expect("a literal object path"),
+            active: network::Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/2")
+                .expect("a literal object path"),
             device: network::Path::try_from("/org/freedesktop/NetworkManager/Devices/3")
                 .expect("a literal object path"),
         }),
@@ -1422,10 +1401,8 @@ fn scene_panel_secret(state: &mut network::panel::State) {
 fn scene_panel_connecting(state: &mut network::panel::State) {
     state.data = panel_demo();
     state.data.attempt = Some(network::Attempt {
-        active: network::Path::try_from(
-            "/org/freedesktop/NetworkManager/ActiveConnection/9",
-        )
-        .expect("a literal object path"),
+        active: network::Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/9")
+            .expect("a literal object path"),
         ssid: Some("Cafe-Guest".to_owned()),
         mhz: Some(5180),
         bars: Some(2),
