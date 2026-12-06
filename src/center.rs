@@ -4,8 +4,8 @@
 //! size up in the primary one), and the pill stacks a heavy time beside the app's name, split by
 //! the seam the title half's left border draws. The halves only meet at that seam, never with a
 //! gap, and each carries its own fill and ring so the two can read with different weight.
-//! Everything here is set in the face waybar uses for its own bar (`FAMILY`), so the group reads
-//! as part of the same desktop.
+//! Everything here is set in Inter (`FAMILY`), the bar's one text face, so the group reads as
+//! part of the same bar. Icons keep their glyph faces through the fallback chain.
 
 use rune::text::advance;
 use rune::{El, Family, Image, SurfaceFit, TextStyle, el, row, text};
@@ -13,9 +13,8 @@ use rune::{El, Family, Image, SurfaceFit, TextStyle, el, row, text};
 use crate::apps;
 use crate::palette;
 
-/// Waybar's own face (`font-family` in its stylesheet), so the centre group sits in the same
-/// family as the bar above it instead of the theme's sans.
-const FAMILY: Family = Family::Named("CaskaydiaMono Nerd Font Propo");
+/// The bar's one text face: Inter.
+const FAMILY: Family = Family::Named("Inter");
 
 /// `Tuesday`: the smallest text in the group.
 const WEEKDAY: TextStyle = TextStyle::new(9.2, 500.0).family(FAMILY);
@@ -32,7 +31,7 @@ const TIME: TextStyle = TextStyle::new(18.3, 600.0)
 /// `apps.jsonc` can ask for the italic face, and [`group`] then draws the name with it.
 const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY);
 /// The empty workspace's greeting: Inter at a size up, black and upright, so it reads as a
-/// message rather than as an app name, which is the bar's mono face.
+/// message rather than as an app name.
 const HELLO: TextStyle = TextStyle::new(16.0, 900.0).family(Family::Named("Inter"));
 
 /// The pill's height, and the room each half keeps from its edge.

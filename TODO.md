@@ -50,6 +50,13 @@ Done:
   hang it off, and the open question is whether the extra surface is the bar's own or a second
   overlay.
 
+## Later: configurable font
+
+- **One font setting for the whole bar.** Every text now uses Inter, and icon glyphs use
+  their Nerd Font fallbacks. A future setting should let `colors.jsonc` or a new
+  `fonts.jsonc` choose the family and weight for the bar, the panel, popups, tooltips and
+  rich widgets, with the glyph faces staying fallback-only.
+
 ## Later: releases
 
 - **Source builds and executable releases for other distributions.** The Nix package stays the

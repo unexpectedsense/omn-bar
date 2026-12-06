@@ -28,23 +28,28 @@ pub const PANEL_GAP: f32 = 6.0;
 const HEADING: TextStyle = TextStyle::new(13.0, 900.0).family(Family::Named("Inter"));
 /// The section labels: light and a step under body size, so they separate rather than compete.
 const SECTION: TextStyle = TextStyle::new(10.5, 300.0).family(Family::Named("Inter"));
+/// The small row action (`olvidar`): one step under the network name so it never competes.
+const ACTION: TextStyle = TextStyle::new(10.5, 400.0).family(Family::Named("Inter"));
 const CHECK: [[f32; 2]; 3] = [[0.6, 3.8], [2.9, 6.1], [7.2, 1.2]];
 
-/// The details view's title: mono, unlike the main list's Inter.
-const DETAILS_TITLE: TextStyle = TextStyle::new(14.0, 700.0).mono();
+/// The details view's title: the bar's one text face, Inter.
+const DETAILS_TITLE: TextStyle = TextStyle::new(14.0, 700.0).family(Family::Named("Inter"));
 /// The state line under the SSID: small, spaced out, uppercase in the copy.
-const DETAILS_STATUS: TextStyle = TextStyle::new(10.0, 500.0).mono().tracking(1.0);
-/// The grid's labels and values: mono, one step under the status.
-const DETAILS_LABEL: TextStyle = TextStyle::new(10.0, 400.0).mono();
-const DETAILS_VALUE: TextStyle = TextStyle::new(10.0, 500.0).mono();
+const DETAILS_STATUS: TextStyle =
+    TextStyle::new(10.0, 500.0).family(Family::Named("Inter")).tracking(1.0);
+/// The grid's labels and values: Inter, one step under the status.
+const DETAILS_LABEL: TextStyle = TextStyle::new(10.0, 400.0).family(Family::Named("Inter"));
+const DETAILS_VALUE: TextStyle = TextStyle::new(10.0, 500.0).family(Family::Named("Inter"));
 /// The DNS section title.
-const DETAILS_SECTION: TextStyle = TextStyle::new(10.0, 500.0).mono().tracking(1.0);
+const DETAILS_SECTION: TextStyle =
+    TextStyle::new(10.0, 500.0).family(Family::Named("Inter")).tracking(1.0);
 /// The four DNS presets; the slight negative tracking lets "Personalizado" fit its quarter.
-const DETAILS_DNS: TextStyle = TextStyle::new(8.0, 500.0).mono().tracking(-0.3);
+const DETAILS_DNS: TextStyle =
+    TextStyle::new(8.0, 500.0).family(Family::Named("Inter")).tracking(-0.3);
 /// The portal note and the VPN demo note.
-const DETAILS_NOTE: TextStyle = TextStyle::new(9.0, 400.0).mono();
+const DETAILS_NOTE: TextStyle = TextStyle::new(9.0, 400.0).family(Family::Named("Inter"));
 /// The portal button's label.
-const DETAILS_BUTTON: TextStyle = TextStyle::new(10.0, 500.0).mono();
+const DETAILS_BUTTON: TextStyle = TextStyle::new(10.0, 500.0).family(Family::Named("Inter"));
 /// The SSID shown when no network is connected in a headless or demo scene.
 const DEMO_SSID: &str = "AGUIBAL-5.8Ghz";
 
@@ -772,7 +777,7 @@ fn dns_button(
         .align(Align::Center)
         .align_y(Align::Center)
         .grow(1.0)
-        .radius(6.0)
+        .radius(4.0)
         .hit()
         .role("button")
         .label(label)
@@ -1191,8 +1196,8 @@ fn forget_button(
 ) -> El {
     let confirming = state.confirm_forget.as_ref() == Some(&saved.profile);
     let target = saved.clone();
-    text(if confirming { "¿Olvidar?" } else { "Olvidar" })
-        .font(type_::LABEL)
+    text(if confirming { "¿olvidar?" } else { "olvidar" })
+        .font(ACTION)
         .color(if confirming {
             colors.accent
         } else {

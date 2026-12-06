@@ -33,7 +33,8 @@ look before wiring NetworkManager.
 
 - Rust and rune only; no new dependencies and no `nmcli`.
 - Reuse the palette, theme, styles, icons, radii and helpers the panel already has.
-- Monospaced type only in the details view; the main view keeps Inter.
+- Inter everywhere, in the details view and the rest of the bar; icon glyphs keep their Nerd
+  Font fallback faces.
 - The main view's toggle, current row and known/available lists do not change.
 - No `cargo fmt`; docs, comments and commits in English; no absolute home paths.
 
@@ -58,9 +59,10 @@ look before wiring NetworkManager.
 - The footer is always rendered now: it is navigation, not an external command. The
   `advanced_command` config and `panel::launch` stay in the code behind a targeted
   `#[allow(dead_code)]`, ready for a later "Avanzado…" link.
-- The details view uses `Family::Mono` (via `TextStyle::mono`) for the title, status,
-  labels, values, section title and note. The DNS buttons use 8 pt mono with slight
-  negative tracking so "Personalizado" fits its quarter of the 246 pt content width.
+- The details view uses Inter for the title, status, labels, values, section title and
+  note. The DNS buttons use 8 pt Inter with slight negative tracking so "Personalizado"
+  fits its quarter of the 246 pt content width. The whole bar now uses Inter; a future
+  setting will make the face configurable for the bar, its popups and tooltips.
 - The SSID comes from `data.current`; with no current network it falls back to
   `DEMO_SSID` ("AGUIBAL-5.8Ghz"). Everything else is fixed.
 - Static values: Señal `-52 dBm`, Frecuencia `5 GHz`, IP `192.168.1.34`, Gateway
