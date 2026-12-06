@@ -98,6 +98,7 @@ mod apps;
 mod battery;
 mod center;
 mod control;
+mod control_center;
 mod items;
 mod items_json;
 mod jsonc;

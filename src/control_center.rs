@@ -1,0 +1,273 @@
+//! The control centre popup: its state, lifecycle and (later) view.
+//!
+//! One per display. The bar hands it the button's rect and shows the card below it; the card is
+//! an overlay of its own so the Wi-Fi panel and this one never share state.
+
+use rune::{Key, KeyEvent, OutsideArea, OverlayHandle, OverlayPlacement, PointerButton, Tx};
+
+use crate::network::panel;
+use crate::palette;
+
+/// The card's width and its height bounds, and the gap under the bar button.
+pub const PANEL_W: f32 = 220.0;
+pub const MIN_H: f32 = 110.0;
+pub const MAX_H: f32 = 320.0;
+pub const PANEL_GAP: f32 = 6.0;
+
+/// The card's own state, one per display.
+pub struct State {
+    pub palette: palette::Palette,
+    pub open: bool,
+    pub handle: Option<OverlayHandle<State>>,
+    pub trigger: [f32; 4],
+    pub origin: (f32, f32),
+    pub card: [f32; 4],
+    pub max_height: f32,
+    /// The `Look & feel` switch; local until it drives a real setting.
+    pub switch_on: bool,
+}
+
+impl State {
+    /// A closed card for one display; the overlay handle arrives when it is created.
+    pub fn for_display(palette: palette::Palette) -> State {
+        State {
+            palette,
+            open: false,
+            handle: None,
+            trigger: [0.0; 4],
+            origin: (0.0, 0.0),
+            card: [0.0, 0.0, PANEL_W, MIN_H],
+            max_height: MAX_H,
+            switch_on: false,
+        }
+    }
+
+    /// Installs the overlay handle once `App::overlay` has created it.
+    pub fn set_handle(&mut self, handle: OverlayHandle<State>) {
+        self.handle = Some(handle);
+    }
+
+    /// Opens under the trigger, or closes if already open; returns whether it is now open.
+    pub fn toggle(&mut self, display_width: f32) -> bool {
+        if self.open {
+            shut(self);
+            return false;
+        }
+        self.open = true;
+        // A card remembered from another layout must not poke past what this display allows.
+        self.card[3] = self.card[3].clamp(MIN_H, self.max_height.max(MIN_H));
+        let placed = placement(self.trigger, display_width);
+        if let OverlayPlacement::Rect { x, y, .. } = placed {
+            self.origin = (x, y);
+        }
+        if let Some(handle) = &self.handle {
+            handle.set_placement(Some(placed));
+            handle.show();
+            handle.request_keys();
+            handle.set_outside(Some(self.panel_hole()));
+        }
+        true
+    }
+
+    /// Keeps the outside catcher's card hole in step with the laid-out card.
+    pub fn card_layout(&mut self, rect: [f32; 4]) {
+        if !self.open {
+            return;
+        }
+        self.card = rect;
+        if let Some(handle) = &self.handle {
+            handle.set_outside(Some(self.panel_hole()));
+        }
+    }
+
+    /// The click-through holes: the bar button and the card as it was last laid out.
+    fn panel_hole(&self) -> OutsideArea {
+        panel::outside_area(self.origin, self.card, self.trigger)
+    }
+}
+
+/// Where the card opens: its right edge under the button's, clamped inside the display.
+pub fn placement(trigger: [f32; 4], display_width: f32) -> OverlayPlacement {
+    let max_x = (display_width - PANEL_W - 8.0).max(8.0);
+    let x = (trigger[0] + trigger[2] - PANEL_W).clamp(8.0, max_x);
+    let y = trigger[1] + trigger[3] + PANEL_GAP;
+    OverlayPlacement::Rect {
+        x,
+        y,
+        width: PANEL_W,
+        height: MIN_H,
+    }
+}
+
+/// The shared close path; `false` means there was no overlay to hide.
+fn shut(state: &mut State) -> bool {
+    if !state.open {
+        return true;
+    }
+    state.open = false;
+    match &state.handle {
+        Some(handle) => {
+            handle.release_keys();
+            handle.set_outside(None);
+            handle.hide();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Closes once, or the preview window when there is no overlay.
+pub fn close(state: &mut State, tx: &mut Tx) {
+    if !shut(state) {
+        tx.close_window();
+    }
+}
+
+/// Escape closes the card.
+pub fn escape(state: &mut State) -> bool {
+    shut(state);
+    true
+}
+
+/// The card's keys: Escape closes.
+pub fn on_key(state: &mut State, event: &KeyEvent, _tx: &mut Tx) -> bool {
+    match event.key {
+        Key::Escape => {
+            escape(state);
+            true
+        }
+        _ => false,
+    }
+}
+
+/// A press outside the card and the button dismisses the card.
+pub fn outside_press(state: &mut State, button: PointerButton, tx: &mut Tx) {
+    if button == PointerButton::Primary {
+        close(state, tx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use rune::{Mods, OverlayPlacement, PointerButton, Tx};
+
+    use super::*;
+
+    fn state() -> State {
+        let mut state = State::for_display(palette::Palette::default());
+        state.max_height = 300.0;
+        state
+    }
+
+    #[test]
+    fn the_card_hangs_below_the_trigger_and_aligns_its_right_edge() {
+        let placed = placement([900.0, 0.0, 30.0, 33.0], 1280.0);
+        assert_eq!(
+            placed,
+            OverlayPlacement::Rect {
+                x: 710.0,
+                y: 39.0,
+                width: PANEL_W,
+                height: MIN_H
+            }
+        );
+    }
+
+    #[test]
+    fn the_card_clamps_inside_the_display() {
+        assert_eq!(
+            placement([1250.0, 0.0, 30.0, 33.0], 1280.0),
+            OverlayPlacement::Rect {
+                x: 1052.0,
+                y: 39.0,
+                width: PANEL_W,
+                height: MIN_H
+            }
+        );
+        assert_eq!(
+            placement([0.0, 0.0, 10.0, 33.0], 1280.0),
+            OverlayPlacement::Rect {
+                x: 8.0,
+                y: 39.0,
+                width: PANEL_W,
+                height: MIN_H
+            }
+        );
+    }
+
+    #[test]
+    fn pressing_the_icon_twice_closes_the_card() {
+        let mut state = state();
+        state.trigger = [900.0, 0.0, 30.0, 33.0];
+        assert!(state.toggle(1280.0));
+        assert_eq!(state.origin, (710.0, 39.0));
+        assert!(!state.toggle(1280.0));
+        assert!(!state.open);
+    }
+
+    #[test]
+    fn the_switch_keeps_its_state_across_reopen() {
+        let mut state = state();
+        state.switch_on = true;
+        state.toggle(1280.0);
+        state.toggle(1280.0);
+        assert!(state.switch_on);
+        state.toggle(1280.0);
+        assert!(
+            state.switch_on,
+            "the popup remembers the switch, not resets it"
+        );
+    }
+
+    #[test]
+    fn a_remembered_taller_card_is_clamped_to_the_display_cap() {
+        let mut state = state();
+        state.card[3] = 900.0;
+        state.toggle(1280.0);
+        assert_eq!(state.card[3], 300.0);
+    }
+
+    #[test]
+    fn the_hole_follows_the_laid_out_card_only_while_open() {
+        let mut state = state();
+        state.trigger = [900.0, 0.0, 30.0, 33.0];
+        state.card_layout([0.0, 0.0, PANEL_W, 140.0]);
+        assert_eq!(state.card[3], MIN_H, "a closed card ignores layout");
+        state.toggle(1280.0);
+        state.card_layout([2.0, 3.0, PANEL_W, 140.0]);
+        assert_eq!(state.card, [2.0, 3.0, PANEL_W, 140.0]);
+    }
+
+    #[test]
+    fn escape_and_a_primary_press_close_but_other_buttons_do_not() {
+        let mut state = state();
+        state.toggle(1280.0);
+        assert!(escape(&mut state));
+        assert!(!state.open);
+
+        state.toggle(1280.0);
+        let mut tx = Tx::default();
+        outside_press(&mut state, PointerButton::Secondary, &mut tx);
+        assert!(state.open, "a secondary press leaves the card alone");
+        outside_press(&mut state, PointerButton::Primary, &mut tx);
+        assert!(!state.open);
+    }
+
+    #[test]
+    fn escape_is_the_only_key_the_card_claims() {
+        let mut state = state();
+        state.toggle(1280.0);
+        let mut tx = Tx::default();
+        let event = KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        };
+        assert!(on_key(&mut state, &event, &mut tx));
+        assert!(!state.open);
+        let tab = KeyEvent {
+            key: Key::Tab,
+            mods: Mods::default(),
+        };
+        assert!(!on_key(&mut state, &tab, &mut tx));
+    }
+}
