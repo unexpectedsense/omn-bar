@@ -2390,7 +2390,7 @@ mod tests {
     }
 
     #[test]
-    fn personalizado_opens_the_editor_without_sending() {
+    fn custom_opens_the_editor_without_sending() {
         let (commands, rx) = provider::channel();
         let mut state = state();
         state.commands = commands;
@@ -2410,7 +2410,7 @@ mod tests {
         state.data.dns = dns_info(true, &["192.168.1.1"]);
         state.dns_editing = true;
 
-        state.dns_custom.text = "1.1.1.1 basura".to_owned();
+        state.dns_custom.text = "1.1.1.1 junk".to_owned();
         apply_dns(&mut state);
         assert!(rx.try_recv().is_err(), "junk must not reach the provider");
         assert!(state.dns_editing, "an invalid list keeps the editor open");
@@ -2428,7 +2428,7 @@ mod tests {
     }
 
     #[test]
-    fn personalizado_clears_a_stale_dns_error() {
+    fn custom_clears_a_stale_dns_error() {
         let mut state = state();
         state.data.dns = crate::network::DnsInfo {
             servers: vec!["192.168.1.1".to_owned()],
