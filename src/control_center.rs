@@ -29,6 +29,9 @@ pub struct State {
     pub open: bool,
     pub handle: Option<OverlayHandle<State>>,
     pub trigger: [f32; 4],
+    /// Bar rects that must keep receiving clicks while the card is open, such as the Wi-Fi
+    /// module; the bar decides what each one does.
+    pub pass_through: Vec<[f32; 4]>,
     pub origin: (f32, f32),
     pub card: [f32; 4],
     pub max_height: f32,
@@ -44,6 +47,7 @@ impl State {
             open: false,
             handle: None,
             trigger: [0.0; 4],
+            pass_through: Vec::new(),
             origin: (0.0, 0.0),
             // Start at the cap: until the card reports its own height, an over-covering hole is
             // safer than one that lets a press inside the card act outside it.
@@ -91,9 +95,13 @@ impl State {
         }
     }
 
-    /// The click-through holes: the bar button and the card as it was last laid out.
+    /// The click-through holes: the bar button, any rects the card must not swallow, and the
+    /// card as it was last laid out.
     fn panel_hole(&self) -> OutsideArea {
-        panel::outside_area(self.origin, self.card, self.trigger)
+        let mut pass_through = Vec::with_capacity(self.pass_through.len() + 1);
+        pass_through.push(self.trigger);
+        pass_through.extend_from_slice(&self.pass_through);
+        panel::outside_area(self.origin, self.card, &pass_through)
     }
 }
 
@@ -334,6 +342,23 @@ mod tests {
         let mut tx = Tx::default();
         close(&mut state, &mut tx);
         assert!(!state.open, "the preview window gets the close request");
+    }
+
+    #[test]
+    fn the_hole_keeps_a_pass_through_icon_clickable() {
+        let mut state = state();
+        state.trigger = [900.0, 0.0, 30.0, 33.0];
+        state.pass_through = vec![[1250.0, 0.0, 26.0, 24.0]];
+        state.toggle(1280.0);
+        state.card_layout([0.0, 0.0, PANEL_W, 116.0]);
+        assert_eq!(
+            state.panel_hole().holes,
+            vec![
+                [900.0, 0.0, 30.0, 33.0],
+                [1250.0, 0.0, 26.0, 24.0],
+                [1054.0, 39.0, PANEL_W, 116.0]
+            ]
+        );
     }
 
     #[test]

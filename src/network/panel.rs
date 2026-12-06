@@ -142,6 +142,9 @@ pub struct State {
     pub open: bool,
     pub handle: Option<OverlayHandle<State>>,
     pub trigger: [f32; 4],
+    /// Bar rects that must keep receiving clicks while the card is open, such as the other
+    /// popup's icon; the bar decides what each one does.
+    pub pass_through: Vec<[f32; 4]>,
     pub origin: (f32, f32),
     pub expanded: Option<Path>,
     pub secret: TextEdit,
@@ -181,6 +184,7 @@ impl State {
             open: false,
             handle: None,
             trigger: [0.0; 4],
+            pass_through: Vec::new(),
             origin: (0.0, 0.0),
             expanded: None,
             secret: TextEdit::new(""),
@@ -310,9 +314,13 @@ impl State {
         }
     }
 
-    /// The click-through holes: the bar module and the card as it was last laid out.
+    /// The click-through holes: the bar module, any rects the card must not swallow, and the
+    /// card as it was last laid out.
     fn panel_hole(&self) -> OutsideArea {
-        outside_area(self.origin, self.card, self.trigger)
+        let mut pass_through = Vec::with_capacity(self.pass_through.len() + 1);
+        pass_through.push(self.trigger);
+        pass_through.extend_from_slice(&self.pass_through);
+        outside_area(self.origin, self.card, &pass_through)
     }
 }
 
@@ -328,14 +336,13 @@ pub fn placement(trigger: [f32; 4], display_width: f32) -> OverlayPlacement {
     }
 }
 
-/// The click-through holes: the bar module and the card itself.
-pub fn outside_area(origin: (f32, f32), card: [f32; 4], trigger: [f32; 4]) -> OutsideArea {
-    OutsideArea {
-        holes: vec![
-            trigger,
-            [origin.0 + card[0], origin.1 + card[1], card[2], card[3]],
-        ],
-    }
+/// The click-through holes: the given bar rects first, then the card itself, so `holes[1]` stays
+/// the card when only the trigger is passed through.
+pub fn outside_area(origin: (f32, f32), card: [f32; 4], pass_through: &[[f32; 4]]) -> OutsideArea {
+    let mut holes = Vec::with_capacity(pass_through.len() + 1);
+    holes.extend_from_slice(pass_through);
+    holes.push([origin.0 + card[0], origin.1 + card[1], card[2], card[3]]);
+    OutsideArea { holes }
 }
 
 /// The shared close path; `false` means there was no overlay to hide.
@@ -1946,11 +1953,24 @@ mod tests {
         let area = outside_area(
             (100.0, 39.0),
             [0.0, 0.0, 320.0, 240.0],
-            [120.0, 0.0, 20.0, 33.0],
+            &[[120.0, 0.0, 20.0, 33.0]],
         );
         assert_eq!(area.holes.len(), 2);
         assert_eq!(area.holes[0], [120.0, 0.0, 20.0, 33.0]);
         assert_eq!(area.holes[1], [100.0, 39.0, 320.0, 240.0]);
+    }
+
+    #[test]
+    fn the_hole_keeps_a_pass_through_icon_clickable() {
+        let mut state = state();
+        state.trigger = [900.0, 0.0, 24.0, 26.0];
+        state.pass_through = vec![[1250.0, 0.0, 26.0, 24.0]];
+        state.open = true;
+        let holes = state.panel_hole().holes;
+        assert_eq!(holes.len(), 3, "trigger, sibling icon, then card");
+        assert_eq!(holes[0], [900.0, 0.0, 24.0, 26.0]);
+        assert_eq!(holes[1], [1250.0, 0.0, 26.0, 24.0]);
+        assert_eq!(holes[2], [0.0, 0.0, PANEL_W, MAX_H]);
     }
 
     #[test]

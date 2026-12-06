@@ -241,29 +241,55 @@ fn init() -> Bar {
 }
 
 impl Bar {
+    /// Hides this display's Wi-Fi panel if it is open.
+    fn close_wifi(&mut self) {
+        if let Some(panel) = &self.network_panel {
+            panel.update(network::panel::close);
+        }
+    }
+
+    /// Hides this display's control card if it is open.
+    fn close_controls(&mut self) {
+        if let Some(panel) = &self.controls_panel {
+            panel.update(control_center::close);
+        }
+    }
+
     /// Shows this display's panel under the module, or hides it if it is already open.
     fn toggle_panel(&mut self) {
-        let (Some(panel), rect, width) =
-            (self.network_panel.clone(), self.network_rect, self.width)
-        else {
+        let (Some(panel), rect, width, other) = (
+            self.network_panel.clone(),
+            self.network_rect,
+            self.width,
+            self.controls_rect,
+        ) else {
             return;
         };
+        // Only one popup is open at a time; a press on this icon switches from the other one.
+        self.close_controls();
         panel.update(move |state, _| {
             state.trigger = rect;
+            state.pass_through = vec![other];
             state.toggle(width);
         });
     }
 
     /// Shows this display's control card under the button, or hides it if already open.
     fn toggle_controls(&mut self) {
-        let (Some(panel), rect, width) = (self.controls_panel.clone(), self.controls_rect, self.width)
-        else {
+        let (Some(panel), rect, width, other) = (
+            self.controls_panel.clone(),
+            self.controls_rect,
+            self.width,
+            self.network_rect,
+        ) else {
             return;
         };
+        self.close_wifi();
         panel.update(move |state, _| {
             // The trigger is the bar-height strip at the button, so the card hangs a fixed gap
             // below the bar instead of below the shorter 24 pt button.
             state.trigger = [rect[0], 0.0, rect[2], SURFACE];
+            state.pass_through = vec![other];
             state.toggle(width);
         });
     }
