@@ -235,12 +235,46 @@ pub struct Outcome {
     pub typed: bool,
 }
 
+/// The active connection's IPv4 DNS servers and the controls' state.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DnsInfo {
+    /// The live servers, in resolver order.
+    pub servers: Vec<String>,
+    /// The profile takes its servers from DHCP.
+    pub automatic: bool,
+    /// The active connection is Wi-Fi with a saved profile.
+    pub editable: bool,
+    /// A write is running.
+    pub pending: bool,
+    /// The last write failed.
+    pub error: Option<String>,
+    /// The profile was saved but not applied to the live device.
+    pub notice: Option<String>,
+}
+
+/// A comma- or space-separated list of one to three unique IPv4 addresses.
+pub fn parse_dns(text: &str) -> Option<Vec<String>> {
+    let mut servers: Vec<String> = Vec::new();
+    for word in text
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .filter(|word| !word.is_empty())
+    {
+        let address: std::net::Ipv4Addr = word.parse().ok()?;
+        let address = address.to_string();
+        if !servers.contains(&address) {
+            servers.push(address);
+        }
+    }
+    (!servers.is_empty() && servers.len() <= 3).then_some(servers)
+}
+
 /// Everything the panel draws, rebuilt from NetworkManager while it is open.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelData {
     pub networks: Vec<Network>,
     pub known: Vec<Known>,
     pub current: Option<Current>,
+    pub dns: DnsInfo,
     pub scanning: bool,
     pub unavailable: bool,
     pub wireless: bool,
@@ -254,6 +288,7 @@ impl Default for PanelData {
             networks: Vec::new(),
             known: Vec::new(),
             current: None,
+            dns: DnsInfo::default(),
             scanning: false,
             unavailable: false,
             wireless: true,
@@ -561,6 +596,29 @@ mod tests {
 
     fn path(text: &str) -> Path {
         Path::try_from(text).expect("a valid object path")
+    }
+
+    #[test]
+    fn dns_parsing_takes_one_to_three_unique_ipv4_addresses() {
+        assert_eq!(
+            parse_dns("1.1.1.1, 1.0.0.1"),
+            Some(vec!["1.1.1.1".to_owned(), "1.0.0.1".to_owned()])
+        );
+        assert_eq!(
+            parse_dns("8.8.8.8 8.8.4.4 8.8.8.8"),
+            Some(vec!["8.8.8.8".to_owned(), "8.8.4.4".to_owned()]),
+            "duplicates collapse and the order is kept"
+        );
+        assert_eq!(parse_dns("  9.9.9.9  "), Some(vec!["9.9.9.9".to_owned()]));
+    }
+
+    #[test]
+    fn dns_parsing_rejects_empty_junk_ipv6_and_four_addresses() {
+        assert_eq!(parse_dns(""), None);
+        assert_eq!(parse_dns(" , "), None);
+        assert_eq!(parse_dns("1.1.1.1 basura"), None);
+        assert_eq!(parse_dns("2001:db8::1"), None);
+        assert_eq!(parse_dns("1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4"), None);
     }
 
     #[test]

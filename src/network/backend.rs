@@ -39,6 +39,15 @@ pub enum Progress {
     Failed { no_secrets: bool },
 }
 
+/// How far one DNS write got.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DnsOutcome {
+    /// Saved and applied to the live device.
+    Applied,
+    /// Saved, but `Reapply` refused; it applies on the next connection.
+    SavedOnly,
+}
+
 /// The settings map NetworkManager takes for `AddAndActivateConnection2`.
 pub type Settings = HashMap<String, HashMap<String, Value<'static>>>;
 
@@ -53,6 +62,8 @@ pub trait Backend: Send {
     fn progress(&mut self, active: &ObjectPath<'_>) -> Result<Progress, Error>;
     fn disconnect(&mut self, active: &ObjectPath<'_>, device: &ObjectPath<'_>) -> Result<(), Error>;
     fn set_wireless(&mut self, on: bool) -> Result<(), Error>;
+    /// Saves a manual or automatic IPv4 DNS choice and reapplies it to the live device.
+    fn set_dns(&mut self, servers: Option<&[String]>) -> Result<DnsOutcome, Error>;
     /// The paths the signal thread should forward right now.
     fn tracked(&self) -> Tracked;
 }
@@ -96,6 +107,30 @@ pub fn profile_ssid(settings: &HashMap<String, HashMap<String, OwnedValue>>) -> 
 /// Whether a profile's settings carry a security section.
 pub fn profile_is_secured(settings: &HashMap<String, HashMap<String, OwnedValue>>) -> bool {
     settings.contains_key("802-11-wireless-security")
+}
+
+/// Writes a manual or automatic IPv4 DNS choice into one group map, leaving every other
+/// group and key untouched. `None` restores DHCP.
+pub fn set_dns_settings(settings: &mut Settings, servers: Option<&[String]>) -> Result<(), Error> {
+    let ipv4 = settings.entry("ipv4".to_owned()).or_default();
+    match servers {
+        Some(servers) => {
+            let mut addresses = Vec::with_capacity(servers.len());
+            for server in servers {
+                let address: std::net::Ipv4Addr = server
+                    .parse()
+                    .map_err(|_| Error(format!("invalid DNS address: {server}")))?;
+                addresses.push(u32::from(address));
+            }
+            ipv4.insert("dns".to_owned(), Value::from(addresses));
+            ipv4.insert("ignore-auto-dns".to_owned(), Value::from(true));
+        }
+        None => {
+            ipv4.remove("dns");
+            ipv4.insert("ignore-auto-dns".to_owned(), Value::from(false));
+        }
+    }
+    Ok(())
 }
 
 /// The paths the signal thread filters against; the provider ORs `panel` with its own flag.
@@ -198,5 +233,49 @@ mod tests {
         assert!(!tracked.wants(
             &ObjectPath::from_static_str("/org/freedesktop/NetworkManager/Devices/3").unwrap()
         ));
+    }
+
+    #[test]
+    fn dns_settings_set_and_clear_the_ipv4_keys() {
+        let mut settings = settings_for("Home", None);
+        set_dns_settings(
+            &mut settings,
+            Some(&["1.1.1.1".to_owned(), "1.0.0.1".to_owned()]),
+        )
+        .unwrap();
+        assert!(settings.contains_key("connection"), "other groups stay");
+        assert!(settings.contains_key("802-11-wireless"));
+
+        let addresses =
+            Vec::<u32>::try_from(value(&settings, "ipv4", "dns").try_clone().unwrap()).unwrap();
+        assert_eq!(
+            addresses,
+            vec![
+                u32::from(std::net::Ipv4Addr::new(1, 1, 1, 1)),
+                u32::from(std::net::Ipv4Addr::new(1, 0, 0, 1)),
+            ]
+        );
+        assert_eq!(
+            value(&settings, "ipv4", "ignore-auto-dns")
+                .downcast_ref::<bool>()
+                .ok(),
+            Some(true)
+        );
+
+        set_dns_settings(&mut settings, None).unwrap();
+        assert!(!settings["ipv4"].contains_key("dns"));
+        assert_eq!(
+            value(&settings, "ipv4", "ignore-auto-dns")
+                .downcast_ref::<bool>()
+                .ok(),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn dns_settings_reject_an_address_that_would_not_parse() {
+        let mut settings = settings_for("Home", None);
+        let err = set_dns_settings(&mut settings, Some(&["not-an-ip".to_owned()])).unwrap_err();
+        assert!(err.to_string().contains("invalid DNS address"));
     }
 }

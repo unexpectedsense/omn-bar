@@ -112,10 +112,14 @@ range. A new protected network expands a password field (eight characters minimu
 and omn-bar never stores, logs or keeps it after the attempt. A wrong key reopens the field, a
 saved key that stopped working (the router's password changed) reopens it too when its AP is in
 range, and any other failure shows `No se pudo conectar` and leaves the row retryable. The
-footer's `Configuración de red…` replaces the panel content with a static details view
-(header, connection grid, DNS presets and, in the portal look, a captive-portal block); the
-back arrow or Escape returns to the list and a press outside closes the panel. The details
-view is phase 1 only: its values are hardcoded and it sends nothing to NetworkManager. The
+footer's `Configuración de red…` replaces the panel content with a details view (header,
+connection grid, DNS controls and, in the portal look, a captive-portal block); the back arrow
+or Escape returns to the list and a press outside closes the panel. The signal, IP, gateway and
+ping values are still placeholders, but the DNS section is live: it shows the active connection's
+resolvers, `DHCP`, `Cloudflare` and `Google` apply their preset, and `Personalizado` opens a field
+for one to three IPv4 addresses. A change writes the saved profile and reapplies it to the device
+without dropping Wi-Fi; if `Reapply` is refused the profile stays saved for the next connection.
+A network without a saved profile disables the controls. IPv6 DNS is not supported yet. The
 `advanced_command` setting in [`network.jsonc`](#network-signals) is kept for a future
 advanced link but the footer no longer runs it.
 
@@ -131,7 +135,7 @@ for s in 3 2 1 0 connecting off ethernet limited unavailable; do
   cargo run -- --scene "network-$s" --snap "snapshots/network-$s.png" \
     --crop network --scale 2 --at 1.0
 done
-for s in list secret connecting error scanning details details-portal; do
+for s in list secret connecting error scanning details details-portal details-custom; do
   cargo run -- --window omn-bar-panel --scene "panel-$s" --snap "snapshots/panel-$s.png" \
     --size 270x540 --scale 2 --at 1.0
 done

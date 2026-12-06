@@ -69,8 +69,10 @@ look before wiring NetworkManager.
   `192.168.1.1`, Ping `12 ms`, DNS en uso `192.168.1.1`.
 - Status colours are local `oklch` values: soft green for `CONECTADO`, muted red for
   `INICIO DE SESIÓN REQUERIDO`, with a darker pair for the light theme.
-- The DNS selector is UI-only: `State.dns` starts at `Dhcp` and the buttons update it.
-  The VPN note is shown in this phase so its style can be checked.
+- The DNS selector is UI-only in this phase: `State.dns` starts at `Dhcp` and the buttons
+  update it. Phase 2 replaces it with live data and real writes
+  (`design/2026-12-05-network-dns.md`). The VPN note is shown in this phase so its style can
+  be checked.
 - The QR mark is a drawn placeholder; the portal button is a visual button with no action.
 - The card height is content-sized. The details content is about 300 pt, below the 420 pt
   cap; no scroll is added in phase 1.
@@ -81,5 +83,12 @@ look before wiring NetworkManager.
   reopens on the main view; Escape still collapses then closes from the main view.
 - `details_ssid`: the current SSID when connected, `DEMO_SSID` otherwise.
 - `details_status`: `CONECTADO` for connected, `INICIO DE SESIÓN REQUERIDO` for portal.
-- `select_dns`: changes the selection and sends no provider command.
+- `select_dns`: in phase 1 it changes the selection and sends no provider command; phase 2
+  rewrites it (see `design/2026-12-05-network-dns.md`).
 - Snapshots: `snapshots/panel-details.png` and `snapshots/panel-details-portal.png`.
+
+## Phase 2
+
+`design/2026-12-05-network-dns.md` is implemented: the DNS section reads the active IPv4
+servers, the presets write through `Update2` plus `Reapply`, and Personalizado accepts a
+validated list. `State.dns` is gone; the highlighted preset is derived from the profile.

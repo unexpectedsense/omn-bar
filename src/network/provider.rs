@@ -18,7 +18,7 @@ use zbus::message::Type;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 use zbus::MatchRule;
 
-use crate::network::backend::{self, Backend, Progress, Tracked};
+use crate::network::backend::{self, Backend, DnsOutcome, Progress, Tracked};
 use crate::network::{Attempt, Bandwidth, Kind, Known, Network, Outcome, PanelData, Path, Snapshot, nm};
 
 /// How often the interface counters are sampled while someone is looking.
@@ -54,6 +54,9 @@ pub enum Command {
         device: Path,
     },
     SetWireless(bool),
+    SetDns {
+        servers: Option<Vec<String>>,
+    },
     Refresh,
 }
 
@@ -360,6 +363,12 @@ struct InFlight {
     deadline: Instant,
 }
 
+/// The message the DNS section shows until the next write starts.
+enum DnsMessage {
+    Error(String),
+    Notice(String),
+}
+
 struct Provider {
     bars: Vec<OverlayHandle<crate::Bar>>,
     panels: Vec<OverlayHandle<crate::network::panel::State>>,
@@ -376,6 +385,8 @@ struct Provider {
     in_flight: Option<InFlight>,
     outcome_seq: u64,
     warned: bool,
+    dns_pending: bool,
+    dns_message: Option<DnsMessage>,
 }
 
 impl Provider {
@@ -400,6 +411,8 @@ impl Provider {
             in_flight: None,
             outcome_seq: 0,
             warned: false,
+            dns_pending: false,
+            dns_message: None,
         }
     }
 
@@ -431,6 +444,8 @@ impl Provider {
         self.counters = None;
         self.scan_deadline = None;
         self.retry = None;
+        self.dns_pending = false;
+        self.dns_message = None;
         let next = Snapshot {
             kind: Kind::Unavailable,
             attempt: None,
@@ -520,11 +535,61 @@ impl Provider {
             self.publish_snapshot();
         }
         if let Some(panel) = panel {
+            let mut panel = panel;
+            self.decorate_dns(&mut panel);
             self.panel = panel;
             self.publish_panel();
             // Delivered once: a later refresh or a panel opened later must not see it again.
             self.panel.outcome = None;
         }
+    }
+
+    /// Copies the provider's DNS pending flag and last message onto freshly read panel data.
+    fn decorate_dns(&self, data: &mut PanelData) {
+        data.dns.pending = self.dns_pending;
+        match &self.dns_message {
+            Some(DnsMessage::Error(text)) => {
+                data.dns.error = Some(text.clone());
+                data.dns.notice = None;
+            }
+            Some(DnsMessage::Notice(text)) => {
+                data.dns.notice = Some(text.clone());
+                data.dns.error = None;
+            }
+            None => {}
+        }
+    }
+
+    /// Saves the servers, applies them to the live device and records the result for the panel.
+    fn set_dns(&mut self, servers: Option<Vec<String>>) {
+        self.dns_pending = true;
+        self.dns_message = None;
+        self.panel.dns.pending = true;
+        self.panel.dns.error = None;
+        self.panel.dns.notice = None;
+        self.publish_panel();
+        let result = match self.backend.as_mut() {
+            Some(backend) => backend.set_dns(servers.as_deref()),
+            None => Err(backend::Error("NetworkManager no está disponible".to_owned())),
+        };
+        self.dns_pending = false;
+        self.panel.dns.pending = false;
+        self.panel.dns.error = None;
+        self.panel.dns.notice = None;
+        match result {
+            Ok(DnsOutcome::Applied) => {}
+            Ok(DnsOutcome::SavedOnly) => {
+                let text = "Guardado; se aplicará en la próxima conexión".to_owned();
+                self.panel.dns.notice = Some(text.clone());
+                self.dns_message = Some(DnsMessage::Notice(text));
+            }
+            Err(err) => {
+                self.panel.dns.error = Some(err.0.clone());
+                self.dns_message = Some(DnsMessage::Error(err.0));
+            }
+        }
+        self.publish_panel();
+        self.refresh();
     }
 
     /// Paints only the bars whose last snapshot differs in something the view draws.
@@ -572,6 +637,7 @@ impl Provider {
             Ok(mut data) => {
                 data.scanning = true;
                 data.attempt = self.snapshot.attempt.clone();
+                self.decorate_dns(&mut data);
                 self.panel = data;
                 self.publish_panel();
             }
@@ -618,6 +684,7 @@ impl Provider {
                 }
                 self.refresh();
             }
+            Command::SetDns { servers } => self.set_dns(servers),
             Command::Disconnect { active, device } => {
                 if let Some(backend) = self.backend.as_mut() {
                     if let Err(err) = backend.disconnect(&active, &device) {
@@ -1115,6 +1182,10 @@ mod tests {
             Ok(())
         }
 
+        fn set_dns(&mut self, _: Option<&[String]>) -> Result<DnsOutcome, backend::Error> {
+            Ok(DnsOutcome::Applied)
+        }
+
         fn tracked(&self) -> Tracked {
             Tracked::default()
         }
@@ -1173,6 +1244,8 @@ mod tests {
         log: Arc<RwLock<Vec<&'static str>>>,
         fail_forget: bool,
         fail_connect_saved: bool,
+        fail_dns: bool,
+        saved_only: bool,
     }
 
     impl Stub {
@@ -1237,6 +1310,18 @@ mod tests {
             Ok(())
         }
 
+        fn set_dns(&mut self, _: Option<&[String]>) -> Result<DnsOutcome, backend::Error> {
+            self.note("set_dns");
+            if self.fail_dns {
+                return Err(backend::Error("the profile refused the write".to_owned()));
+            }
+            Ok(if self.saved_only {
+                DnsOutcome::SavedOnly
+            } else {
+                DnsOutcome::Applied
+            })
+        }
+
         fn tracked(&self) -> Tracked {
             Tracked::default()
         }
@@ -1247,6 +1332,8 @@ mod tests {
             log: log.clone(),
             fail_forget: false,
             fail_connect_saved: false,
+            fail_dns: false,
+            saved_only: false,
         }
     }
 
@@ -1309,6 +1396,63 @@ mod tests {
         assert_eq!(
             provider.outcome_seq, 1,
             "the failure must produce an outcome for the panel"
+        );
+    }
+
+    #[test]
+    fn a_dns_write_is_followed_by_a_refresh() {
+        let log = Arc::new(RwLock::new(Vec::new()));
+        let mut provider = provider_with(stub(&log));
+
+        provider.command(Command::SetDns {
+            servers: Some(vec!["1.1.1.1".to_owned()]),
+        });
+
+        assert_eq!(*log.read().unwrap(), ["set_dns", "snapshot"]);
+        assert!(!provider.panel.dns.pending, "the write is finished");
+        assert!(provider.panel.dns.error.is_none());
+        assert!(provider.panel.dns.notice.is_none());
+    }
+
+    #[test]
+    fn a_refused_dns_write_lands_in_the_panel_error() {
+        let log = Arc::new(RwLock::new(Vec::new()));
+        let mut provider = provider_with(Stub {
+            fail_dns: true,
+            ..stub(&log)
+        });
+
+        provider.command(Command::SetDns { servers: None });
+
+        assert!(!provider.panel.dns.pending);
+        assert!(
+            provider
+                .panel
+                .dns
+                .error
+                .as_deref()
+                .is_some_and(|text| text.contains("refused")),
+            "the backend message reaches the section"
+        );
+        assert!(provider.panel.dns.notice.is_none());
+    }
+
+    #[test]
+    fn a_saved_but_unapplied_dns_write_shows_a_notice() {
+        let log = Arc::new(RwLock::new(Vec::new()));
+        let mut provider = provider_with(Stub {
+            saved_only: true,
+            ..stub(&log)
+        });
+
+        provider.command(Command::SetDns {
+            servers: Some(vec!["9.9.9.9".to_owned()]),
+        });
+
+        assert!(provider.panel.dns.error.is_none());
+        assert!(
+            provider.panel.dns.notice.is_some(),
+            "a refused Reapply keeps the saved profile and says so"
         );
     }
 }

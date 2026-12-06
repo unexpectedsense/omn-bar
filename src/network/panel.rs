@@ -12,7 +12,7 @@ use rune::{
 };
 
 use crate::network::{
-    Current, Known, Network, Outcome, PanelData, Path, Pose, arc_points, fan, provider,
+    Current, Known, Network, Outcome, PanelData, Path, Pose, arc_points, fan, parse_dns, provider,
 };
 use crate::palette;
 
@@ -156,8 +156,10 @@ pub struct State {
     pub view: PanelView,
     /// The static details look in phase 1.
     pub details: DetailsState,
-    /// The DNS preset the static selector highlights.
-    pub dns: DnsChoice,
+    /// The custom DNS editor is open under the presets.
+    pub dns_editing: bool,
+    /// The addresses typed in that editor.
+    pub dns_custom: TextEdit,
     pub last_outcome: u64,
 }
 
@@ -189,7 +191,8 @@ impl State {
             max_height: MAX_H,
             view: PanelView::Main,
             details: DETAILS_PREVIEW,
-            dns: DnsChoice::Dhcp,
+            dns_editing: false,
+            dns_custom: TextEdit::new(""),
             last_outcome: 0,
         }
     }
@@ -273,6 +276,8 @@ impl State {
         self.pending = None;
         self.confirm_forget = None;
         self.secret.clear();
+        self.dns_editing = false;
+        self.dns_custom.clear();
         // A card remembered from another layout must not poke past what this display allows.
         self.card[3] = self.card[3].clamp(MIN_H, self.max_height.max(MIN_H));
         let placed = placement(self.trigger, display_width);
@@ -349,6 +354,8 @@ fn shut(state: &mut State) -> bool {
     state.error = None;
     state.pending = None;
     state.confirm_forget = None;
+    state.dns_editing = false;
+    state.dns_custom.clear();
     match &state.handle {
         Some(handle) => {
             handle.release_keys();
@@ -368,6 +375,8 @@ pub fn open_details(state: &mut State) {
     state.secret.clear();
     state.expanded = None;
     state.error = None;
+    state.dns_editing = false;
+    state.dns_custom.clear();
 }
 
 /// The back arrow and Escape: return to the main content without closing the panel.
@@ -375,9 +384,63 @@ pub fn go_back(state: &mut State) {
     state.view = PanelView::Main;
 }
 
-/// Phase 1 only updates the visual selection.
+/// The addresses a preset applies; DHCP restores automatic DNS.
+pub fn preset_addresses(choice: DnsChoice) -> Option<Vec<String>> {
+    match choice {
+        DnsChoice::Dhcp => None,
+        DnsChoice::Cloudflare => Some(vec!["1.1.1.1".to_owned(), "1.0.0.1".to_owned()]),
+        DnsChoice::Google => Some(vec!["8.8.8.8".to_owned(), "8.8.4.4".to_owned()]),
+        DnsChoice::Custom => None,
+    }
+}
+
+/// Which preset the live profile matches; custom while its editor is open.
+pub fn dns_choice(state: &State) -> DnsChoice {
+    if state.dns_editing {
+        return DnsChoice::Custom;
+    }
+    let dns = &state.data.dns;
+    if dns.automatic {
+        return DnsChoice::Dhcp;
+    }
+    for choice in [DnsChoice::Cloudflare, DnsChoice::Google] {
+        if preset_addresses(choice).as_deref() == Some(dns.servers.as_slice()) {
+            return choice;
+        }
+    }
+    DnsChoice::Custom
+}
+
+/// A preset press writes immediately; Personalizado only opens the editor.
 pub fn select_dns(state: &mut State, choice: DnsChoice) {
-    state.dns = choice;
+    if !state.data.dns.editable || state.data.dns.pending {
+        return;
+    }
+    match choice {
+        DnsChoice::Custom => {
+            state.dns_editing = true;
+            state.dns_custom.text = state.data.dns.servers.join(", ");
+        }
+        _ => {
+            state.dns_editing = false;
+            state.commands.command(provider::Command::SetDns {
+                servers: preset_addresses(choice),
+            });
+        }
+    }
+}
+
+/// Applies the typed list; invalid or empty input sends nothing.
+pub fn apply_dns(state: &mut State) {
+    if !state.data.dns.editable || state.data.dns.pending {
+        return;
+    }
+    let Some(servers) = parse_dns(&state.dns_custom.text) else {
+        return;
+    };
+    state.commands.command(provider::Command::SetDns {
+        servers: Some(servers),
+    });
 }
 
 /// Escape goes back from the details view first; from the main view it collapses an expanded
@@ -597,7 +660,7 @@ fn details_view(
     if let Some(block) = portal_box(state, colors, dark) {
         card = card.child(block);
     }
-    card = card.child(details_grid(colors));
+    card = card.child(details_grid(state, colors));
     card = card.child(el().w_full().h(1.0).fill(colors.divider));
     card = card.child(dns_section(state, colors, t));
     card
@@ -681,14 +744,19 @@ fn portal_box(state: &State, colors: &palette::Colors, dark: bool) -> Option<El>
     )
 }
 
-fn details_grid(colors: &palette::Colors) -> El {
+fn details_grid(state: &State, colors: &palette::Colors) -> El {
+    let dns = if state.data.dns.servers.is_empty() {
+        "Automático".to_owned()
+    } else {
+        state.data.dns.servers.join(", ")
+    };
     col()
         .w_full()
         .gap(4.0)
         .child(detail_pair("Señal", "-52 dBm", "Frecuencia", "5 GHz", colors))
         .child(detail_pair("IP", "192.168.1.34", "Gateway", "192.168.1.1", colors))
         .child(detail_pair("Ping", "12 ms", "", "", colors))
-        .child(detail_full("DNS en uso", "192.168.1.1", colors))
+        .child(detail_full("DNS en uso", &dns, colors))
 }
 
 fn detail_pair(
@@ -734,7 +802,9 @@ fn detail_full(label: &str, value: &str, colors: &palette::Colors) -> El {
 }
 
 fn dns_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
-    col()
+    let choice = dns_choice(state);
+    let enabled = state.data.dns.editable && !state.data.dns.pending;
+    let mut section = col()
         .w_full()
         .gap(6.0)
         .child(
@@ -748,41 +818,144 @@ fn dns_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
             row()
                 .w_full()
                 .gap(2.0)
-                .child(dns_button(state, DnsChoice::Dhcp, "DHCP", colors, t))
-                .child(dns_button(state, DnsChoice::Cloudflare, "Cloudflare", colors, t))
-                .child(dns_button(state, DnsChoice::Google, "Google", colors, t))
-                .child(dns_button(state, DnsChoice::Custom, "Personalizado", colors, t)),
-        )
-        .child(
-            text("VPN activa: el DNS puede estar definido por la VPN")
+                .child(dns_button(
+                    DnsChoice::Dhcp,
+                    choice,
+                    "DHCP",
+                    enabled,
+                    colors,
+                    t,
+                ))
+                .child(dns_button(
+                    DnsChoice::Cloudflare,
+                    choice,
+                    "Cloudflare",
+                    enabled,
+                    colors,
+                    t,
+                ))
+                .child(dns_button(
+                    DnsChoice::Google,
+                    choice,
+                    "Google",
+                    enabled,
+                    colors,
+                    t,
+                ))
+                .child(dns_button(
+                    DnsChoice::Custom,
+                    choice,
+                    "Personalizado",
+                    enabled,
+                    colors,
+                    t,
+                )),
+        );
+    if state.dns_editing {
+        section = section.child(dns_editor(state, colors, t));
+    }
+    if let Some(error) = &state.data.dns.error {
+        section = section.child(
+            text(error)
+                .font(DETAILS_NOTE)
+                .color(colors.accent)
+                .w_full()
+                .wrap(),
+        );
+    }
+    if let Some(notice) = &state.data.dns.notice {
+        section = section.child(
+            text(notice)
+                .font(DETAILS_NOTE)
+                .color(colors.variant)
+                .w_full()
+                .wrap(),
+        );
+    }
+    if !state.data.dns.editable {
+        section = section.child(
+            text("Esta red no tiene un perfil guardado")
                 .font(DETAILS_NOTE)
                 .color(colors.variant.alpha(0.7))
                 .w_full()
                 .wrap(),
+        );
+    }
+    section.child(
+        text("VPN activa: el DNS puede estar definido por la VPN")
+            .font(DETAILS_NOTE)
+            .color(colors.variant.alpha(0.7))
+            .w_full()
+            .wrap(),
+    )
+}
+
+fn dns_editor(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
+    let valid = parse_dns(&state.dns_custom.text).is_some() && !state.data.dns.pending;
+    let mut apply = text("Aplicar")
+        .font(DETAILS_DNS)
+        .color(if valid { colors.base } else { colors.variant.alpha(0.5) })
+        .h(26.0)
+        .px(8.0)
+        .align_y(Align::Center)
+        .radius(4.0)
+        .hit()
+        .role("button")
+        .label("Aplicar");
+    if valid {
+        apply = apply
+            .on_press(|state: &mut State| apply_dns(state))
+            .hover(t.hover);
+    } else {
+        apply = apply.disabled(true);
+    }
+    row()
+        .w_full()
+        .gap(4.0)
+        .items_center()
+        .child(
+            text_input(&state.dns_custom, type_::LABEL)
+                .key("network-dns")
+                .grow(1.0)
+                .h(26.0)
+                .px(8.0)
+                .radius(4.0)
+                .fill(t.control_track)
+                .placeholder("1.1.1.1, 1.0.0.1", colors.variant.alpha(0.6))
+                .single_line(),
         )
+        .child(apply)
 }
 
 fn dns_button(
-    state: &State,
     choice: DnsChoice,
+    selected: DnsChoice,
     label: &'static str,
+    enabled: bool,
     colors: &palette::Colors,
     t: &tok::Theme,
 ) -> El {
-    let selected = state.dns == choice;
+    let active = selected == choice;
     let mut button = text(label)
         .font(DETAILS_DNS)
-        .color(if selected { colors.base } else { colors.variant })
+        .color(if active { colors.base } else { colors.variant })
         .h(26.0)
         .align(Align::Center)
         .align_y(Align::Center)
         .grow(1.0)
         .radius(4.0)
         .hit()
-        .role("button")
-        .label(label)
-        .on_press(move |state: &mut State| select_dns(state, choice));
-    if selected {
+        .role("radio")
+        .checked(active)
+        .label(label);
+    if enabled {
+        button = button
+            .on_press(move |state: &mut State| select_dns(state, choice))
+            .hover(t.hover);
+    } else {
+        button = button.disabled(true);
+    }
+    if active {
         button = button.fill(t.control_off);
     } else {
         button = button.border(1.0, colors.divider);
@@ -1423,6 +1596,24 @@ mod tests {
             provider::Interest::default(),
             None,
         )
+    }
+
+    fn dns_info(automatic: bool, servers: &[&str]) -> crate::network::DnsInfo {
+        crate::network::DnsInfo {
+            servers: servers.iter().map(|server| (*server).to_owned()).collect(),
+            automatic,
+            editable: true,
+            ..crate::network::DnsInfo::default()
+        }
+    }
+
+    fn sent_dns(
+        rx: &std::sync::mpsc::Receiver<provider::Message>,
+    ) -> Option<Option<Vec<String>>> {
+        match rx.try_recv() {
+            Ok(provider::Message::Command(provider::Command::SetDns { servers })) => Some(servers),
+            _ => None,
+        }
     }
 
     fn row(ssid: &str, secured: bool, profile: Option<&str>) -> Network {
@@ -2169,14 +2360,110 @@ mod tests {
     }
 
     #[test]
-    fn selecting_a_dns_preset_is_ui_only() {
+    fn a_dns_preset_sends_its_servers_and_closes_the_editor() {
         let (commands, rx) = provider::channel();
         let mut state = state();
         state.commands = commands;
-        assert_eq!(state.dns, DnsChoice::Dhcp);
+        state.data.dns = dns_info(true, &["192.168.1.1"]);
+        state.dns_editing = true;
+
         select_dns(&mut state, DnsChoice::Cloudflare);
-        assert_eq!(state.dns, DnsChoice::Cloudflare);
-        assert!(rx.try_recv().is_err(), "no system command goes out in phase 1");
+        assert!(!state.dns_editing, "a preset press closes the custom editor");
+        assert_eq!(
+            sent_dns(&rx),
+            Some(Some(vec!["1.1.1.1".to_owned(), "1.0.0.1".to_owned()]))
+        );
+
+        select_dns(&mut state, DnsChoice::Google);
+        assert_eq!(
+            sent_dns(&rx),
+            Some(Some(vec!["8.8.8.8".to_owned(), "8.8.4.4".to_owned()]))
+        );
+
+        select_dns(&mut state, DnsChoice::Dhcp);
+        assert_eq!(sent_dns(&rx), Some(None));
+    }
+
+    #[test]
+    fn personalizado_opens_the_editor_without_sending() {
+        let (commands, rx) = provider::channel();
+        let mut state = state();
+        state.commands = commands;
+        state.data.dns = dns_info(false, &["9.9.9.9", "149.112.112.112"]);
+
+        select_dns(&mut state, DnsChoice::Custom);
+        assert!(state.dns_editing);
+        assert_eq!(state.dns_custom.text, "9.9.9.9, 149.112.112.112");
+        assert!(rx.try_recv().is_err(), "opening the editor writes nothing");
+    }
+
+    #[test]
+    fn apply_dns_rejects_invalid_input_and_sends_a_valid_list() {
+        let (commands, rx) = provider::channel();
+        let mut state = state();
+        state.commands = commands;
+        state.data.dns = dns_info(true, &["192.168.1.1"]);
+
+        state.dns_custom.text = "1.1.1.1 basura".to_owned();
+        apply_dns(&mut state);
+        assert!(rx.try_recv().is_err(), "junk must not reach the provider");
+
+        state.dns_custom.text = "9.9.9.9, 149.112.112.112".to_owned();
+        apply_dns(&mut state);
+        assert_eq!(
+            sent_dns(&rx),
+            Some(Some(vec!["9.9.9.9".to_owned(), "149.112.112.112".to_owned()]))
+        );
+    }
+
+    #[test]
+    fn dns_controls_do_nothing_without_a_profile_or_while_pending() {
+        for (editable, pending) in [(false, false), (true, true)] {
+            let (commands, rx) = provider::channel();
+            let mut state = state();
+            state.commands = commands;
+            state.data.dns = crate::network::DnsInfo {
+                servers: vec!["192.168.1.1".to_owned()],
+                automatic: true,
+                editable,
+                pending,
+                ..crate::network::DnsInfo::default()
+            };
+
+            select_dns(&mut state, DnsChoice::Cloudflare);
+            select_dns(&mut state, DnsChoice::Custom);
+            state.dns_custom.text = "9.9.9.9".to_owned();
+            apply_dns(&mut state);
+
+            assert!(
+                rx.try_recv().is_err(),
+                "editable={editable} pending={pending} must not write"
+            );
+            assert!(!state.dns_editing, "the editor stays closed");
+        }
+    }
+
+    #[test]
+    fn the_highlight_follows_the_profile_not_a_stored_choice() {
+        let mut state = state();
+        state.data.dns = dns_info(true, &["192.168.1.1"]);
+        assert_eq!(dns_choice(&state), DnsChoice::Dhcp);
+
+        state.data.dns = dns_info(false, &["1.1.1.1", "1.0.0.1"]);
+        assert_eq!(dns_choice(&state), DnsChoice::Cloudflare);
+
+        state.data.dns = dns_info(false, &["8.8.8.8", "8.8.4.4"]);
+        assert_eq!(dns_choice(&state), DnsChoice::Google);
+
+        state.data.dns = dns_info(false, &["9.9.9.9"]);
+        assert_eq!(dns_choice(&state), DnsChoice::Custom);
+
+        state.dns_editing = true;
+        assert_eq!(
+            dns_choice(&state),
+            DnsChoice::Custom,
+            "an open editor is always the custom choice"
+        );
     }
 
     #[test]

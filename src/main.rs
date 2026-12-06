@@ -1334,6 +1334,12 @@ fn panel_demo() -> network::PanelData {
             device: network::Path::try_from("/org/freedesktop/NetworkManager/Devices/3")
                 .expect("a literal object path"),
         }),
+        dns: network::DnsInfo {
+            servers: vec!["192.168.1.1".to_owned()],
+            automatic: true,
+            editable: true,
+            ..network::DnsInfo::default()
+        },
         scanning: false,
         unavailable: false,
         wireless: true,
@@ -1405,6 +1411,14 @@ fn scene_panel_details_portal(state: &mut network::panel::State) {
     state.details = network::panel::DetailsState::Portal;
 }
 
+fn scene_panel_details_custom(state: &mut network::panel::State) {
+    state.data = panel_demo();
+    state.view = network::panel::PanelView::Details;
+    state.details = network::panel::DetailsState::Connected;
+    state.dns_editing = true;
+    state.dns_custom = rune::TextEdit::new("1.1.1.1, 1.0.0.1");
+}
+
 /// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.
 const PANEL_SCENES: &[(&str, fn(&mut network::panel::State))] = &[
     ("panel-list", scene_panel_list),
@@ -1414,6 +1428,7 @@ const PANEL_SCENES: &[(&str, fn(&mut network::panel::State))] = &[
     ("panel-scanning", scene_panel_scanning),
     ("panel-details", scene_panel_details),
     ("panel-details-portal", scene_panel_details_portal),
+    ("panel-details-custom", scene_panel_details_custom),
 ];
 
 /// The headless states `--scene battery-*` and `--scene network-*` render; `--crop` keeps one

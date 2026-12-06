@@ -5,16 +5,19 @@ use std::collections::HashMap;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
-use crate::network::backend::{self, Backend, Error, Progress, Settings, Tracked};
+use crate::network::backend::{
+    self, Backend, DnsOutcome, Error, Progress, Settings, Tracked,
+};
 use crate::network::{
-    Attempt, Connectivity, Current, Kind, Known, Network, PanelData, Path, Snapshot, decode_ssid,
-    dedupe_networks, is_secured, signal_bars, sort_networks,
+    Attempt, Connectivity, Current, DnsInfo, Kind, Known, Network, PanelData, Path, Snapshot,
+    decode_ssid, dedupe_networks, is_secured, signal_bars, sort_networks,
 };
 
 const MANAGER_IFACE: &str = "org.freedesktop.NetworkManager";
 const DEVICE_IFACE: &str = "org.freedesktop.NetworkManager.Device";
 const WIRELESS_IFACE: &str = "org.freedesktop.NetworkManager.Device.Wireless";
 const AP_IFACE: &str = "org.freedesktop.NetworkManager.AccessPoint";
+const IP4_IFACE: &str = "org.freedesktop.NetworkManager.IP4Config";
 const SETTINGS_IFACE: &str = "org.freedesktop.NetworkManager.Settings";
 const CONNECTION_IFACE: &str = "org.freedesktop.NetworkManager.Settings.Connection";
 const ACTIVE_IFACE: &str = "org.freedesktop.NetworkManager.Connection.Active";
@@ -245,14 +248,7 @@ impl Nm {
         let connection = self.proxy(profile, CONNECTION_IFACE)?;
         let stored: HashMap<String, HashMap<String, OwnedValue>> =
             connection.call("GetSettings", &())?;
-        let mut settings: Settings = HashMap::with_capacity(stored.len());
-        for (group, keys) in stored {
-            let values = keys
-                .into_iter()
-                .map(|(key, value)| (key, Value::from(value)))
-                .collect();
-            settings.insert(group, values);
-        }
+        let mut settings = settings_map(stored);
         let security = settings
             .entry("802-11-wireless-security".to_owned())
             .or_default();
@@ -263,6 +259,63 @@ impl Nm {
         let _: HashMap<String, HashMap<String, OwnedValue>> =
             connection.call("Update2", &(settings, UPDATE2_TO_DISK))?;
         Ok(())
+    }
+
+    /// The active connection's live servers and whether its saved profile can be edited.
+    fn dns_info(&self) -> DnsInfo {
+        let mut info = DnsInfo::default();
+        let Some(primary) = &self.primary else {
+            return info;
+        };
+        let Ok(active) = self.proxy(primary, ACTIVE_IFACE) else {
+            return info;
+        };
+        let ip4: Path = active.get_property("Ip4Config").unwrap_or_else(|_| root());
+        if ip4.as_str() != "/"
+            && let Ok(proxy) = self.proxy(&ip4, IP4_IFACE)
+        {
+            let data: Vec<HashMap<String, OwnedValue>> =
+                proxy.get_property("NameserverData").unwrap_or_default();
+            info.servers = data
+                .iter()
+                .filter_map(|entry| {
+                    let value = entry.get("address")?.try_clone().ok()?;
+                    String::try_from(value).ok()
+                })
+                .collect();
+            if info.servers.is_empty() {
+                let legacy: Vec<u32> = proxy.get_property("Nameservers").unwrap_or_default();
+                info.servers = legacy
+                    .into_iter()
+                    .map(|address| std::net::Ipv4Addr::from(address).to_string())
+                    .collect();
+            }
+        }
+        let profile: Path = active.get_property("Connection").unwrap_or_else(|_| root());
+        if profile.as_str() == "/" {
+            return info;
+        }
+        let Ok(connection) = self.proxy(&profile, CONNECTION_IFACE) else {
+            return info;
+        };
+        let settings: HashMap<String, HashMap<String, OwnedValue>> =
+            match connection.call("GetSettings", &()) {
+                Ok(settings) => settings,
+                Err(_) => return info,
+            };
+        let saved = connection
+            .get_property::<String>("Filename")
+            .is_ok_and(|filename| profile_is_saved(&filename));
+        info.editable = saved && backend::profile_is_wifi(&settings);
+        info.automatic = settings
+            .get("ipv4")
+            .and_then(|ipv4| ipv4.get("ignore-auto-dns"))
+            .and_then(|value| {
+                let value = value.try_clone().ok()?;
+                bool::try_from(value).ok()
+            })
+            .is_none_or(|ignore| !ignore);
+        info
     }
 }
 
@@ -332,10 +385,12 @@ impl Backend for Nm {
             Some(active) => Some(self.attempt(&active)?),
             None => None,
         };
+        let dns = self.dns_info();
         Ok(PanelData {
             networks,
             known,
             current: self.current()?,
+            dns,
             scanning: false,
             unavailable: false,
             wireless,
@@ -441,6 +496,41 @@ impl Backend for Nm {
             .map_err(|err| Error(err.to_string()))
     }
 
+    fn set_dns(&mut self, servers: Option<&[String]>) -> Result<DnsOutcome, Error> {
+        let primary = self
+            .primary
+            .clone()
+            .ok_or_else(|| Error("no active connection".to_owned()))?;
+        let device_path = self
+            .device
+            .clone()
+            .ok_or_else(|| Error("no Wi-Fi device".to_owned()))?;
+        let active = self.proxy(&primary, ACTIVE_IFACE)?;
+        let profile: Path = active.get_property("Connection")?;
+        if profile.as_str() == "/" {
+            return Err(Error("the network has no saved profile".to_owned()));
+        }
+        let connection = self.proxy(&profile, CONNECTION_IFACE)?;
+        let stored: HashMap<String, HashMap<String, OwnedValue>> =
+            connection.call("GetSettings", &())?;
+        let mut settings = settings_map(stored);
+        backend::set_dns_settings(&mut settings, servers)?;
+        let _: HashMap<String, HashMap<String, OwnedValue>> =
+            connection.call("Update2", &(settings, UPDATE2_TO_DISK))?;
+
+        let device = self.proxy(&device_path, DEVICE_IFACE)?;
+        let (applied, version): (HashMap<String, HashMap<String, OwnedValue>>, u64) =
+            device.call("GetAppliedConnection", &(0u32,))?;
+        let mut applied = settings_map(applied);
+        backend::set_dns_settings(&mut applied, servers)?;
+        let reapplied: Result<(), zbus::Error> =
+            device.call("Reapply", &(applied, version, 0u32));
+        match reapplied {
+            Ok(()) => Ok(DnsOutcome::Applied),
+            Err(_) => Ok(DnsOutcome::SavedOnly),
+        }
+    }
+
     fn tracked(&self) -> Tracked {
         Tracked {
             manager: true,
@@ -451,6 +541,19 @@ impl Backend for Nm {
             panel: false,
         }
     }
+}
+
+/// Converts the owned map `GetSettings` and `GetAppliedConnection` return into a writable one.
+fn settings_map(stored: HashMap<String, HashMap<String, OwnedValue>>) -> Settings {
+    let mut settings: Settings = HashMap::with_capacity(stored.len());
+    for (group, keys) in stored {
+        let values = keys
+            .into_iter()
+            .map(|(key, value)| (key, Value::from(value)))
+            .collect();
+        settings.insert(group, values);
+    }
+    settings
 }
 
 /// The root path NetworkManager uses for "none".
