@@ -3,16 +3,25 @@
 //! One per display. The bar hands it the button's rect and shows the card below it; the card is
 //! an overlay of its own so the Wi-Fi panel and this one never share state.
 
-use rune::{Key, KeyEvent, OutsideArea, OverlayHandle, OverlayPlacement, PointerButton, Tx};
+use rune::{
+    Cx, Cursor, El, Family, Key, KeyEvent, OutsideArea, OverlayHandle, OverlayPlacement,
+    PointerButton, SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text,
+};
 
 use crate::network::panel;
 use crate::palette;
+use crate::toggle;
 
 /// The card's width and its height bounds, and the gap under the bar button.
 pub const PANEL_W: f32 = 220.0;
 pub const MIN_H: f32 = 110.0;
 pub const MAX_H: f32 = 320.0;
 pub const PANEL_GAP: f32 = 6.0;
+
+/// The card's title: Inter at its blackest cut, like the Wi-Fi card's heading.
+const TITLE: TextStyle = TextStyle::new(13.0, 900.0).family(Family::Named("Inter"));
+/// The section label: light and a step under body size, so it separates rather than competes.
+const SECTION: TextStyle = TextStyle::new(10.5, 300.0).family(Family::Named("Inter"));
 
 /// The card's own state, one per display.
 pub struct State {
@@ -145,6 +154,61 @@ pub fn outside_press(state: &mut State, button: PointerButton, tx: &mut Tx) {
     if button == PointerButton::Primary {
         close(state, tx);
     }
+}
+
+/// The card: a title, one section label and the Toggle it names.
+pub fn view(state: &State, cx: &mut Cx<State>) -> El {
+    let dark = cx.system_dark();
+    let colors = state.palette.colors(dark);
+    let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
+    let switches = toggle::toggle_colors(dark, colors.accent);
+    col()
+        .w(PANEL_W)
+        .padding(12.0)
+        .gap(6.0)
+        .on_layout(|state: &mut State, rect| state.card_layout(rect))
+        .fill(state.palette.tint(dark, blur))
+        .system_material(SystemMaterial::Glass)
+        .radius(6.0)
+        .border(2.0, colors.divider)
+        .child(
+            row()
+                .h(28.0)
+                .items_center()
+                .child(text("Control Center").font(TITLE).color(colors.heading)),
+        )
+        .child(el().w_full().h(1.0).fill(colors.divider))
+        .child(
+            col()
+                .w_full()
+                .gap(4.0)
+                .child(
+                    text("Look & feel")
+                        .font(SECTION)
+                        .color(colors.variant)
+                        .px(6.0)
+                        .pt(4.0)
+                        .pb(2.0),
+                )
+                .child(
+                    row()
+                        .w_full()
+                        .h(28.0)
+                        .items_center()
+                        .justify_end()
+                        .px(6.0)
+                        .child(
+                            toggle::view(state.switch_on, &switches)
+                                .hit()
+                                .cursor(Cursor::Pointer)
+                                .role("switch")
+                                .label("Look & feel")
+                                .on_press(|state: &mut State| {
+                                    state.switch_on = !state.switch_on;
+                                }),
+                        ),
+                ),
+        )
 }
 
 #[cfg(test)]

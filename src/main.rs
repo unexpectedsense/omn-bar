@@ -191,6 +191,10 @@ struct Bar {
     network_rect: [f32; 4],
     /// This display's Wi-Fi panel overlay, shown when the module is pressed.
     network_panel: Option<OverlayHandle<network::panel::State>>,
+    /// The control button's last laid-out rect, for anchoring its card below it.
+    controls_rect: [f32; 4],
+    /// This display's control centre card, shown when the button is pressed.
+    controls_panel: Option<OverlayHandle<control_center::State>>,
     /// The provider inbox shared by every display and the panel.
     network_commands: network::provider::Commands,
     /// The count of observers that keep the bandwidth sample alive.
@@ -224,6 +228,8 @@ fn init() -> Bar {
         network: network::State::default(),
         network_rect: [0.0; 4],
         network_panel: None,
+        controls_rect: [0.0; 4],
+        controls_panel: None,
         network_commands: network::provider::Commands::detached(),
         network_interest: network::provider::Interest::default(),
         scale: 1.0,
@@ -239,6 +245,18 @@ impl Bar {
     fn toggle_panel(&mut self) {
         let (Some(panel), rect, width) =
             (self.network_panel.clone(), self.network_rect, self.width)
+        else {
+            return;
+        };
+        panel.update(move |state, _| {
+            state.trigger = rect;
+            state.toggle(width);
+        });
+    }
+
+    /// Shows this display's control card under the button, or hides it if already open.
+    fn toggle_controls(&mut self) {
+        let (Some(panel), rect, width) = (self.controls_panel.clone(), self.controls_rect, self.width)
         else {
             return;
         };
@@ -363,7 +381,12 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         right = right.child(item_cluster(&s.items.right, s.hovered, &colors, &t));
     }
     let right = right
-        .child(control_button(&colors, &t, dark).mr(CONTROL_GAP))
+        .child(
+            control_button(&colors, &t, dark)
+                .mr(CONTROL_GAP)
+                .on_layout(|s: &mut Bar, rect| s.controls_rect = rect)
+                .on_press(|s: &mut Bar| s.toggle_controls()),
+        )
         // .child(text(s.clock.time.clone()).font(CLOCK).color(colors.base))
         .child(el().w(1.0).h(13.0).fill(colors.divider))
         .child(
@@ -447,8 +470,8 @@ fn control_button(colors: &palette::Colors, t: &tok::Theme, dark: bool) -> El {
         .hit()
         .cursor(Cursor::Pointer)
         .role("button")
-        .label("Centro de control")
-        .help("Centro de control")
+        .label("Control Center")
+        .help("Control Center")
         .child(
             col()
                 .gap(CONTROL_STACK_GAP)
@@ -652,6 +675,7 @@ fn main() {
         let network_interest = network::provider::Interest::default();
         let mut bars: Vec<OverlayHandle<Bar>> = Vec::new();
         let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
+        let mut controls: Vec<OverlayHandle<control_center::State>> = Vec::new();
         for display in displays {
             let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
             let height = (display.size.1 as f32 / display.scale.max(0.1) as f32).max(64.0);
@@ -702,6 +726,49 @@ fn main() {
             let installed = panel_handle.clone();
             panel_handle.update(move |state, _| state.set_handle(installed.clone()));
             panels.push(panel_handle.clone());
+            // The control card never asks for more than what is left below the bar either.
+            let control_max = control_center::MAX_H
+                .min((height - SURFACE - control_center::PANEL_GAP).max(control_center::MIN_H));
+            let mut control_state = control_center::State::for_display(palette);
+            control_state.max_height = control_max;
+            let control_handle = app.overlay(
+                OverlaySpec {
+                    name: "omn-bar-controls",
+                    size: (control_center::PANEL_W, control_center::MIN_H),
+                    edge: ScreenEdge::Top,
+                    margin: 0.0,
+                    align: Align::Start,
+                    inset: 0.0,
+                    interactive: true,
+                    view: control_center::view,
+                }
+                .options(OverlayOptions {
+                    display: target(display),
+                    input: OverlayInput::All,
+                    keys: KeyPolicy::OnDemand,
+                    prewarm: true,
+                    ..Default::default()
+                })
+                .sizing(ContentSizing::FitHeight)
+                .min_size((control_center::PANEL_W, control_center::MIN_H))
+                .max_size((control_center::PANEL_W, control_max))
+                .wayland_layer(WaylandLayer::Overlay)
+                .exclusive_zone(ExclusiveZone::Ignore)
+                .outside(
+                    match &display.name {
+                        Some(name) => format!("omn-bar-controls-{name}"),
+                        None => "omn-bar-controls".to_owned(),
+                    },
+                    control_center::outside_press,
+                )
+                .on_key(control_center::on_key),
+                control_state,
+            );
+            let control_installed = control_handle.clone();
+            control_handle.update(move |state, _| {
+                state.set_handle(control_installed.clone())
+            });
+            controls.push(control_handle.clone());
             let handle = app.overlay(
                 OverlaySpec {
                     name: "omn-bar",
@@ -743,6 +810,8 @@ fn main() {
                     network: network::State::default(),
                     network_rect: [0.0; 4],
                     network_panel: Some(panel_handle),
+                    controls_rect: [0.0; 4],
+                    controls_panel: Some(control_handle),
                     network_commands: network_commands.clone(),
                     network_interest: network_interest.clone(),
                     scale: display.scale as f32,
@@ -808,7 +877,7 @@ fn main() {
                 eprintln!("omn-bar: no control socket at {}: {err}", path.display());
             }
         }
-        watch_config(bars.clone(), panels);
+        watch_config(bars.clone(), panels, controls);
         let feeds = bars;
         niri::watch(move |model| {
             for bar in &feeds {
@@ -830,6 +899,21 @@ fn main() {
                             (120.0, 80.0),
                             toggle_preview_init,
                             toggle_preview,
+                        )
+                    },
+                )
+                .into(),
+            );
+            windows.push(
+                WindowSpec::new(
+                    "omn-bar-controls",
+                    AppSpec {
+                        scenes: CONTROL_SCENES,
+                        ..AppSpec::new(
+                            "omn-bar-controls",
+                            (220.0, 140.0),
+                            controls_preview_init,
+                            control_center::view,
                         )
                     },
                 )
@@ -887,7 +971,11 @@ fn client_mode(name: &str) -> i32 {
 /// generator can retheme the desktop — or a developer add an item — while the bar runs. The stats
 /// run on this thread, never in the frame loop, and a half-written or broken file keeps what is
 /// already on screen.
-fn watch_config(bars: Vec<OverlayHandle<Bar>>, panels: Vec<OverlayHandle<network::panel::State>>) {
+fn watch_config(
+    bars: Vec<OverlayHandle<Bar>>,
+    panels: Vec<OverlayHandle<network::panel::State>>,
+    controls: Vec<OverlayHandle<control_center::State>>,
+) {
     let colours = palette::path();
     let battery_path = battery::config::path();
     let network_path = network::config::path();
@@ -912,7 +1000,7 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>, panels: Vec<OverlayHandle<network
             let stamp = palette::stamp(colours.as_deref());
             if stamp != last_colours {
                 last_colours = stamp;
-                reload_colours(&bars, &panels);
+                reload_colours(&bars, &panels, &controls);
             }
             let stamp = battery::config::stamp(battery_path.as_deref());
             if stamp != last_battery {
@@ -939,7 +1027,11 @@ fn watch_config(bars: Vec<OverlayHandle<Bar>>, panels: Vec<OverlayHandle<network
 }
 
 /// Repaints every bar with the palette file's colours, or the theme's when the file is gone.
-fn reload_colours(bars: &[OverlayHandle<Bar>], panels: &[OverlayHandle<network::panel::State>]) {
+fn reload_colours(
+    bars: &[OverlayHandle<Bar>],
+    panels: &[OverlayHandle<network::panel::State>],
+    controls: &[OverlayHandle<control_center::State>],
+) {
     match palette::read() {
         Ok((next, warnings)) => {
             for warning in warnings {
@@ -956,6 +1048,9 @@ fn reload_colours(bars: &[OverlayHandle<Bar>], panels: &[OverlayHandle<network::
             for panel in panels {
                 panel.update(move |s, _| s.palette = next);
             }
+            for control in controls {
+                control.update(move |s, _| s.palette = next);
+            }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             // Removed while running: fall back to the theme's colours, but do not write the file
@@ -965,6 +1060,9 @@ fn reload_colours(bars: &[OverlayHandle<Bar>], panels: &[OverlayHandle<network::
             }
             for panel in panels {
                 panel.update(move |s, _| s.palette = palette::Palette::default());
+            }
+            for control in controls {
+                control.update(move |s, _| s.palette = palette::Palette::default());
             }
         }
         Err(err) => eprintln!("omn-bar: {err}"),
@@ -1497,6 +1595,25 @@ const TOGGLE_SCENES: &[(&str, fn(&mut TogglePreview))] = &[
     ("toggle-dark-on", scene_toggle_dark_on),
     ("toggle-light-off", scene_toggle_light_off),
     ("toggle-light-on", scene_toggle_light_on),
+];
+
+/// The control card's headless preview; `--window omn-bar-controls` renders it.
+fn controls_preview_init() -> control_center::State {
+    control_center::State::for_display(palette::Palette::default())
+}
+
+fn scene_controls_off(state: &mut control_center::State) {
+    state.switch_on = false;
+}
+
+fn scene_controls_on(state: &mut control_center::State) {
+    state.switch_on = true;
+}
+
+/// The control card's headless scenes; `--window omn-bar-controls --scene controls-*`.
+const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
+    ("controls-off", scene_controls_off),
+    ("controls-on", scene_controls_on),
 ];
 
 /// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.

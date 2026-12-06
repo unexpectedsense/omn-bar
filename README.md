@@ -141,6 +141,15 @@ for s in list secret connecting error scanning details details-portal details-cu
 done
 ```
 
+The control centre card opens from the switch icon left of the date. Its snapshots regenerate with:
+
+```sh
+for s in off on; do
+  cargo run -- --window omn-bar-controls --scene "controls-$s" \
+    --snap "snapshots/controls-dark-$s.png" --size 220x140 --scale 2 --theme dark --at 1.0
+done
+```
+
 Limitations: there is no secret agent, so a new protected network is typed in the panel; the
 resulting profile is saved to disk and joins `Redes conocidas`, where it can be reconnected or
 forgotten. An open network is used only for the session and is not saved. NetworkManager writes
