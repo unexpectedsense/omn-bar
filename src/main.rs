@@ -1514,7 +1514,7 @@ fn scene_panel_error(state: &mut network::panel::State) {
     state.data = panel_demo();
     state.error = Some((
         ap(3),
-        "No se pudo conectar; revisa la contraseña".to_owned(),
+        "Couldn't connect; check the password".to_owned(),
     ));
 }
 

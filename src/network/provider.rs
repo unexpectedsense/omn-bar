@@ -570,7 +570,7 @@ impl Provider {
         self.publish_panel();
         let result = match self.backend.as_mut() {
             Some(backend) => backend.set_dns(servers.as_deref()),
-            None => Err(backend::Error("NetworkManager no está disponible".to_owned())),
+            None => Err(backend::Error("NetworkManager unavailable".to_owned())),
         };
         self.dns_pending = false;
         self.panel.dns.pending = false;
@@ -579,13 +579,13 @@ impl Provider {
         match result {
             Ok(DnsOutcome::Applied) => {}
             Ok(DnsOutcome::SavedOnly) => {
-                let text = "Guardado; se aplicará en la próxima conexión".to_owned();
+                let text = "Saved; it will apply on the next connection".to_owned();
                 self.panel.dns.notice = Some(text.clone());
                 self.dns_message = Some(DnsMessage::Notice(text));
             }
             Err(err) => {
                 eprintln!("omn-bar: network: dns: {}", err.0);
-                let text = "No se pudo aplicar el DNS".to_owned();
+                let text = "Couldn't apply the DNS".to_owned();
                 self.panel.dns.error = Some(text.clone());
                 self.dns_message = Some(DnsMessage::Error(text));
             }
@@ -1429,7 +1429,7 @@ mod tests {
         assert!(!provider.panel.dns.pending);
         assert_eq!(
             provider.panel.dns.error.as_deref(),
-            Some("No se pudo aplicar el DNS"),
+            Some("Couldn't apply the DNS"),
             "the section gets a short message, not the D-Bus text"
         );
         assert!(provider.panel.dns.notice.is_none());

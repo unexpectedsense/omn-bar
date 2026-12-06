@@ -99,24 +99,24 @@ from a resting bar.
 
 Clicking the indicator opens the panel below it, on the display whose bar was clicked. The header
 has the `Wi-Fi` title and a switch for `WirelessEnabled`; the current network gets a row with the
-fan, the SSID, a check and `Desconectar`. Opening scans once and then follows
+fan, the SSID, a check and `Disconnect`. Opening scans once and then follows
 `AccessPointAdded`/`AccessPointRemoved`; rows are deduplicated by SSID (the strongest AP wins)
-and empty SSIDs are hidden. The list is split into `Redes conocidas` (saved profiles minus the
-current one; in range first by signal, then the dimmed out-of-range ones by name) and `Redes
-disponibles` (the scan minus the current and known SSIDs, by signal). A lock marks protected
-networks. Saved rows add `Olvidar`, which asks for a second press before deleting the profile.
+and empty SSIDs are hidden. The list is split into `Known networks` (saved profiles minus the
+current one; in range first by signal, then the dimmed out-of-range ones by name) and `Available
+networks` (the scan minus the current and known SSIDs, by signal). A lock marks protected
+networks. Saved rows add `Forget`, which asks for a second press before deleting the profile.
 
 Known and open networks connect on click, including a saved profile with no access point in
 range. A new protected network expands a password field (eight characters minimum) and
-`Conectar`, or Return; the secret is passed to NetworkManager once to create a saved profile,
+`Connect`, or Return; the secret is passed to NetworkManager once to create a saved profile,
 and omn-bar never stores, logs or keeps it after the attempt. A wrong key reopens the field, a
 saved key that stopped working (the router's password changed) reopens it too when its AP is in
-range, and any other failure shows `No se pudo conectar` and leaves the row retryable. The
-footer's `Configuración de red…` replaces the panel content with a details view (header,
+range, and any other failure shows `Couldn't connect` and leaves the row retryable. The
+footer's `Network settings…` replaces the panel content with a details view (header,
 connection grid, DNS controls and, in the portal look, a captive-portal block); the back arrow
 or Escape returns to the list and a press outside closes the panel. The signal, IP, gateway and
 ping values are still placeholders, but the DNS section is live: it shows the active connection's
-resolvers, `DHCP`, `Cloudflare` and `Google` apply their preset, and `Personalizado` opens a field
+resolvers, `DHCP`, `Cloudflare` and `Google` apply their preset, and `Custom` opens a field
 for one to three IPv4 addresses. A change writes the saved profile and reapplies it to the device
 without dropping Wi-Fi; if `Reapply` is refused the profile stays saved for the next connection.
 A network without a saved profile disables the controls. IPv6 DNS is not supported yet. The
@@ -151,7 +151,7 @@ done
 ```
 
 Limitations: there is no secret agent, so a new protected network is typed in the panel; the
-resulting profile is saved to disk and joins `Redes conocidas`, where it can be reconnected or
+resulting profile is saved to disk and joins `Known networks`, where it can be reconnected or
 forgotten. An open network is used only for the session and is not saved. NetworkManager writes
 the key in its own keyfile and keeps its default `autoconnect`, so a saved network may join on a
 later boot; omn-bar itself never stores or logs the password. There is no iwd backend yet (the
@@ -247,7 +247,7 @@ it again. Old `colors.jsonc` files with `battery`, `battery_warning`, `battery_c
 ### Network signals
 
 `~/.config/omynix/apps/omn-bar/network.jsonc`, or `$OMN_BAR_NETWORK`. The only key is
-`advanced_command`, a program and its arguments reserved for a future "Avanzado…" link in the
+`advanced_command`, a program and its arguments reserved for a future "Advanced…" link in the
 details view. The footer no longer runs it, and an empty list no longer hides the footer; it
 just leaves no command to run. `$HOME` expands when the command would run, not when the file
 is read.

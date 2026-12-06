@@ -1,7 +1,7 @@
 //! The network panel's settings: `~/.config/omynix/apps/omn-bar/network.jsonc`, or
 //! `$OMN_BAR_NETWORK`.
 //!
-//! Right now the file only names a command reserved for a future "Avanzado…" link; the
+//! Right now the file only names a command reserved for a future "Advanced…" link; the
 //! panel's footer opens the built-in details view instead.
 //!
 //! ```jsonc
@@ -21,7 +21,7 @@ use serde_json::Value;
 
 use crate::jsonc;
 
-/// The command a future "Avanzado…" link runs when the file does not replace it.
+/// The command a future "Advanced…" link runs when the file does not replace it.
 const DEFAULT_COMMAND: [&str; 4] = [
     "rio",
     "-e",
@@ -31,7 +31,7 @@ const DEFAULT_COMMAND: [&str; 4] = [
 
 /// The file the first run writes, with a note on the one choice.
 const FIRST_RUN: &str = r##"{
-  // A command reserved for a future "Avanzado…" link. The footer no longer runs it;
+  // A command reserved for a future "Advanced…" link. The footer no longer runs it;
   // an empty list simply leaves no command. "$HOME" expands when it runs.
   "advanced_command": ["rio", "-e", "wifitui", "--theme=$HOME/.config/wifitui/theme.toml"]
 }
