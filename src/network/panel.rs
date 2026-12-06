@@ -627,7 +627,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .fill(state.palette.tint(dark, blur))
         .system_material(SystemMaterial::Glass)
         .radius(6.0)
-        .border(1.0, colors.divider);
+        .border(2.0, colors.divider);
 
     match state.view {
         PanelView::Main => main_view(card, state, &colors, &t, cx.is_reduced_motion()),
