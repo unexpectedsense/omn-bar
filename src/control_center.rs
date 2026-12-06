@@ -97,10 +97,9 @@ impl State {
     }
 }
 
-/// Where the card opens: its right edge under the button's, clamped inside the display.
+/// Where the card opens: against the display's right edge, six points in.
 pub fn placement(trigger: [f32; 4], display_width: f32) -> OverlayPlacement {
-    let max_x = (display_width - PANEL_W - 8.0).max(8.0);
-    let x = (trigger[0] + trigger[2] - PANEL_W).clamp(8.0, max_x);
+    let x = (display_width - PANEL_W - PANEL_GAP).max(PANEL_GAP);
     let y = trigger[1] + trigger[3] + PANEL_GAP;
     OverlayPlacement::Rect {
         x,
@@ -230,12 +229,12 @@ mod tests {
     }
 
     #[test]
-    fn the_card_hangs_below_the_trigger_and_aligns_its_right_edge() {
+    fn the_card_sits_six_points_inside_the_right_edge() {
         let placed = placement([900.0, 0.0, 30.0, 33.0], 1280.0);
         assert_eq!(
             placed,
             OverlayPlacement::Rect {
-                x: 710.0,
+                x: 1054.0,
                 y: 39.0,
                 width: PANEL_W,
                 height: MIN_H
@@ -244,20 +243,12 @@ mod tests {
     }
 
     #[test]
-    fn the_card_clamps_inside_the_display() {
+    fn a_narrow_display_keeps_the_card_six_points_in() {
+        let placed = placement([0.0, 0.0, 10.0, 33.0], 200.0);
         assert_eq!(
-            placement([1250.0, 0.0, 30.0, 33.0], 1280.0),
+            placed,
             OverlayPlacement::Rect {
-                x: 1052.0,
-                y: 39.0,
-                width: PANEL_W,
-                height: MIN_H
-            }
-        );
-        assert_eq!(
-            placement([0.0, 0.0, 10.0, 33.0], 1280.0),
-            OverlayPlacement::Rect {
-                x: 8.0,
+                x: 6.0,
                 y: 39.0,
                 width: PANEL_W,
                 height: MIN_H
@@ -270,7 +261,7 @@ mod tests {
         let mut state = state();
         state.trigger = [900.0, 0.0, 30.0, 33.0];
         assert!(state.toggle(1280.0));
-        assert_eq!(state.origin, (710.0, 39.0));
+        assert_eq!(state.origin, (1054.0, 39.0));
         assert!(!state.toggle(1280.0));
         assert!(!state.open);
     }
@@ -323,7 +314,7 @@ mod tests {
         assert_eq!(state.card[3], 300.0);
         assert_eq!(
             state.panel_hole().holes[1],
-            [710.0, 39.0, PANEL_W, 300.0]
+            [1054.0, 39.0, PANEL_W, 300.0]
         );
     }
 

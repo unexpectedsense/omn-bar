@@ -29,9 +29,6 @@ const SWEEP_START: f32 = -90.0;
 const SWEEP_DEG: f32 = 90.0;
 const ARC_STEPS: usize = 8;
 const STROKE: f32 = 1.4;
-/// How far the fan's ink stops short of the module's right edge: the row's 4 pt padding plus the
-/// canvas room after the outer arc's round cap.
-pub const ICON_RIGHT_INSET: f32 = 4.0 + (ART_W - (CENTER[0] + RADII[2] + STROKE / 2.0));
 /// The dot at the fan's origin.
 const DOT_RADIUS: f32 = 1.3;
 const DOT_STEPS: usize = 12;

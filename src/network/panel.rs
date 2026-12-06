@@ -316,11 +316,9 @@ impl State {
     }
 }
 
-/// Where the card opens: its right edge under the fan's, clamped inside the display.
+/// Where the card opens: against the display's right edge, six points in.
 pub fn placement(trigger: [f32; 4], display_width: f32) -> OverlayPlacement {
-    let max_x = (display_width - PANEL_W - 8.0).max(8.0);
-    let icon_right = trigger[0] + trigger[2] - crate::network::ICON_RIGHT_INSET;
-    let x = (icon_right - PANEL_W).clamp(8.0, max_x);
+    let x = (display_width - PANEL_W - PANEL_GAP).max(PANEL_GAP);
     let y = trigger[1] + trigger[3] + PANEL_GAP;
     OverlayPlacement::Rect {
         x,
@@ -1921,29 +1919,26 @@ mod tests {
     }
 
     #[test]
-    fn placement_aligns_the_card_right_with_the_fan_and_clamps_to_the_display() {
+    fn placement_sits_six_points_inside_the_right_edge() {
         let trigger = [900.0, 0.0, 24.0, 33.0];
-        let placed = placement(trigger, 1280.0);
-        let OverlayPlacement::Rect { x, y, width, .. } = placed else {
-            panic!("a rect")
-        };
-        assert_eq!(width, PANEL_W);
-        assert_eq!(y, 39.0);
-        let right = trigger[0] + trigger[2] - crate::network::ICON_RIGHT_INSET;
-        assert!((x + PANEL_W - right).abs() < 0.01);
-
-        let left = placement([10.0, 0.0, 20.0, 33.0], 1280.0);
-        let OverlayPlacement::Rect { x, .. } = left else {
-            panic!("a rect")
-        };
-        assert_eq!(x, 8.0);
-
-        let right = placement([1260.0, 0.0, 20.0, 33.0], 1280.0);
-        let OverlayPlacement::Rect { x, .. } = right else {
-            panic!("a rect")
-        };
-        assert!(x + PANEL_W <= 1272.0);
-        assert!(x >= 8.0);
+        assert_eq!(
+            placement(trigger, 1280.0),
+            OverlayPlacement::Rect {
+                x: 1004.0,
+                y: 39.0,
+                width: PANEL_W,
+                height: MIN_H
+            }
+        );
+        assert_eq!(
+            placement([10.0, 0.0, 20.0, 33.0], 200.0),
+            OverlayPlacement::Rect {
+                x: 6.0,
+                y: 39.0,
+                width: PANEL_W,
+                height: MIN_H
+            }
+        );
     }
 
     #[test]
@@ -1979,7 +1974,7 @@ mod tests {
         state.trigger = [1292.2, 3.0, 24.0, 26.0];
         state.toggle(1366.0);
         let hole = state.panel_hole().holes[1];
-        assert!((hole[0] - 1041.2999).abs() < 0.01);
+        assert!((hole[0] - 1090.0).abs() < 0.01);
         assert_eq!(hole[1], 35.0);
         assert_eq!(hole[2], PANEL_W);
         assert_eq!(
