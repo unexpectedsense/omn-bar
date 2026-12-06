@@ -261,7 +261,9 @@ impl Bar {
             return;
         };
         panel.update(move |state, _| {
-            state.trigger = rect;
+            // The trigger is the bar-height strip at the button, so the card hangs a fixed gap
+            // below the bar instead of below the shorter 24 pt button.
+            state.trigger = [rect[0], 0.0, rect[2], SURFACE];
             state.toggle(width);
         });
     }
@@ -457,8 +459,8 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         )
 }
 
-/// The control centre's button: the reference icon as two static toggles, off over on. The
-/// popup's switch is the next step, so pressing it does nothing yet.
+/// The control centre's button: the reference icon as two static toggles, off over on. Pressing
+/// it opens the card below; pressing it again closes the card.
 fn control_button(colors: &palette::Colors, t: &tok::Theme, dark: bool) -> El {
     let switches = toggle::toggle_colors(dark, colors.accent);
     row()
@@ -911,7 +913,7 @@ fn main() {
                         scenes: CONTROL_SCENES,
                         ..AppSpec::new(
                             "omn-bar-controls",
-                            (220.0, 140.0),
+                            (220.0, 116.0),
                             controls_preview_init,
                             control_center::view,
                         )

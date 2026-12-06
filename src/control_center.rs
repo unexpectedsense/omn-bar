@@ -1,4 +1,4 @@
-//! The control centre popup: its state, lifecycle and (later) view.
+//! The control centre popup: its state, lifecycle and view.
 //!
 //! One per display. The bar hands it the button's rect and shows the card below it; the card is
 //! an overlay of its own so the Wi-Fi panel and this one never share state.
@@ -45,7 +45,9 @@ impl State {
             handle: None,
             trigger: [0.0; 4],
             origin: (0.0, 0.0),
-            card: [0.0, 0.0, PANEL_W, MIN_H],
+            // Start at the cap: until the card reports its own height, an over-covering hole is
+            // safer than one that lets a press inside the card act outside it.
+            card: [0.0, 0.0, PANEL_W, MAX_H],
             max_height: MAX_H,
             switch_on: false,
         }
@@ -156,6 +158,11 @@ pub fn outside_press(state: &mut State, button: PointerButton, tx: &mut Tx) {
     }
 }
 
+/// The card's only control: a local switch that drives no system setting yet.
+pub fn flip_switch(state: &mut State) {
+    state.switch_on = !state.switch_on;
+}
+
 /// The card: a title, one section label and the Toggle it names.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
@@ -203,9 +210,8 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                                 .cursor(Cursor::Pointer)
                                 .role("switch")
                                 .label("Look & feel")
-                                .on_press(|state: &mut State| {
-                                    state.switch_on = !state.switch_on;
-                                }),
+                                .checked(state.switch_on)
+                                .on_press(|state: &mut State| flip_switch(state)),
                         ),
                 ),
         )
@@ -296,10 +302,47 @@ mod tests {
         let mut state = state();
         state.trigger = [900.0, 0.0, 30.0, 33.0];
         state.card_layout([0.0, 0.0, PANEL_W, 140.0]);
-        assert_eq!(state.card[3], MIN_H, "a closed card ignores layout");
+        assert_eq!(
+            state.card[3], MAX_H,
+            "a closed card ignores layout and keeps the cap"
+        );
         state.toggle(1280.0);
         state.card_layout([2.0, 3.0, PANEL_W, 140.0]);
         assert_eq!(state.card, [2.0, 3.0, PANEL_W, 140.0]);
+        assert_eq!(
+            state.panel_hole().holes[1],
+            [state.origin.0 + 2.0, state.origin.1 + 3.0, PANEL_W, 140.0]
+        );
+    }
+
+    #[test]
+    fn the_first_open_hole_starts_at_the_display_cap() {
+        let mut state = state();
+        state.trigger = [900.0, 0.0, 30.0, 33.0];
+        assert!(state.toggle(1280.0));
+        assert_eq!(state.card[3], 300.0);
+        assert_eq!(
+            state.panel_hole().holes[1],
+            [710.0, 39.0, PANEL_W, 300.0]
+        );
+    }
+
+    #[test]
+    fn the_switch_flips_locally() {
+        let mut state = state();
+        flip_switch(&mut state);
+        assert!(state.switch_on);
+        flip_switch(&mut state);
+        assert!(!state.switch_on);
+    }
+
+    #[test]
+    fn closing_without_an_overlay_falls_back_to_the_window() {
+        let mut state = state();
+        state.open = true;
+        let mut tx = Tx::default();
+        close(&mut state, &mut tx);
+        assert!(!state.open, "the preview window gets the close request");
     }
 
     #[test]

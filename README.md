@@ -184,7 +184,7 @@ primary press outside the card, or the icon again closes it. Its snapshots regen
 ```sh
 for s in off on; do
   cargo run -- --window omn-bar-controls --scene "controls-$s" \
-    --snap "snapshots/controls-dark-$s.png" --size 220x140 --scale 2 --theme dark --at 1.0
+    --snap "snapshots/controls-dark-$s.png" --size 220x116 --scale 2 --theme dark --at 1.0
 done
 ```
 
