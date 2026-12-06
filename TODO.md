@@ -57,6 +57,14 @@ Done:
   `fonts.jsonc` choose the family and weight for the bar, the panel, popups, tooltips and
   rich widgets, with the glyph faces staying fallback-only.
 
+## Later: internationalisation
+
+- **One language table for every string.** All visible copy is English today and hard-coded at
+  the drawing site. A future `i18n` module should key each string (bar, panel, control centre,
+  tooltips), read a table or language file beside the other configs, and fall back to English
+  when a key or file is missing. Text resolves at view time, like the palette; the `Live`
+  bindings and the network provider stay untouched.
+
 ## Later: releases
 
 - **Source builds and executable releases for other distributions.** The Nix package stays the
