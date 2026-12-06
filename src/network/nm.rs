@@ -256,9 +256,7 @@ impl Nm {
             .entry("key-mgmt".to_owned())
             .or_insert_with(|| Value::from("wpa-psk".to_owned()));
         security.insert("psk".to_owned(), Value::from(secret.to_owned()));
-        let _: HashMap<String, HashMap<String, OwnedValue>> =
-            connection.call("Update2", &(settings, UPDATE2_TO_DISK))?;
-        Ok(())
+        update2(&connection, settings)
     }
 
     /// The active connection's live servers and whether its saved profile can be edited.
@@ -287,7 +285,9 @@ impl Nm {
                 let legacy: Vec<u32> = proxy.get_property("Nameservers").unwrap_or_default();
                 info.servers = legacy
                     .into_iter()
-                    .map(|address| std::net::Ipv4Addr::from(address).to_string())
+                    .map(|address| {
+                        std::net::Ipv4Addr::from(address.to_ne_bytes()).to_string()
+                    })
                     .collect();
             }
         }
@@ -515,8 +515,7 @@ impl Backend for Nm {
             connection.call("GetSettings", &())?;
         let mut settings = settings_map(stored);
         backend::set_dns_settings(&mut settings, servers)?;
-        let _: HashMap<String, HashMap<String, OwnedValue>> =
-            connection.call("Update2", &(settings, UPDATE2_TO_DISK))?;
+        update2(&connection, settings)?;
 
         let device = self.proxy(&device_path, DEVICE_IFACE)?;
         let (applied, version): (HashMap<String, HashMap<String, OwnedValue>>, u64) =
@@ -541,6 +540,14 @@ impl Backend for Nm {
             panel: false,
         }
     }
+}
+
+/// Saves a profile with `Update2`; its third argument is the required empty options map.
+fn update2(connection: &Proxy<'static>, settings: Settings) -> Result<(), Error> {
+    let options: HashMap<String, Value<'static>> = HashMap::new();
+    let _: HashMap<String, OwnedValue> =
+        connection.call("Update2", &(settings, UPDATE2_TO_DISK, options))?;
+    Ok(())
 }
 
 /// Converts the owned map `GetSettings` and `GetAppliedConnection` return into a writable one.

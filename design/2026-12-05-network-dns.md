@@ -58,6 +58,18 @@ profile through NetworkManager, so "Personalizado" can accept addresses.
   next action.
 - `panel-details` gets demo DNS data; a new `panel-details-custom` scene shows the editor.
 
+## Implementation notes
+
+- `Update2` takes `(a{sa{sv}} settings, u flags, a{sv} args)`; the third argument is a
+  required empty map.
+- `ipv4.dns` is an `au` whose integers are the address in network order read back in the
+  host's native order (what `inet_addr()` returns), not the big-endian integer.
+- `Update2` only changes keys present in the map, so DHCP is restored with an empty `dns`
+  array plus `ignore-auto-dns = false`, not by dropping the key.
+- A backend failure is logged to stderr; the section only says
+  "No se pudo aplicar el DNS". Sending a write collapses the editor so the highlighted
+  preset falls back to the profile when the write is refused.
+
 ## Tests
 
 - Validation accepts one to three addresses separated by commas or spaces; rejects junk,

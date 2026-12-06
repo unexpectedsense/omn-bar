@@ -584,8 +584,10 @@ impl Provider {
                 self.dns_message = Some(DnsMessage::Notice(text));
             }
             Err(err) => {
-                self.panel.dns.error = Some(err.0.clone());
-                self.dns_message = Some(DnsMessage::Error(err.0));
+                eprintln!("omn-bar: network: dns: {}", err.0);
+                let text = "No se pudo aplicar el DNS".to_owned();
+                self.panel.dns.error = Some(text.clone());
+                self.dns_message = Some(DnsMessage::Error(text));
             }
         }
         self.publish_panel();
@@ -1425,14 +1427,10 @@ mod tests {
         provider.command(Command::SetDns { servers: None });
 
         assert!(!provider.panel.dns.pending);
-        assert!(
-            provider
-                .panel
-                .dns
-                .error
-                .as_deref()
-                .is_some_and(|text| text.contains("refused")),
-            "the backend message reaches the section"
+        assert_eq!(
+            provider.panel.dns.error.as_deref(),
+            Some("No se pudo aplicar el DNS"),
+            "the section gets a short message, not the D-Bus text"
         );
         assert!(provider.panel.dns.notice.is_none());
     }

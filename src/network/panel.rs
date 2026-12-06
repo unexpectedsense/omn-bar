@@ -420,6 +420,8 @@ pub fn select_dns(state: &mut State, choice: DnsChoice) {
         DnsChoice::Custom => {
             state.dns_editing = true;
             state.dns_custom.text = state.data.dns.servers.join(", ");
+            state.data.dns.error = None;
+            state.data.dns.notice = None;
         }
         _ => {
             state.dns_editing = false;
@@ -441,6 +443,9 @@ pub fn apply_dns(state: &mut State) {
     state.commands.command(provider::Command::SetDns {
         servers: Some(servers),
     });
+    // The live profile is the source of truth: a failure must not leave Personalizado
+    // highlighted, so collapse the editor as soon as the write is sent.
+    state.dns_editing = false;
 }
 
 /// Escape goes back from the details view first; from the main view it collapses an expanded
@@ -2403,10 +2408,12 @@ mod tests {
         let mut state = state();
         state.commands = commands;
         state.data.dns = dns_info(true, &["192.168.1.1"]);
+        state.dns_editing = true;
 
         state.dns_custom.text = "1.1.1.1 basura".to_owned();
         apply_dns(&mut state);
         assert!(rx.try_recv().is_err(), "junk must not reach the provider");
+        assert!(state.dns_editing, "an invalid list keeps the editor open");
 
         state.dns_custom.text = "9.9.9.9, 149.112.112.112".to_owned();
         apply_dns(&mut state);
@@ -2414,6 +2421,24 @@ mod tests {
             sent_dns(&rx),
             Some(Some(vec!["9.9.9.9".to_owned(), "149.112.112.112".to_owned()]))
         );
+        assert!(
+            !state.dns_editing,
+            "a sent write collapses the editor so the highlight follows the profile"
+        );
+    }
+
+    #[test]
+    fn personalizado_clears_a_stale_dns_error() {
+        let mut state = state();
+        state.data.dns = crate::network::DnsInfo {
+            servers: vec!["192.168.1.1".to_owned()],
+            automatic: true,
+            editable: true,
+            error: Some("No se pudo aplicar el DNS".to_owned()),
+            ..crate::network::DnsInfo::default()
+        };
+        select_dns(&mut state, DnsChoice::Custom);
+        assert!(state.data.dns.error.is_none());
     }
 
     #[test]

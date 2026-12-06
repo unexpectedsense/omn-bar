@@ -120,13 +120,17 @@ pub fn set_dns_settings(settings: &mut Settings, servers: Option<&[String]>) -> 
                 let address: std::net::Ipv4Addr = server
                     .parse()
                     .map_err(|_| Error(format!("invalid DNS address: {server}")))?;
-                addresses.push(u32::from(address));
+                // NetworkManager's `au` holds what `inet_addr()` returns: the address bytes in
+                // network order, read back in the host's native order.
+                addresses.push(u32::from_ne_bytes(address.octets()));
             }
             ipv4.insert("dns".to_owned(), Value::from(addresses));
             ipv4.insert("ignore-auto-dns".to_owned(), Value::from(true));
         }
         None => {
-            ipv4.remove("dns");
+            // Update2 only touches keys present in the map, so clearing writes an empty
+            // array instead of dropping the key; NetworkManager then saves no DNS.
+            ipv4.insert("dns".to_owned(), Value::from(Vec::<u32>::new()));
             ipv4.insert("ignore-auto-dns".to_owned(), Value::from(false));
         }
     }
@@ -240,7 +244,7 @@ mod tests {
         let mut settings = settings_for("Home", None);
         set_dns_settings(
             &mut settings,
-            Some(&["1.1.1.1".to_owned(), "1.0.0.1".to_owned()]),
+            Some(&["8.8.4.4".to_owned(), "149.112.112.112".to_owned()]),
         )
         .unwrap();
         assert!(settings.contains_key("connection"), "other groups stay");
@@ -251,9 +255,10 @@ mod tests {
         assert_eq!(
             addresses,
             vec![
-                u32::from(std::net::Ipv4Addr::new(1, 1, 1, 1)),
-                u32::from(std::net::Ipv4Addr::new(1, 0, 0, 1)),
-            ]
+                u32::from_ne_bytes([8, 8, 4, 4]),
+                u32::from_ne_bytes([149, 112, 112, 112]),
+            ],
+            "NM wants the inet_addr() value, not the big-endian integer"
         );
         assert_eq!(
             value(&settings, "ipv4", "ignore-auto-dns")
@@ -263,7 +268,12 @@ mod tests {
         );
 
         set_dns_settings(&mut settings, None).unwrap();
-        assert!(!settings["ipv4"].contains_key("dns"));
+        let addresses =
+            Vec::<u32>::try_from(value(&settings, "ipv4", "dns").try_clone().unwrap()).unwrap();
+        assert!(
+            addresses.is_empty(),
+            "clearing writes an empty array so Update2 unsets the saved list"
+        );
         assert_eq!(
             value(&settings, "ipv4", "ignore-auto-dns")
                 .downcast_ref::<bool>()
