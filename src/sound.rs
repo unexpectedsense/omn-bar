@@ -7,11 +7,14 @@
 
 use rune::tok::{self, type_};
 use rune::{
-    Cursor, Cx, El, Family, Key, KeyEvent, OutsideArea, OverlayHandle, OverlayPlacement,
-    PointerButton, SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text,
+    Cursor, Cx, El, Family, Key, KeyEvent, OutsideArea, OverlayHandle, OverlayPlacement, Phase,
+    PointerButton, ScrollSpec, SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text,
 };
 
-use crate::device_icon::{self, DeviceIcon};
+pub mod config;
+
+use crate::audio;
+use crate::device_icon;
 use crate::network::panel;
 use crate::palette;
 use crate::settings;
@@ -52,12 +55,14 @@ const TITLE_H: f32 = 28.0;
 /// The mute button's width and the gap to the slider, as authored.
 const MUTE_W: f32 = 20.0;
 const MUTE_GAP: f32 = 10.0;
-/// The selectable outputs, in order; the first is selected on open.
-pub const OUTPUTS: [&str; 3] = ["Altavoces internos", "Auriculares Bluetooth", "HDMI / DisplayPort"];
-/// The default volume the panel opens at, in points.
+/// The high-water mark of the scrolling output list: five 24 pt rows and their hairlines, so a
+/// sixth sink scrolls inside the card instead of growing it.
+pub const LIST_MAX_H: f32 = 5.0 * 24.0 + 4.0 * 1.0;
+/// The default volume the card opens at, in points, before the provider answers.
 pub const DEFAULT_VOLUME: f32 = 65.0;
 
-/// The card's own state, one per display. Every field is local: nothing here drives the system.
+/// The card's own state, one per display. Its controls drive the real default sink through the
+/// provider's inbox; the fields here mirror the last snapshot so the frame loop never blocks.
 pub struct State {
     pub palette: palette::Palette,
     /// The shared popup border weight, set by the control card's switch.
@@ -71,17 +76,39 @@ pub struct State {
     pub origin: (f32, f32),
     pub card: [f32; 4],
     pub max_height: f32,
-    /// The slider's value, 0–100.
+    /// The slider's value, 0–100; the provider's snapshot may carry more than 100, and only the
+    /// digits show it.
     pub volume: f32,
-    /// Whether the output is muted; local only.
+    /// Whether the default sink is muted.
     pub muted: bool,
-    /// Which output the check marks; local only.
-    pub output: usize,
+    /// Whether the provider could read the sound server at all.
+    pub available: bool,
+    /// The outputs the server lists, in its own order.
+    pub sinks: Vec<audio::Sink>,
+    /// The name of the default sink; the check follows this, not a list position.
+    pub default_sink: String,
+    /// A short, fixed message after a failed action; never a tool's own text.
+    pub error: Option<&'static str>,
+    /// Inactive one-sink card outputs derived from the current cards and sinks.
+    pub candidates: Vec<audio::ActivationProfile>,
+    /// Whether the provider is switching a card profile right now; the list ignores presses.
+    pub busy: bool,
+    /// The argv the footer runs, or `None` when the footer must hide.
+    pub settings: Option<Vec<String>>,
+    /// Whether the slider has the pointer down; incoming snapshots do not move the knob then.
+    pub dragging: bool,
+    /// The provider's inbox, shared with the bar.
+    pub commands: audio::provider::Commands,
 }
 
 impl State {
     /// A closed card for one display; the overlay handle arrives when it is created.
-    pub fn for_display(palette: palette::Palette, borders: settings::Borders) -> State {
+    pub fn for_display(
+        palette: palette::Palette,
+        borders: settings::Borders,
+        commands: audio::provider::Commands,
+        settings: Option<Vec<String>>,
+    ) -> State {
         State {
             palette,
             borders,
@@ -96,7 +123,15 @@ impl State {
             max_height: MAX_H,
             volume: DEFAULT_VOLUME,
             muted: false,
-            output: 0,
+            available: false,
+            sinks: Vec::new(),
+            default_sink: String::new(),
+            error: None,
+            candidates: Vec::new(),
+            busy: false,
+            settings,
+            dragging: false,
+            commands,
         }
     }
 
@@ -124,6 +159,8 @@ impl State {
             handle.request_keys();
             handle.set_outside(Some(self.panel_hole()));
         }
+        self.commands
+            .command(audio::provider::Command::PanelOpened);
         true
     }
 
@@ -166,6 +203,8 @@ fn shut(state: &mut State) -> bool {
         return true;
     }
     state.open = false;
+    state.commands
+        .command(audio::provider::Command::PanelClosed);
     match &state.handle {
         Some(handle) => {
             handle.release_keys();
@@ -222,19 +261,118 @@ pub fn visible_arcs(volume: f32, muted: bool) -> usize {
     }
 }
 
-/// The percentage's digits; the marker is painted as its own, smaller text beside them.
+/// The percentage's digits; the marker is painted as its own, smaller text beside them. Values
+/// above 100 are real (`wpctl` allows them), so they are shown as they are; only the slider is
+/// clamped.
 pub fn percent_digits(volume: f32) -> String {
-    (volume.round().clamp(slider::MIN, slider::MAX) as i32).to_string()
+    (volume.round().max(0.0) as i32).to_string()
 }
 
-/// Sets the local volume: clamped to the range and snapped to the step.
+/// Whether the title has a number to show: audio being unavailable hides the digits and the
+/// marker rather than claim a value.
+pub fn title_shows_percent(state: &State) -> bool {
+    state.available
+}
+
+/// Sets the local volume: clamped to the range and snapped to the step. A snapshot from the
+/// server may carry more than 100, but the knob and what the slider sends never leave 0–100.
 pub fn set_volume(state: &mut State, value: f32) {
     state.volume = value.clamp(slider::MIN, slider::MAX).round();
 }
 
-/// Marks one output as checked; the others are cleared by the single index.
-pub fn select_output(state: &mut State, index: usize) {
-    state.output = index.min(OUTPUTS.len() - 1);
+impl State {
+    /// Takes one snapshot from the provider. A drag owns the knob until it is released, so an
+    /// event that lands mid-gesture cannot tug it away.
+    pub fn apply(&mut self, snapshot: audio::Snapshot) {
+        if !self.dragging {
+            self.volume = snapshot.level.volume;
+            self.muted = snapshot.level.muted;
+        }
+        self.available = snapshot.available;
+        self.candidates = audio::activation_profiles(&snapshot.cards, &snapshot.sinks);
+        self.sinks = snapshot.sinks;
+        self.default_sink = snapshot.default_sink;
+        self.error = snapshot.error;
+        self.busy = snapshot.busy;
+    }
+}
+
+/// The list position of the default sink, or `None` when the check does not name a listed one.
+pub fn active_index(state: &State) -> Option<usize> {
+    state
+        .sinks
+        .iter()
+        .position(|sink| sink.name == state.default_sink)
+}
+
+/// Asks the provider to make one listed sink the default; the check moves when it reports the new
+/// default, not before. A profile switch in flight owns the list, so presses wait.
+pub fn select_sink(state: &mut State, index: usize) {
+    if state.busy {
+        return;
+    }
+    if let Some(sink) = state.sinks.get(index) {
+        state
+            .commands
+            .command(audio::provider::Command::SetDefaultSink(sink.name.clone()));
+    }
+}
+
+/// Asks the provider to switch to one card output; the row disappears only when the server
+/// reports the new sink.
+pub fn select_profile(state: &mut State, index: usize) {
+    if state.busy {
+        return;
+    }
+    if let Some(profile) = state.candidates.get(index) {
+        state
+            .commands
+            .command(audio::provider::Command::ActivateProfile {
+                card: profile.card.clone(),
+                profile: profile.profile.clone(),
+                inferred_sink: profile.inferred_sink.clone(),
+            });
+    }
+}
+
+/// The row label for an activation-only output, per the approved wording.
+pub fn candidate_label(profile: &audio::ActivationProfile) -> String {
+    format!("{} (activar)", profile.description)
+}
+
+/// The list's section label: `Cambiando…` while a profile switch runs, `Salida` otherwise.
+pub fn list_heading(state: &State) -> &'static str {
+    if state.busy {
+        "Cambiando…"
+    } else {
+        "Salida"
+    }
+}
+
+/// Runs the configured sound settings program and closes the card; `false` leaves the card open
+/// with a short message when it could not start.
+pub fn open_settings(state: &mut State) -> bool {
+    let Some(command) = state.settings.as_ref() else {
+        return false;
+    };
+    let Some((program, args)) = command.split_first() else {
+        return false;
+    };
+    match std::process::Command::new(program).args(args).spawn() {
+        Ok(mut child) => {
+            // Reap it on a thread so a long-lived bar does not collect zombies.
+            std::thread::spawn(move || {
+                drop(child.wait());
+            });
+            shut(state);
+            true
+        }
+        Err(error) => {
+            eprintln!("omn-bar: sound settings: {error}");
+            state.error = Some("No se pudo abrir Configuración de sonido");
+            false
+        }
+    }
 }
 
 /// The card: the title, the slider, the output list and the footer.
@@ -244,7 +382,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let t = tok::theme(dark);
     let sc = slider::slider_colors(dark, colors.accent);
     let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
-    col()
+    let mut card = col()
         .w(PANEL_W)
         .padding(CARD_PAD)
         .gap(CARD_GAP)
@@ -253,37 +391,50 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .system_material(SystemMaterial::Glass)
         .radius(6.0)
         .border(state.borders.width(), colors.divider)
-        .child(title_row(state, &colors))
-        .child(slider_row(state, &colors, &sc, &t))
-        .child(outputs(state, &colors, &t))
-        .child(el().w_full().h(1.0).fill(colors.divider))
-        .child(footer(&colors, &t))
+        .child(title_row(state, &colors));
+    if !state.available {
+        return card.child(unavailable_row(&colors, &t));
+    }
+    card = card.child(slider_row(state, &colors, &sc, &t));
+    if state.error.is_some() {
+        card = card.child(error_row(state, &colors));
+    }
+    card = card.child(outputs(state, &colors, &t));
+    if state.settings.is_some() {
+        card = card
+            .child(el().w_full().h(1.0).fill(colors.divider))
+            .child(footer(&colors, &t));
+    }
+    card
 }
 
 /// The title row: `Sonido` on the left, the value on the right. The digits and the marker are
 /// two texts centred on each other, so the small `%` sits in the middle of the digits rather
-/// than on their baseline.
+/// than on their baseline. Audio that could not be read shows no number at all.
 fn title_row(state: &State, colors: &palette::Colors) -> El {
-    row()
+    let title = row()
         .h(TITLE_H)
         .items_center()
         .child(text("Sonido").font(HEADING).color(colors.heading))
-        .child(el().grow(1.0))
-        .child(
-            row()
-                .items_center()
-                .child(
-                    text(percent_digits(state.volume))
-                        .font(PERCENT)
-                        .color(colors.heading),
-                )
-                .child(
-                    text(PERCENT_MARKER)
-                        .font(PERCENT_SYMBOL)
-                        .color(colors.heading.alpha(PERCENT_SYMBOL_ALPHA))
-                        .ml(PERCENT_SYMBOL_GAP),
-                ),
-        )
+        .child(el().grow(1.0));
+    if !title_shows_percent(state) {
+        return title;
+    }
+    title.child(
+        row()
+            .items_center()
+            .child(
+                text(percent_digits(state.volume))
+                    .font(PERCENT)
+                    .color(colors.heading),
+            )
+            .child(
+                text(PERCENT_MARKER)
+                    .font(PERCENT_SYMBOL)
+                    .color(colors.heading.alpha(PERCENT_SYMBOL_ALPHA))
+                    .ml(PERCENT_SYMBOL_GAP),
+            ),
+    )
 }
 
 /// The slider's exact width: what the card's content box leaves beside the mute button and the
@@ -293,7 +444,9 @@ pub fn slider_width(border: f32) -> f32 {
     PANEL_W - 2.0 * (CARD_PAD + border) - MUTE_W - MUTE_GAP
 }
 
-/// The slider row: the mute button, a gap, then the slider filling the rest.
+/// The slider row: the mute button, a gap, then the slider filling the rest. A drag reports its
+/// phases so the provider knows when to send and when to re-read; the mute button asks for a
+/// real toggle.
 fn slider_row(
     state: &State,
     colors: &palette::Colors,
@@ -317,7 +470,11 @@ fn slider_row(
                 .cursor(Cursor::Pointer)
                 .role("button")
                 .label(if state.muted { "Unmute" } else { "Mute" })
-                .on_press(|state: &mut State| state.muted = !state.muted)
+                .on_press(|state: &mut State| {
+                    state
+                        .commands
+                        .command(audio::provider::Command::ToggleMute);
+                })
                 .child(volume::view(colors, arcs)),
         )
         .child(slider::slider(
@@ -325,17 +482,68 @@ fn slider_row(
             slider_width(state.borders.width()),
             sc,
             state.muted,
-            |state: &mut State, value| set_volume(state, value),
+            |state: &mut State, value| {
+                set_volume(state, value);
+                if state.dragging {
+                    let value = state.volume;
+                    state
+                        .commands
+                        .command(audio::provider::Command::DragMoved(value));
+                }
+            },
+            |state: &mut State, phase| match phase {
+                Phase::Down => {
+                    state.dragging = true;
+                    state
+                        .commands
+                        .command(audio::provider::Command::DragStarted);
+                }
+                Phase::Move => {}
+                Phase::Up => {
+                    state.dragging = false;
+                    let value = state.volume;
+                    state
+                        .commands
+                        .command(audio::provider::Command::DragReleased(value));
+                }
+            },
         ))
 }
 
-/// The `Salida` section: its label and one row per fixed output.
+/// The `Salida` section: its label and one scrolling row per sink the server lists.
 fn outputs(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
-    let mut list = col()
+    let mut rows = col()
+        .key("sound-outputs")
+        .w_full()
+        .gap(1.0)
+        .shrink()
+        .min_h(0.0)
+        .max_h(LIST_MAX_H)
+        .scroll(ScrollSpec::default());
+    if state.sinks.is_empty() && state.candidates.is_empty() {
+        rows = rows.child(
+            text("Sin dispositivos de salida")
+                .font(type_::LABEL)
+                .color(colors.variant)
+                .px(6.0)
+                .py(4.0)
+                .single_line()
+                .truncate(),
+        );
+    } else {
+        let checked = active_index(state);
+        for (index, sink) in state.sinks.iter().enumerate() {
+            rows = rows.child(output_row(index, sink, checked == Some(index), colors, t));
+        }
+        for (index, profile) in state.candidates.iter().enumerate() {
+            rows = rows.child(activation_row(index, profile, colors, t));
+        }
+    }
+    col()
         .w_full()
         .gap(1.0)
         .child(
-            text("Salida")
+            text(list_heading(state))
                 .font(SECTION)
                 .color(colors.variant)
                 .px(6.0)
@@ -343,17 +551,14 @@ fn outputs(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
                 .pb(2.0)
                 .single_line()
                 .truncate(),
-        );
-    for (index, name) in OUTPUTS.iter().enumerate() {
-        list = list.child(output_row(index, name, state.output == index, colors, t));
-    }
-    list
+        )
+        .child(rows)
 }
 
-/// One output row: the device's glyph, its name and, when checked, the check.
+/// One output row: the device's glyph, its name and, when it is the server's default, the check.
 fn output_row(
     index: usize,
-    name: &'static str,
+    sink: &audio::Sink,
     active: bool,
     colors: &palette::Colors,
     t: &tok::Theme,
@@ -368,14 +573,14 @@ fn output_row(
         .hover(t.hover)
         .hit()
         .role("button")
-        .label(format!("Use {name}"))
-        .on_press(move |state: &mut State| select_output(state, index))
+        .label(format!("Use {}", sink.description))
+        .on_press(move |state: &mut State| select_sink(state, index))
         .child(device_icon::view(
-            icon_for(index),
+            sink.icon,
             if active { colors.base } else { colors.variant },
         ))
         .child(
-            text(name)
+            text(sink.description.clone())
                 .font(type_::LABEL)
                 .color(if active { colors.base } else { colors.variant })
                 .grow(1.0)
@@ -389,16 +594,65 @@ fn output_row(
         })
 }
 
-/// The output's device kind: the internal speakers, the Bluetooth headphones, the HDMI display.
-fn icon_for(index: usize) -> DeviceIcon {
-    match index {
-        0 => DeviceIcon::Speaker,
-        1 => DeviceIcon::Headphones,
-        _ => DeviceIcon::Monitor,
-    }
+/// An inactive card output: the same row as a sink, with `(activar)` and no check.
+fn activation_row(
+    index: usize,
+    profile: &audio::ActivationProfile,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+) -> El {
+    let label = candidate_label(profile);
+    row()
+        .key(format!("profile-{index}"))
+        .h(24.0)
+        .px(6.0)
+        .gap(8.0)
+        .items_center()
+        .radius(8.0)
+        .hover(t.hover)
+        .hit()
+        .role("button")
+        .label(format!("Activar {label}"))
+        .on_press(move |state: &mut State| select_profile(state, index))
+        .child(device_icon::view(profile.icon, colors.variant))
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(colors.variant)
+                .grow(1.0)
+                .single_line()
+                .truncate(),
+        )
+        .child(el().size(8.0, 8.0))
 }
 
-/// The footer: `Sound settings…`, hover only for now.
+/// The card when the sound server could not be read: one muted line, no controls to press.
+fn unavailable_row(colors: &palette::Colors, t: &tok::Theme) -> El {
+    row()
+        .w_full()
+        .h(24.0)
+        .px(6.0)
+        .items_center()
+        .radius(8.0)
+        .hover(t.hover)
+        .child(
+            text("Audio no disponible")
+                .font(type_::LABEL)
+                .color(colors.variant),
+        )
+}
+
+/// A failed action's short message; the tool's own text stays in the log.
+fn error_row(state: &State, colors: &palette::Colors) -> El {
+    text(state.error.unwrap_or_default())
+        .font(type_::LABEL)
+        .color(colors.variant)
+        .padding(6.0)
+        .single_line()
+        .truncate()
+}
+
+/// The footer: `Sound settings…`, which runs the configured program and closes the card.
 fn footer(colors: &palette::Colors, t: &tok::Theme) -> El {
     row()
         .w_full()
@@ -407,6 +661,11 @@ fn footer(colors: &palette::Colors, t: &tok::Theme) -> El {
         .radius(8.0)
         .hover(t.hover)
         .hit()
+        .role("button")
+        .label("Configuración de sonido")
+        .on_press(|state: &mut State| {
+            open_settings(state);
+        })
         .child(
             text("Configuración de sonido…")
                 .font(type_::LABEL)
@@ -419,14 +678,48 @@ mod tests {
     use rune::{Mods, PointerButton, Tx};
 
     use super::*;
+    use crate::audio::provider::{channel, Command, Message};
+    use crate::audio::{Level, Sink, Snapshot};
+    use crate::device_icon::DeviceIcon;
 
-    fn state() -> State {
+    fn state_with(commands: audio::provider::Commands) -> State {
         let mut state = State::for_display(
             palette::Palette::default(),
             settings::Borders::detached(true),
+            commands,
+            Some(vec!["pavucontrol".to_owned()]),
         );
         state.max_height = 300.0;
         state
+    }
+
+    fn state() -> State {
+        state_with(audio::provider::Commands::detached())
+    }
+
+    fn sink(name: &str) -> Sink {
+        Sink {
+            index: 0,
+            name: name.to_owned(),
+            description: name.to_owned(),
+            icon: DeviceIcon::Speaker,
+        }
+    }
+
+    fn snapshot(volume: f32, muted: bool, sinks: Vec<Sink>, default: &str) -> Snapshot {
+        Snapshot {
+            level: Level {
+                volume,
+                muted,
+                available: true,
+            },
+            sinks,
+            default_sink: default.to_owned(),
+            available: true,
+            error: None,
+            cards: Vec::new(),
+            busy: false,
+        }
     }
 
     #[test]
@@ -461,6 +754,23 @@ mod tests {
         assert!(state.toggle(1280.0));
         assert!(!state.toggle(1280.0));
         assert!(!state.open);
+    }
+
+    #[test]
+    fn opening_and_closing_tell_the_provider() {
+        let (commands, rx) = channel();
+        let mut state = state_with(commands);
+        state.trigger = [900.0, 0.0, 30.0, 33.0];
+        assert!(state.toggle(1280.0));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Command(Command::PanelOpened))
+        ));
+        assert!(!state.toggle(1280.0));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Command(Command::PanelClosed))
+        ));
     }
 
     #[test]
@@ -521,14 +831,6 @@ mod tests {
     }
 
     #[test]
-    fn every_output_row_uses_its_device_icon() {
-        assert_eq!(OUTPUTS.len(), 3);
-        assert_eq!(icon_for(0), DeviceIcon::Speaker, "Altavoces internos");
-        assert_eq!(icon_for(1), DeviceIcon::Headphones, "Auriculares Bluetooth");
-        assert_eq!(icon_for(2), DeviceIcon::Monitor, "HDMI / DisplayPort");
-    }
-
-    #[test]
     fn each_range_lights_its_wave() {
         for value in [1.0, 20.0, 33.0] {
             assert_eq!(visible_arcs(value, false), 1, "value {value}");
@@ -536,19 +838,24 @@ mod tests {
         for value in [34.0, 50.0, 66.0] {
             assert_eq!(visible_arcs(value, false), 2, "value {value}");
         }
-        for value in [67.0, 90.0, 100.0] {
+        for value in [67.0, 90.0, 100.0, 120.0] {
             assert_eq!(visible_arcs(value, false), 3, "value {value}");
         }
     }
 
     #[test]
-    fn the_title_percentage_tracks_the_value() {
-        assert_eq!(percent_digits(65.0), "65");
-        assert_eq!(percent_digits(0.0), "0");
-        assert_eq!(percent_digits(100.0), "100");
-        // Out-of-range values still read within the range.
-        assert_eq!(percent_digits(-4.0), "0");
-        assert_eq!(percent_digits(140.0), "100");
+    fn the_percentage_shows_values_above_one_hundred() {
+        assert_eq!(percent_digits(120.0), "120");
+        assert_eq!(percent_digits(-3.0), "0");
+    }
+
+    #[test]
+    fn the_title_has_no_number_when_audio_is_unavailable() {
+        let mut state = state();
+        state.available = false;
+        assert!(!title_shows_percent(&state));
+        state.available = true;
+        assert!(title_shows_percent(&state));
     }
 
     #[test]
@@ -593,42 +900,272 @@ mod tests {
     }
 
     #[test]
-    fn the_output_check_is_exclusive() {
+    fn apply_takes_the_real_volume_mute_and_sinks() {
         let mut state = state();
-        assert_eq!(state.output, 0, "the first output is checked on open");
-        select_output(&mut state, 2);
-        let active: Vec<usize> = (0..OUTPUTS.len())
-            .filter(|index| *index == state.output)
-            .collect();
-        assert_eq!(active, vec![2], "exactly one row is checked");
-        select_output(&mut state, 99);
-        assert_eq!(state.output, OUTPUTS.len() - 1, "an index past the end is clamped");
+        state.apply(snapshot(
+            120.0,
+            true,
+            vec![sink("a"), sink("b")],
+            "b",
+        ));
+        assert_eq!(state.volume, 120.0, "an over-amplified value is shown as it is");
+        assert!(state.muted);
+        assert_eq!(state.sinks.len(), 2);
+        assert_eq!(active_index(&state), Some(1));
+        assert!(state.available);
     }
 
     #[test]
-    fn muting_toggles_only_the_local_flag() {
+    fn the_check_follows_the_default_sink_not_the_index_order() {
         let mut state = state();
-        let before = state.volume;
-        state.muted = !state.muted;
-        assert!(state.muted);
-        assert_eq!(state.volume, before, "muting does not change the value");
-        assert_eq!(visible_arcs(state.volume, state.muted), 0);
+        state.sinks = vec![sink("a"), sink("b")];
+        state.default_sink = "a".to_owned();
+        assert_eq!(active_index(&state), Some(0));
+        state.default_sink = "b".to_owned();
+        assert_eq!(active_index(&state), Some(1));
     }
 
     #[test]
-    fn the_interactions_stay_local() {
-        // Every control here mutates only the panel's own fields: a drag, a mute and an output
-        // pick leave the value in range and touch nothing the bar could act on. There is no
-        // command channel to reach, by construction.
+    fn an_unknown_default_checks_nothing() {
         let mut state = state();
-        let drag = -500.0_f32;
-        set_volume(&mut state, drag);
-        assert_eq!(state.volume, slider::MIN);
-        set_volume(&mut state, 65.0);
-        state.muted = true;
-        select_output(&mut state, 1);
-        assert!(state.muted);
-        assert_eq!(state.output, 1);
-        assert_eq!(state.volume, 65.0);
+        state.sinks = vec![sink("a")];
+        state.default_sink = "gone".to_owned();
+        assert_eq!(active_index(&state), None);
+    }
+
+    fn candidate() -> audio::ActivationProfile {
+        audio::ActivationProfile {
+            card: "alsa_card.pci-0".to_owned(),
+            profile: "output:analog+input:mic".to_owned(),
+            description: "Internal Audio".to_owned(),
+            inferred_sink: "alsa_output.pci-0.analog".to_owned(),
+            icon: DeviceIcon::Speaker,
+        }
+    }
+
+    fn card(active: &str) -> audio::Card {
+        audio::parse_cards(&format!(
+            r#"[{{
+              "name":"alsa_card.pci-0",
+              "active_profile":"{active}",
+              "profiles":{{
+                "output:hdmi+input:mic":{{"description":"HDMI Audio","n_sinks":1,"n_sources":1,"availability":"yes","priority":60}},
+                "output:analog+input:mic":{{"description":"Internal Audio","n_sinks":1,"n_sources":1,"availability":"yes","priority":65}}
+              }}
+            }}]"#
+        ))
+        .unwrap()
+        .remove(0)
+    }
+
+    fn with_cards(
+        sinks: Vec<Sink>,
+        default: &str,
+        active: &str,
+    ) -> Snapshot {
+        let mut snapshot = snapshot(50.0, false, sinks, default);
+        snapshot.cards = vec![card(active)];
+        snapshot
+    }
+
+    fn fixture(name: &str) -> String {
+        std::fs::read_to_string(format!(
+            "{}/tests/fixtures/{name}",
+            env!("CARGO_MANIFEST_DIR")
+        ))
+        .expect("the real pactl fixture")
+    }
+
+    fn node_by_key<'a>(node: &'a serde_json::Value, key: &str) -> Option<&'a serde_json::Value> {
+        if node.get("key").and_then(serde_json::Value::as_str) == Some(key) {
+            return Some(node);
+        }
+        node.get("children")?
+            .as_array()?
+            .iter()
+            .find_map(|child| node_by_key(child, key))
+    }
+
+    #[test]
+    fn real_card_fixture_lists_hdmi_checked_and_internal_audio_to_activate() {
+        let cards = audio::parse_cards(&fixture("cards-real.json")).expect("real cards parse");
+        let sinks = audio::parse_sinks(&fixture("sinks-real.json")).expect("real sinks parse");
+        let mut snapshot = snapshot(
+            30.0,
+            false,
+            sinks,
+            "alsa_output.pci-0000_00_1f.3.hdmi-stereo",
+        );
+        snapshot.cards = cards;
+        let mut state = state();
+        state.apply(snapshot);
+
+        assert_eq!(state.sinks.len(), 1, "the HDMI sink is listed");
+        assert_eq!(active_index(&state), Some(0), "the HDMI sink carries the check");
+        assert_eq!(state.candidates.len(), 1, "the analog output is offered");
+        assert_eq!(
+            candidate_label(&state.candidates[0]),
+            "Analog Stereo Duplex (activar)"
+        );
+        assert_eq!(
+            state.candidates[0].profile,
+            "output:analog-stereo+input:analog-stereo"
+        );
+        assert_eq!(
+            state.candidates[0].inferred_sink,
+            "alsa_output.pci-0000_00_1f.3.analog-stereo"
+        );
+
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            (PANEL_W, 600.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        let hdmi = node_by_key(&tree, "output-0").expect("the HDMI row renders");
+        assert_eq!(hdmi["name"], "Use Built-in Audio Digital Stereo (HDMI)");
+        let analog = node_by_key(&tree, "profile-0").expect("the activation row renders");
+        assert_eq!(analog["name"], "Activar Analog Stereo Duplex (activar)");
+    }
+
+    #[test]
+    fn an_active_hdmi_lists_the_analog_output_as_an_activation_row() {
+        let mut state = state();
+        state.apply(with_cards(
+            vec![sink("alsa_output.pci-0.hdmi")],
+            "alsa_output.pci-0.hdmi",
+            "output:hdmi+input:mic",
+        ));
+        assert_eq!(active_index(&state), Some(0), "the real sink keeps its check");
+        assert_eq!(state.sinks.len(), 1, "no duplicate sink rows");
+        assert_eq!(state.candidates.len(), 1);
+        assert_eq!(candidate_label(&state.candidates[0]), "Internal Audio (activar)");
+        assert_eq!(
+            state.candidates[0].inferred_sink,
+            "alsa_output.pci-0.analog"
+        );
+        assert_eq!(state.candidates[0].icon, DeviceIcon::Speaker);
+    }
+
+    #[test]
+    fn an_active_analog_lists_hdmi_as_an_activation_row_with_a_monitor_icon() {
+        let mut state = state();
+        state.apply(with_cards(
+            vec![sink("alsa_output.pci-0.analog")],
+            "alsa_output.pci-0.analog",
+            "output:analog+input:mic",
+        ));
+        assert_eq!(active_index(&state), Some(0));
+        assert_eq!(state.candidates.len(), 1);
+        assert_eq!(candidate_label(&state.candidates[0]), "HDMI Audio (activar)");
+        assert_eq!(state.candidates[0].icon, DeviceIcon::Monitor);
+    }
+
+    #[test]
+    fn a_candidate_whose_sink_already_exists_is_not_listed_again() {
+        let mut state = state();
+        state.apply(with_cards(
+            vec![
+                sink("alsa_output.pci-0.hdmi"),
+                sink("alsa_output.pci-0.analog"),
+            ],
+            "alsa_output.pci-0.hdmi",
+            "output:hdmi+input:mic",
+        ));
+        assert_eq!(state.sinks.len(), 2);
+        assert!(state.candidates.is_empty());
+    }
+
+    #[test]
+    fn a_candidate_press_sends_the_card_profile_and_inferred_sink() {
+        let (commands, rx) = channel();
+        let mut state = state_with(commands);
+        state.candidates = vec![candidate()];
+        select_profile(&mut state, 0);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Command(Command::ActivateProfile {
+                card,
+                profile,
+                inferred_sink,
+            })) if card == "alsa_card.pci-0"
+                && profile == "output:analog+input:mic"
+                && inferred_sink == "alsa_output.pci-0.analog"
+        ));
+    }
+
+    #[test]
+    fn busy_blocks_sink_and_candidate_presses_and_the_heading_says_changing() {
+        let (commands, rx) = channel();
+        let mut state = state_with(commands);
+        state.sinks = vec![sink("speakers")];
+        state.candidates = vec![candidate()];
+        state.busy = true;
+        assert_eq!(list_heading(&state), "Cambiando…");
+        select_sink(&mut state, 0);
+        select_profile(&mut state, 0);
+        assert!(
+            rx.try_recv().is_err(),
+            "no command leaves the card while the switch runs"
+        );
+        state.busy = false;
+        assert_eq!(list_heading(&state), "Salida");
+    }
+
+    #[test]
+    fn apply_takes_the_candidate_list_and_busy_flag_from_the_snapshot() {
+        let mut state = state();
+        let mut snapshot = with_cards(
+            vec![sink("alsa_output.pci-0.hdmi")],
+            "alsa_output.pci-0.hdmi",
+            "output:hdmi+input:mic",
+        );
+        snapshot.busy = true;
+        state.apply(snapshot);
+        assert_eq!(state.candidates.len(), 1);
+        assert!(state.busy);
+    }
+
+    #[test]
+    fn a_sink_press_sends_its_name() {
+        let (commands, rx) = channel();
+        let mut state = state_with(commands);
+        state.sinks = vec![sink("bluez")];
+        select_sink(&mut state, 0);
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Command(Command::SetDefaultSink(name))) if name == "bluez"
+        ));
+    }
+
+    #[test]
+    fn the_list_scrolls_at_five_rows() {
+        assert_eq!(LIST_MAX_H, 5.0 * 24.0 + 4.0 * 1.0);
+    }
+
+    #[test]
+    fn an_incoming_snapshot_does_not_move_the_knob_mid_drag() {
+        let mut state = state();
+        state.dragging = true;
+        state.volume = 70.0;
+        state.apply(snapshot(40.0, false, Vec::new(), ""));
+        assert_eq!(state.volume, 70.0, "the drag owns the knob");
+        state.dragging = false;
+        state.apply(snapshot(42.0, false, Vec::new(), ""));
+        assert_eq!(state.volume, 42.0, "the release syncs again");
+    }
+
+    #[test]
+    fn a_missing_settings_program_reports_a_short_error() {
+        let mut state = state();
+        state.settings = Some(vec!["/nonexistent-omn-bar-sound".to_owned()]);
+        assert!(!open_settings(&mut state));
+        assert_eq!(
+            state.error,
+            Some("No se pudo abrir Configuración de sonido")
+        );
+        assert!(!state.open, "a failed launch leaves the card open");
     }
 }

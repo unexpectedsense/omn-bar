@@ -81,7 +81,7 @@
 #![forbid(unsafe_code)]
 
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -91,10 +91,11 @@ use rune::{
     Align, AnyWindowSpec, App, AppSpec, Color, ContentSizing, Cursor, Cx, Display, DisplayTarget,
     El, ExclusiveZone, Family, HelpLook, KeyPolicy, Live, OverlayHandle, OverlayInput,
     OverlayOptions, OverlaySpec, RunOptions, ScreenEdge, SystemMaterial, TextStyle, Tx, Waker,
-    WaylandLayer, WindowBackdrop, WindowSpec, col, el, oklcha, row, text,
+    WaylandLayer, WheelEvent, WindowBackdrop, WindowSpec, col, el, oklcha, row, text,
 };
 
 mod apps;
+mod audio;
 mod battery;
 mod center;
 mod control;
@@ -204,6 +205,10 @@ struct Bar {
     sound_rect: [f32; 4],
     /// This display's sound panel overlay, shown when the volume icon is pressed.
     sound_panel: Option<OverlayHandle<sound::State>>,
+    /// The default sink's volume and mute as last published by the audio provider.
+    audio: audio::Level,
+    /// The audio provider's inbox, shared with the sound panel.
+    audio_commands: audio::provider::Commands,
     /// The provider inbox shared by every display and the panel.
     network_commands: network::provider::Commands,
     /// The count of observers that keep the bandwidth sample alive.
@@ -241,6 +246,8 @@ fn init() -> Bar {
         controls_panel: None,
         sound_rect: [0.0; 4],
         sound_panel: None,
+        audio: audio::Level::default(),
+        audio_commands: audio::provider::Commands::detached(),
         network_commands: network::provider::Commands::detached(),
         network_interest: network::provider::Interest::default(),
         scale: 1.0,
@@ -368,6 +375,28 @@ impl Popup {
     /// Whether opening `keep` hides this popup: every other one, never itself.
     fn is_closed_by(self, keep: Popup) -> bool {
         self != keep
+    }
+}
+
+/// A wheel movement's volume command: positive `dy` is away from the user (up), negative toward
+/// it (down). The compositor reports the raw axis sign, so the mapping lives here.
+fn wheel_step(dy: f32) -> Option<audio::provider::Command> {
+    if dy > 0.0 {
+        Some(audio::provider::Command::WheelUp)
+    } else if dy < 0.0 {
+        Some(audio::provider::Command::WheelDown)
+    } else {
+        None
+    }
+}
+
+/// The arcs the bar's volume icon draws: the same ranges as the panel, and the three-arc
+/// placeholder while the sound server could not be read.
+fn bar_arcs(level: audio::Level) -> usize {
+    if level.available {
+        sound::visible_arcs(level.volume, level.muted)
+    } else {
+        3
     }
 }
 
@@ -500,7 +529,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         )
         .child(el().w(1.0).h(13.0).fill(colors.divider));
     let right = right.child(
-        volume::view(&colors, volume::ARCS)
+        volume::view(&colors, bar_arcs(s.audio))
             .ml(4.0)
             .mr(2.4)
             .hit()
@@ -509,7 +538,17 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
             .role("button")
             .label("Sound")
             .on_layout(|s: &mut Bar, rect| s.sound_rect = rect)
-            .on_press(|s: &mut Bar| s.toggle_sound()),
+            .on_press(|s: &mut Bar| s.toggle_sound())
+            .on_middle_press(|s: &mut Bar, _| {
+                s.audio_commands
+                    .command(audio::provider::Command::ToggleMute)
+            })
+            .on_wheel(|s: &mut Bar, event: WheelEvent, _| {
+                if let Some(command) = wheel_step(event.dy) {
+                    s.audio_commands.command(command);
+                }
+                true
+            }),
     ).child(
         network::view(&s.network.snapshot, &colors, cx.is_reduced_motion(), &t)
             .on_layout(|s: &mut Bar, rect| s.network_rect = rect)
@@ -763,6 +802,7 @@ fn main() {
     let (palette, warnings) = palette::load();
     let (battery_config, battery_warnings) = battery::config::load();
     let (network_config, network_warnings) = network::config::load();
+    let (sound_config, sound_warnings) = sound::config::load();
     let battery_contrast = battery::config::contrast_warning(&battery_config, &palette);
     let (specs, items_warnings) = items_json::load();
     let (names, names_warnings) = apps::load();
@@ -773,13 +813,26 @@ fn main() {
         .chain(names_warnings)
         .chain(battery_warnings)
         .chain(network_warnings)
+        .chain(sound_warnings)
         .chain(settings_warnings)
         .chain(battery_contrast)
     {
         eprintln!("omn-bar: {warning}");
     }
+    // The footer can only exist if the configured program is on this PATH; a missing
+    // `pavucontrol` hides the row instead of offering a dead press.
+    let sound_settings = if sound_config
+        .settings_program(rune::env::var("PATH").as_deref())
+        .is_some()
+    {
+        sound_config.command()
+    } else {
+        None
+    };
     let specs = Arc::new(specs);
     let names = Arc::new(names);
+    let audio_handle: Arc<Mutex<Option<audio::provider::Handle>>> = Arc::new(Mutex::new(None));
+    let audio_slot = Arc::clone(&audio_handle);
     rune::run_windows_with(RunOptions { accessory: true }, move |displays| {
         let model = Arc::new(niri::Model::default());
         let mut app = App::new(AppSpec {
@@ -789,6 +842,7 @@ fn main() {
         })
         .windowless();
         let (network_commands, provider_rx) = network::provider::channel();
+        let (audio_commands, audio_rx) = audio::provider::channel();
         let network_interest = network::provider::Interest::default();
         let mut bars: Vec<OverlayHandle<Bar>> = Vec::new();
         let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
@@ -892,8 +946,12 @@ fn main() {
             // The sound card never asks for more than what is left below the bar either.
             let sound_max = sound::MAX_H
                 .min((height - SURFACE - sound::PANEL_GAP).max(sound::MIN_H));
-            let mut sound_state =
-                sound::State::for_display(palette, borders.clone());
+            let mut sound_state = sound::State::for_display(
+                palette,
+                borders.clone(),
+                audio_commands.clone(),
+                sound_settings.clone(),
+            );
             sound_state.max_height = sound_max;
             let sound_handle = app.overlay(
                 OverlaySpec {
@@ -976,6 +1034,8 @@ fn main() {
                     controls_panel: Some(control_handle),
                     sound_rect: [0.0; 4],
                     sound_panel: Some(sound_handle),
+                    audio: audio::Level::default(),
+                    audio_commands: audio_commands.clone(),
                     network_commands: network_commands.clone(),
                     network_interest: network_interest.clone(),
                     scale: display.scale as f32,
@@ -1000,6 +1060,15 @@ fn main() {
                 provider_rx,
                 network_interest.clone(),
             );
+            let handle = audio::provider::spawn(
+                bars.clone(),
+                sounds.clone(),
+                audio_commands.clone(),
+                audio_rx,
+            );
+            if let Ok(mut slot) = audio_slot.lock() {
+                *slot = Some(handle);
+            }
         }
         // One socket for every display: the binding hides and shows all of them together. Showing
         // remaps the surfaces at once and animates them back in; hiding fades first and unmaps only
@@ -1161,6 +1230,12 @@ fn main() {
         }
         windows
     });
+    // The `pactl subscribe` child must not outlive the bar.
+    if let Ok(mut slot) = audio_handle.lock() {
+        if let Some(handle) = slot.take() {
+            handle.stop();
+        }
+    }
 }
 
 /// `omn-bar <command>`: sends one command to the bar that is listening and returns the exit code —
@@ -1898,22 +1973,56 @@ const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
 
 /// The sound card's headless preview; `--window omn-bar-sound` renders it over the bar's ground.
 fn sound_preview_init() -> sound::State {
-    sound::State::for_display(
+    let mut state = sound::State::for_display(
         palette::Palette::default(),
         settings::Borders::detached(true),
-    )
+        audio::provider::Commands::detached(),
+        Some(vec!["pavucontrol".to_owned()]),
+    );
+    state.available = true;
+    state.sinks = sound_preview_sinks();
+    state.default_sink = "alsa_output.pci".to_owned();
+    state
+}
+
+/// The three outputs the Phase 1 card drew, now as the server would report them.
+fn sound_preview_sinks() -> Vec<audio::Sink> {
+    [
+        (
+            "alsa_output.pci",
+            "Altavoces internos",
+            device_icon::DeviceIcon::Speaker,
+        ),
+        (
+            "bluez_output",
+            "Auriculares Bluetooth",
+            device_icon::DeviceIcon::Headphones,
+        ),
+        (
+            "alsa_output.pci.hdmi-stereo",
+            "HDMI / DisplayPort",
+            device_icon::DeviceIcon::Monitor,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (name, description, icon))| audio::Sink {
+        index: index as u32,
+        name: name.to_owned(),
+        description: description.to_owned(),
+        icon,
+    })
+    .collect()
 }
 
 fn scene_sound(state: &mut sound::State) {
     state.volume = sound::DEFAULT_VOLUME;
     state.muted = false;
-    state.output = 0;
 }
 
 fn scene_sound_muted(state: &mut sound::State) {
     state.volume = sound::DEFAULT_VOLUME;
     state.muted = true;
-    state.output = 0;
 }
 
 fn sound_preview(state: &sound::State, cx: &mut Cx<sound::State>) -> El {
@@ -2023,6 +2132,54 @@ const SCENES: &[(&str, fn(&mut Bar))] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wheel_away_from_the_user_raises_the_volume_and_toward_it_lowers() {
+        assert!(matches!(
+            wheel_step(1.0),
+            Some(audio::provider::Command::WheelUp)
+        ));
+        assert!(matches!(
+            wheel_step(-1.0),
+            Some(audio::provider::Command::WheelDown)
+        ));
+        assert!(wheel_step(0.0).is_none(), "no movement, no command");
+    }
+
+    #[test]
+    fn the_icon_shows_three_arcs_when_audio_is_unavailable() {
+        assert_eq!(
+            bar_arcs(audio::Level {
+                volume: 0.0,
+                muted: true,
+                available: false
+            }),
+            3
+        );
+    }
+
+    #[test]
+    fn the_icon_follows_the_same_ranges_as_the_panel() {
+        for volume in [0.0, 1.0, 33.0, 34.0, 66.0, 67.0, 100.0, 120.0] {
+            assert_eq!(
+                bar_arcs(audio::Level {
+                    volume,
+                    muted: false,
+                    available: true
+                }),
+                sound::visible_arcs(volume, false),
+                "volume {volume}"
+            );
+        }
+        assert_eq!(
+            bar_arcs(audio::Level {
+                volume: 80.0,
+                muted: true,
+                available: true
+            }),
+            0
+        );
+    }
 
     #[test]
     fn the_clock_reads_the_zone_offset_it_is_given() {

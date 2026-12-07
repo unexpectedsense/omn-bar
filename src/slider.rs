@@ -221,24 +221,37 @@ fn knob(colors: &SliderColors, x: f32, y: f32) -> El {
         })
 }
 
+/// The value a drag phase selects: a press and a drag move the knob, the release only reports the
+/// gesture ending so the panel can send the final value it already holds.
+pub fn dragged(phase: Phase, x: f32, width: f32) -> Option<f32> {
+    match phase {
+        Phase::Up => None,
+        Phase::Down | Phase::Move => Some(value_at(x, width)),
+    }
+}
+
 /// The slider with a drag wired to `on_change`: a press jumps to the pointer, a drag follows it
 /// continuously (and keeps following off the row, since the gesture is captured), and the value
 /// is clamped and stepped through [`value_at`]. `width` is the row's exact width, which places
-/// the knob by [`geometry`].
+/// the knob by [`geometry`]. `on_phase` hears every phase, so the panel can tell a drag that is
+/// still moving from a release that has to send its final value and re-read the server.
 pub fn slider<S: 'static>(
     value: f32,
     width: f32,
     colors: &SliderColors,
     muted: bool,
     on_change: impl Fn(&mut S, f32) + 'static,
+    on_phase: impl Fn(&mut S, Phase) + 'static,
 ) -> El {
     view(value, width, colors, muted)
         .hit()
         .cursor(Cursor::Pointer)
         .role("slider")
-        .on_drag(move |state: &mut S, d: &mut Drag, _tx| match d.phase {
-            Phase::Up => {}
-            _ => on_change(state, value_at(d.x, d.w)),
+        .on_drag(move |state: &mut S, d: &mut Drag, _tx| {
+            if let Some(value) = dragged(d.phase, d.x, d.w) {
+                on_change(state, value);
+            }
+            on_phase(state, d.phase);
         })
 }
 
@@ -252,6 +265,21 @@ mod tests {
     }
 
     const W: f32 = 216.0;
+
+    #[test]
+    fn a_release_reports_no_new_value_and_a_drag_does() {
+        assert_eq!(dragged(Phase::Up, 100.0, W), None, "the release keeps the last value");
+        assert_eq!(
+            dragged(Phase::Down, 100.0, W),
+            Some(value_at(100.0, W)),
+            "a press jumps to the pointer"
+        );
+        assert_eq!(
+            dragged(Phase::Move, 100.0, W),
+            Some(value_at(100.0, W)),
+            "a drag follows it"
+        );
+    }
 
     #[test]
     fn the_row_is_twenty_eight_and_the_track_is_an_eighteen_high_pill() {
