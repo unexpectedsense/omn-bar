@@ -1,26 +1,30 @@
-//! The reusable horizontal slider: a track, an accent fill and a draggable knob.
+//! The reusable horizontal slider: a thick pill, an accent fill and a knob inside it.
 //!
-//! The pixel maths is pure so it can be tested without a window: [`geometry`] places the track
-//! and knob for a value and [`value_at`] is its inverse for a pointer position. [`view`] paints
-//! them and [`slider`] wires a drag to a callback, so the same component drives the sound panel
-//! today and a brightness control later. It owns no colour: [`slider_colors`] turns the app
-//! theme into every token, reusing [`crate::toggle::toggle_colors`]'s neutral and accent ramps.
+//! The pixel maths is pure so it can be tested without a window: [`geometry`] places the pill,
+//! the fill and the knob for a value and a width, and [`value_at`] is its inverse for a pointer
+//! position. [`view`] paints them and [`slider`] wires a drag to a callback, so the same component
+//! drives the sound panel today and a brightness control later. It owns no colour:
+//! [`slider_colors`] turns the app theme into every token, reusing [`crate::toggle::toggle_colors`]
+//! so the track, the fill, the "calado" and the knob are the switch's own ramps.
 
 use rune::{Color, Cursor, Drag, El, Phase, Shadow, el, row};
 
 use crate::toggle;
 
 /// The clickable row's height: a press anywhere on the strip moves the knob, not only on the
-/// 6 pt track.
+/// 18 pt pill.
 pub const ROW_H: f32 = 28.0;
-/// The track: a 6 pt bar with semicircular ends.
-pub const TRACK_H: f32 = 6.0;
-pub const TRACK_RADIUS: f32 = 3.0;
-/// The knob: a 16 pt circle centred on the track.
-pub const KNOB_D: f32 = 16.0;
-pub const KNOB_RADIUS: f32 = 8.0;
-/// The track's hairline and the knob's drop shadow.
+/// The track: an 18 pt pill with semicircular ends, centred vertically in the row.
+pub const TRACK_H: f32 = 18.0;
+pub const TRACK_RADIUS: f32 = 9.0;
+/// The knob: a 14 pt circle that travels inside the pill with two points of air all round.
+pub const KNOB_D: f32 = 14.0;
+pub const KNOB_RADIUS: f32 = 7.0;
+pub const KNOB_MARGIN: f32 = 2.0;
+/// The track's hairline, its inset "calado", and the knob's drop shadow.
 pub const BORDER: f32 = 1.0;
+pub const TRACK_INSET_Y: f32 = 1.0;
+pub const TRACK_INSET_BLUR: f32 = 2.0;
 pub const KNOB_SHADOW_Y: f32 = 1.0;
 pub const KNOB_SHADOW_BLUR: f32 = 3.0;
 /// The value range, its step, and the fill's opacity while the control is muted.
@@ -35,8 +39,10 @@ pub struct SliderColors {
     pub track_bg_top: Color,
     pub track_bg_bottom: Color,
     pub track_border: Color,
+    pub track_inset_shadow: Color,
     pub fill_top: Color,
     pub fill_bottom: Color,
+    pub fill_border: Color,
     pub knob_top: Color,
     pub knob_bottom: Color,
     pub knob_highlight: Color,
@@ -53,8 +59,10 @@ pub fn slider_colors(dark: bool, accent: Color) -> SliderColors {
         track_bg_top: t.track_off_top,
         track_bg_bottom: t.track_off_bottom,
         track_border: t.track_off_border,
+        track_inset_shadow: t.track_inset_shadow,
         fill_top: t.track_on_top,
         fill_bottom: t.track_on_bottom,
+        fill_border: t.track_on_border,
         knob_top: t.knob_top,
         knob_bottom: t.knob_bottom,
         knob_highlight: t.knob_highlight,
@@ -67,28 +75,27 @@ pub fn slider_colors(dark: bool, accent: Color) -> SliderColors {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Geometry {
     pub track: [f32; 4],
-    /// The fill runs from the track's left edge to the knob's centre.
+    /// The fill runs from the track's left edge to the knob's centre; zero at 0%, so no accent
+    /// dot is left behind the knob.
     pub fill_w: f32,
     pub knob: [f32; 4],
     pub track_radius: f32,
     pub knob_radius: f32,
 }
 
-/// The geometry for one value in a row `width` wide. The value is clamped first, so the knob
-/// never leaves the track; its centre travels the track minus one knob, keeping the circle fully
-/// inside at both ends.
-///
-/// The view lays the same boxes out with flex growth, which needs no measured width; this keeps
-/// the arithmetic testable and is the contract a future caller can size against.
-#[allow(dead_code)]
+/// The geometry for one value in a row `width` wide. The value is clamped first; the knob keeps
+/// its margin from each end, so its centre travels the pill minus the margins and one knob and
+/// the circle never touches the track's edge.
 pub fn geometry(value: f32, width: f32) -> Geometry {
     let value = clamp(value);
-    let knob_x = (value - MIN) / (MAX - MIN) * (width - KNOB_D).max(0.0);
-    let knob_cx = knob_x + KNOB_D / 2.0;
+    let track_y = (ROW_H - TRACK_H) / 2.0;
+    let travel = (width - 2.0 * KNOB_MARGIN - KNOB_D).max(0.0);
+    let knob_x = KNOB_MARGIN + fraction(value) * travel;
+    let centre = knob_x + KNOB_D / 2.0;
     Geometry {
-        track: [0.0, (ROW_H - TRACK_H) / 2.0, width, TRACK_H],
-        fill_w: knob_cx,
-        knob: [knob_x, (ROW_H - KNOB_D) / 2.0, KNOB_D, KNOB_D],
+        track: [0.0, track_y, width, TRACK_H],
+        fill_w: if value > MIN { centre } else { 0.0 },
+        knob: [knob_x, track_y + KNOB_MARGIN, KNOB_D, KNOB_D],
         track_radius: TRACK_RADIUS,
         knob_radius: KNOB_RADIUS,
     }
@@ -97,9 +104,13 @@ pub fn geometry(value: f32, width: f32) -> Geometry {
 /// The value a pointer at `x` selects in a row `width` wide: the inverse of [`geometry`], clamped
 /// to the range and snapped to [`STEP`], so a drag can continue off the row without escaping it.
 pub fn value_at(x: f32, width: f32) -> f32 {
-    let travel = (width - KNOB_D).max(f32::EPSILON);
-    let value = MIN + (x - KNOB_D / 2.0) / travel * (MAX - MIN);
+    let travel = (width - 2.0 * KNOB_MARGIN - KNOB_D).max(f32::EPSILON);
+    let value = MIN + (x - KNOB_MARGIN - KNOB_D / 2.0) / travel * (MAX - MIN);
     snap(clamp(value))
+}
+
+fn fraction(value: f32) -> f32 {
+    (value - MIN) / (MAX - MIN)
 }
 
 fn clamp(value: f32) -> f32 {
@@ -114,66 +125,80 @@ fn snap(value: f32) -> f32 {
     (value / STEP).round() * STEP
 }
 
-/// The slider: the trough, the accent fill up to the knob, and the knob itself. `muted` dims the
-/// fill without hiding it, so the value still reads. The row is a hover group, so the knob (and
-/// the wash over the trough) brightens while the pointer is on it.
-pub fn view(value: f32, colors: &SliderColors, muted: bool) -> El {
-    let value = clamp(value);
-    let fill_top = if muted {
-        colors.fill_top.alpha(MUTED_FILL)
-    } else {
-        colors.fill_top
-    };
-    let fill_bottom = if muted {
-        colors.fill_bottom.alpha(MUTED_FILL)
-    } else {
-        colors.fill_bottom
-    };
-    let track_y = (ROW_H - TRACK_H) / 2.0;
-
-    row()
-        .key("slider")
-        .h(ROW_H)
-        .grow(1.0)
-        .items_center()
-        .hover_group_pointer()
-        // The trough, under everything, with its hairline.
-        .child(
-            el()
-                .absolute(0.0, track_y)
-                .w_full()
-                .h(TRACK_H)
-                .radius(TRACK_RADIUS)
-                .gradient(colors.track_bg_top, colors.track_bg_bottom)
-                .border(BORDER, colors.track_border),
+/// The slider: the pill with its hairline and "calado", the accent fill up to the knob, the hover
+/// wash and the knob. `muted` dims the fill (and its border) without hiding it, so the value still
+/// reads. The row is the hover group, so the wash brightens the whole 28 pt strip.
+pub fn view(value: f32, width: f32, colors: &SliderColors, muted: bool) -> El {
+    let g = geometry(value, width);
+    let (fill_top, fill_bottom, fill_border) = if muted {
+        (
+            colors.fill_top.alpha(MUTED_FILL),
+            colors.fill_bottom.alpha(MUTED_FILL),
+            colors.fill_border.alpha(MUTED_FILL),
         )
-        // The hover wash tints the trough without replacing its gradient.
-        .child(
+    } else {
+        (colors.fill_top, colors.fill_bottom, colors.fill_border)
+    };
+
+    let mut track = el()
+        .absolute(g.track[0], g.track[1])
+        .w(g.track[2])
+        .h(g.track[3])
+        .radius(g.track_radius)
+        .gradient(colors.track_bg_top, colors.track_bg_bottom)
+        .border(BORDER, colors.track_border)
+        // The "calado": an inset shadow shifted down draws a soft dark band along the top edge.
+        .box_shadow(Shadow {
+            x: 0.0,
+            y: TRACK_INSET_Y,
+            blur: TRACK_INSET_BLUR,
+            spread: 0.0,
+            color: colors.track_inset_shadow,
+            inset: true,
+        })
+        // Every child is clipped to the pill, so the fill's left end is the track's own cap.
+        .clip_rounded(g.track_radius);
+    if g.fill_w > 0.0 {
+        track = track.child(
             el()
-                .absolute(0.0, track_y)
-                .w_full()
-                .h(TRACK_H)
-                .radius(TRACK_RADIUS)
+                .absolute(0.0, 0.0)
+                .w(g.fill_w)
+                .h(g.track[3])
+                .radius(g.track_radius)
+                .gradient(fill_top, fill_bottom)
+                .border(BORDER, fill_border),
+        );
+    }
+    let track = track
+        .child(
+            // The hover wash is its own layer so it tints the gradient instead of replacing it.
+            el()
+                .absolute(0.0, 0.0)
+                .w(g.track[2])
+                .h(g.track[3])
+                .radius(g.track_radius)
                 .fill(colors.hover_overlay)
                 .group_opacity(0.0, 1.0),
         )
-        // The fill grows with the value; the knob then sits at its right edge, so its centre is
-        // the fill's end. The remainder absorbs the rest.
-        .child(
-            el()
-                .h(TRACK_H)
-                .grow(value - MIN)
-                .radius(TRACK_RADIUS)
-                .gradient(fill_top, fill_bottom),
-        )
-        .child(knob(colors))
-        .child(el().grow(MAX - value))
+        .child(knob(
+            colors,
+            g.knob[0] - g.track[0],
+            g.knob[1] - g.track[1],
+        ));
+
+    row()
+        .key("slider")
+        .w(width)
+        .h(ROW_H)
+        .hover_group_pointer()
+        .child(track)
 }
 
-/// The knob: its vertical gradient, the drop shadow that lifts it, the top light, and a hover
-/// overlay so it brightens with the row's hover group.
-fn knob(colors: &SliderColors) -> El {
+/// The knob: its vertical gradient, the drop shadow that lifts it, and the top light. An inset
+/// shadow shifted down one point paints the crescent along the top half of the circle.
+fn knob(colors: &SliderColors, x: f32, y: f32) -> El {
     el()
+        .absolute(x, y)
         .w(KNOB_D)
         .h(KNOB_D)
         .radius(KNOB_RADIUS)
@@ -194,27 +219,20 @@ fn knob(colors: &SliderColors) -> El {
             color: colors.knob_highlight,
             inset: true,
         })
-        .child(
-            el()
-                .absolute(0.0, 0.0)
-                .w(KNOB_D)
-                .h(KNOB_D)
-                .radius(KNOB_RADIUS)
-                .fill(colors.hover_overlay)
-                .group_opacity(0.0, 1.0),
-        )
 }
 
 /// The slider with a drag wired to `on_change`: a press jumps to the pointer, a drag follows it
 /// continuously (and keeps following off the row, since the gesture is captured), and the value
-/// is clamped and stepped through [`value_at`].
+/// is clamped and stepped through [`value_at`]. `width` is the row's exact width, which places
+/// the knob by [`geometry`].
 pub fn slider<S: 'static>(
     value: f32,
+    width: f32,
     colors: &SliderColors,
     muted: bool,
     on_change: impl Fn(&mut S, f32) + 'static,
 ) -> El {
-    view(value, colors, muted)
+    view(value, width, colors, muted)
         .hit()
         .cursor(Cursor::Pointer)
         .role("slider")
@@ -236,45 +254,77 @@ mod tests {
     const W: f32 = 216.0;
 
     #[test]
-    fn the_knob_stays_inside_the_track_at_both_ends() {
-        for value in [0.0, 65.0, 100.0] {
+    fn the_row_is_twenty_eight_and_the_track_is_an_eighteen_high_pill() {
+        let g = geometry(50.0, W);
+        assert_eq!(ROW_H, 28.0);
+        assert_eq!(g.track[3], 18.0, "the trough is a pill");
+        assert_eq!(g.track_radius, 9.0, "its ends are semicircles");
+        assert_eq!(g.track[1], 5.0, "the pill is centred in the row");
+        assert_eq!(ROW_H - (g.track[1] + g.track[3]), 5.0);
+        assert_eq!(g.track[0], 0.0);
+        assert_eq!(g.track[2], W);
+    }
+
+    #[test]
+    fn the_knob_is_a_fourteen_circle_two_points_inside_the_pill() {
+        let g = geometry(50.0, W);
+        assert_eq!((g.knob[2], g.knob[3]), (14.0, 14.0));
+        assert_eq!(g.knob_radius, 7.0);
+        assert_eq!(g.knob[1] - g.track[1], 2.0, "two points of air above");
+        assert_eq!(
+            g.track[1] + g.track[3] - (g.knob[1] + g.knob[3]),
+            2.0,
+            "and below"
+        );
+    }
+
+    #[test]
+    fn the_knob_keeps_two_points_from_each_end() {
+        let at0 = geometry(0.0, W);
+        assert_eq!(at0.knob[0] - at0.track[0], 2.0);
+        let at100 = geometry(100.0, W);
+        assert_eq!(
+            at100.track[0] + at100.track[2] - (at100.knob[0] + at100.knob[2]),
+            2.0
+        );
+        for value in [0.0, 18.0, 65.0, 100.0] {
             let g = geometry(value, W);
             assert!(g.knob[0] >= g.track[0], "value {value}");
             assert!(
                 g.knob[0] + g.knob[2] <= g.track[0] + g.track[2],
                 "value {value}"
             );
+            assert!(g.knob[1] >= g.track[1], "value {value}");
+            assert!(
+                g.knob[1] + g.knob[3] <= g.track[1] + g.track[3],
+                "value {value}"
+            );
         }
     }
 
     #[test]
-    fn the_knob_centre_matches_the_formula_at_0_65_100() {
-        for value in [0.0_f32, 65.0, 100.0] {
+    fn the_knob_centre_matches_the_formula_at_0_18_65_100() {
+        for value in [0.0_f32, 18.0, 65.0, 100.0] {
             let g = geometry(value, W);
-            let expected = value / 100.0 * (W - KNOB_D) + KNOB_D / 2.0;
+            let expected = 2.0 + value / 100.0 * (W - 4.0 - 14.0) + 7.0;
             let centre = g.knob[0] + g.knob[2] / 2.0;
             assert!((centre - expected).abs() < 1e-4, "value {value}");
         }
     }
 
     #[test]
-    fn the_fill_ends_at_the_knob_centre() {
-        for value in [0.0_f32, 65.0, 100.0] {
+    fn the_fill_runs_from_the_left_edge_to_the_knob_centre() {
+        for value in [18.0_f32, 65.0, 100.0] {
             let g = geometry(value, W);
-            let centre = g.knob[0] + g.knob[2] / 2.0;
-            assert!((g.fill_w - centre).abs() < 1e-4, "value {value}");
+            let expected = g.knob[0] + 7.0 - g.track[0];
+            assert!((g.fill_w - expected).abs() < 1e-4, "value {value}");
         }
     }
 
     #[test]
-    fn the_knob_is_a_sixteen_circle_centred_on_the_track() {
-        let g = geometry(50.0, W);
-        assert_eq!(g.knob[2], KNOB_D);
-        assert_eq!(g.knob[3], KNOB_D);
-        assert_eq!(g.knob_radius, KNOB_RADIUS);
-        let track_centre = g.track[1] + g.track[3] / 2.0;
-        let knob_centre = g.knob[1] + g.knob[3] / 2.0;
-        assert!((track_centre - knob_centre).abs() < 1e-6);
+    fn a_zero_value_draws_no_fill() {
+        assert_eq!(geometry(0.0, W).fill_w, 0.0);
+        assert_eq!(geometry(-3.0, W).fill_w, 0.0);
     }
 
     #[test]
@@ -291,7 +341,7 @@ mod tests {
 
     #[test]
     fn the_value_mapping_inverts_the_geometry() {
-        for value in [0.0_f32, 25.0, 65.0, 100.0] {
+        for value in [0.0_f32, 18.0, 65.0, 100.0] {
             let centre = geometry(value, W).knob[0] + KNOB_D / 2.0;
             assert_eq!(value_at(centre, W), value);
         }
@@ -316,6 +366,8 @@ mod tests {
             assert_ne!(colors.knob_shadow, Color::TRANSPARENT);
             assert_ne!(colors.knob_highlight, Color::TRANSPARENT);
             assert_ne!(colors.hover_overlay, Color::TRANSPARENT);
+            assert_ne!(colors.track_inset_shadow, Color::TRANSPARENT);
+            assert_ne!(colors.fill_border, colors.fill_top);
         }
         // The trough and the knob differ between the modes; the accent ramp does not.
         assert_ne!(dark.track_bg_top, light.track_bg_top);
@@ -333,8 +385,10 @@ mod tests {
             assert_eq!(s.track_bg_top, t.track_off_top);
             assert_eq!(s.track_bg_bottom, t.track_off_bottom);
             assert_eq!(s.track_border, t.track_off_border);
+            assert_eq!(s.track_inset_shadow, t.track_inset_shadow);
             assert_eq!(s.fill_top, t.track_on_top);
             assert_eq!(s.fill_bottom, t.track_on_bottom);
+            assert_eq!(s.fill_border, t.track_on_border);
             assert_eq!(s.knob_top, t.knob_top);
             assert_eq!(s.knob_bottom, t.knob_bottom);
             assert_eq!(s.knob_highlight, t.knob_highlight);

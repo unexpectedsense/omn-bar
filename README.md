@@ -194,12 +194,13 @@ done
 
 The speaker icon left of the Wi-Fi fan opens the sound card. It is visual only for now: the
 slider (0–100, 65 on open), the mute button and the output list are local state and drive no
-system command. The title shows the value; the slider jumps on a click and follows a drag, the
-fill dims to half while muted, and the icon drops its waves as the level falls (a bare speaker
-when muted or at zero). `Salida` lists three fixed outputs, each with a placeholder icon and one
-check; the footer's `Configuración de sonido…` is hover only. Escape, a primary press outside the
-card, or the icon again closes it. Opening the sound card closes the Wi-Fi panel, and opening
-either the Wi-Fi panel or the control card closes the sound card, so only one is ever open.
+system command. The track is a thick pill with the knob inside it, the fill runs from the left
+edge to the knob's centre and the title shows the value; the slider jumps on a click and follows
+a drag, the fill dims to half while muted, and the icon drops its waves as the level falls (a bare
+speaker when muted or at zero). `Salida` lists three fixed outputs, each with its Lucide glyph
+(speaker, headphones, monitor) and one check; the footer's `Configuración de sonido…` is hover only. Escape, a primary press
+outside the card, or the icon again closes it. Opening the sound card closes the Wi-Fi panel, and
+opening either the Wi-Fi panel or the control card closes the sound card, so only one is ever open.
 
 Its snapshots regenerate with:
 
@@ -209,11 +210,13 @@ for s in "" "-muted"; do
     --snap "snapshots/panel-sound-dark$s.png" --size 320x300 --scale 2 --theme dark --at 1.0
 done
 for t in dark light; do
-  for s in 0 65 100; do
+  for s in 0 18 65 100; do
     cargo run -- --window omn-bar-slider --scene "slider-$s" \
       --snap "snapshots/slider-$t-$s.png" --size 272x60 --scale 2 --theme "$t" --at 1.0
   done
 done
+cargo run -- --window omn-bar-device-icons --scene device-icons \
+  --snap snapshots/device-icons-dark.png --size 112x48 --scale 4 --theme dark --at 1.0
 ```
 
 ## Configuration

@@ -99,6 +99,7 @@ mod battery;
 mod center;
 mod control;
 mod control_center;
+mod device_icon;
 mod items;
 mod items_json;
 mod jsonc;
@@ -299,7 +300,7 @@ impl Bar {
         // Only one popup is open at a time; a press on this icon switches from the others.
         self.close_others(Popup::Wifi);
         panel.update(move |state, _| {
-            state.trigger = rect;
+            state.trigger = under_bar(rect);
             state.pass_through = vec![other, sound];
             state.toggle(width);
         });
@@ -320,7 +321,7 @@ impl Bar {
         panel.update(move |state, _| {
             // The trigger is the bar-height strip at the button, so the card hangs a fixed gap
             // below the bar instead of below the shorter 24 pt button.
-            state.trigger = [rect[0], 0.0, rect[2], SURFACE];
+            state.trigger = under_bar(rect);
             state.pass_through = vec![other, sound];
             state.toggle(width);
         });
@@ -339,12 +340,20 @@ impl Bar {
         };
         self.close_others(Popup::Sound);
         panel.update(move |state, _| {
-            state.trigger = rect;
+            // The icon's own rect is shorter than the bar, so the card would otherwise overlap
+            // it; the bar-height strip hangs every card the same gap below the glass.
+            state.trigger = under_bar(rect);
             // Both other icons stay clickable, so either can switch the open popup directly.
             state.pass_through = vec![wifi, controls];
             state.toggle(width);
         });
     }
+}
+
+/// The bar-height strip at `rect`: the trigger every card is anchored to, so the three popups
+/// hang their own [`PANEL_GAP`] below the bar's edge rather than below a shorter icon or button.
+fn under_bar(rect: [f32; 4]) -> [f32; 4] {
+    [rect[0], 0.0, rect[2], SURFACE]
 }
 
 /// Which popup a press is opening, so the others can be closed first.
@@ -1134,6 +1143,21 @@ fn main() {
                 )
                 .into(),
             );
+            windows.push(
+                WindowSpec::new(
+                    "omn-bar-device-icons",
+                    AppSpec {
+                        scenes: DEVICE_ICON_SCENES,
+                        ..AppSpec::new(
+                            "omn-bar-device-icons",
+                            (112.0, 48.0),
+                            volume_preview_init,
+                            device_icons_preview,
+                        )
+                    },
+                )
+                .into(),
+            );
         }
         windows
     });
@@ -1825,6 +1849,31 @@ fn volume_preview(state: &palette::Palette, _cx: &mut Cx<palette::Palette>) -> E
 /// The volume icon's headless scenes; `--window omn-bar-volume --scene volume` renders one.
 const VOLUME_SCENES: &[(&str, fn(&mut palette::Palette))] = &[("volume", |_| {})];
 
+/// The device glyphs' headless preview: all three on the bar's ground, enlarged by `--scale`;
+/// `--window omn-bar-device-icons` renders it.
+fn device_icons_preview(state: &palette::Palette, _cx: &mut Cx<palette::Palette>) -> El {
+    let colors = state.colors(true);
+    col()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .fill(rune::color::hex("#0b1620").unwrap())
+        .child(
+            row()
+                .gap(16.0)
+                .items_center()
+                .child(device_icon::view(device_icon::DeviceIcon::Speaker, colors.base))
+                .child(device_icon::view(
+                    device_icon::DeviceIcon::Headphones,
+                    colors.base,
+                ))
+                .child(device_icon::view(device_icon::DeviceIcon::Monitor, colors.base)),
+        )
+}
+
+const DEVICE_ICON_SCENES: &[(&str, fn(&mut palette::Palette))] = &[("device-icons", |_| {})];
+
 /// The control card's headless preview; `--window omn-bar-controls` renders it.
 fn controls_preview_init() -> control_center::State {
     control_center::State::for_display(
@@ -1900,6 +1949,10 @@ fn scene_slider_0(state: &mut SliderPreview) {
     state.value = 0.0;
 }
 
+fn scene_slider_18(state: &mut SliderPreview) {
+    state.value = 18.0;
+}
+
 fn scene_slider_65(state: &mut SliderPreview) {
     state.value = 65.0;
 }
@@ -1907,6 +1960,9 @@ fn scene_slider_65(state: &mut SliderPreview) {
 fn scene_slider_100(state: &mut SliderPreview) {
     state.value = 100.0;
 }
+
+/// The width the standalone snapshots draw: the sound card's slider with its default border.
+const SLIDER_PREVIEW_W: f32 = 212.0;
 
 fn slider_preview(state: &SliderPreview, cx: &mut Cx<SliderPreview>) -> El {
     let dark = cx.system_dark();
@@ -1920,17 +1976,13 @@ fn slider_preview(state: &SliderPreview, cx: &mut Cx<SliderPreview>) -> El {
         .justify_center()
         .padding(16.0)
         .fill(rune::color::hex(bg).expect("a six-digit colour literal"))
-        .child(
-            row()
-                .w(240.0)
-                .h(slider::ROW_H)
-                .child(slider::view(state.value, &sc, false)),
-        )
+        .child(slider::view(state.value, SLIDER_PREVIEW_W, &sc, false))
 }
 
 /// The slider's headless scenes; `--window omn-bar-slider --scene slider-*`.
 const SLIDER_SCENES: &[(&str, fn(&mut SliderPreview))] = &[
     ("slider-0", scene_slider_0),
+    ("slider-18", scene_slider_18),
     ("slider-65", scene_slider_65),
     ("slider-100", scene_slider_100),
 ];
@@ -2001,6 +2053,29 @@ mod tests {
         assert_eq!(weekday_of(1_796_083_200_000), 2, "2026-12-01 was a Tuesday");
         assert_eq!(weekday_of(951_782_400_000), 2, "2000-02-29 was a Tuesday");
         assert_eq!(weekday_of(1_709_251_200_000), 5, "2024-03-01 was a Friday");
+    }
+
+    #[test]
+    fn every_card_hangs_the_same_gap_below_the_bar() {
+        // An icon's rect sits inside the bar, shorter than the 33 pt glass; the strip spans it.
+        let rect = [1292.2, 6.0, 24.0, 24.0];
+        let strip = under_bar(rect);
+        assert_eq!(strip, [rect[0], 0.0, rect[2], SURFACE]);
+
+        let placed = [
+            network::panel::placement(strip, 1920.0),
+            control_center::placement(strip, 1920.0),
+            sound::placement(strip, 1920.0),
+        ]
+        .map(|p| match p {
+            rune::OverlayPlacement::Rect { x, y, width, .. } => (x.round(), y.round(), (x + width).round()),
+            _ => panic!("the cards open as rects"),
+        });
+        for (_x, y, right) in placed {
+            assert_eq!(y, (SURFACE + sound::PANEL_GAP).round(), "same gap");
+            assert_eq!(right, placed[0].2, "same right inset");
+            assert_eq!(right, (1920.0 - sound::PANEL_GAP).round());
+        }
     }
 
     #[test]

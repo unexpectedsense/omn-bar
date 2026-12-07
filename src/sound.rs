@@ -11,6 +11,7 @@ use rune::{
     PointerButton, SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text,
 };
 
+use crate::device_icon::{self, DeviceIcon};
 use crate::network::panel;
 use crate::palette;
 use crate::settings;
@@ -27,10 +28,21 @@ pub const PANEL_GAP: f32 = 6.0;
 const HEADING: TextStyle = TextStyle::new(13.0, 900.0).family(Family::Named("Inter"));
 /// The section label: light and a step under body size, like the Wi-Fi card's.
 const SECTION: TextStyle = TextStyle::new(10.5, 300.0).family(Family::Named("Inter"));
-/// The percentage: small, dim, and tabular so the digits do not jitter as the value changes.
-const PERCENT: TextStyle = TextStyle::new(10.5, 500.0)
+/// The percentage: the card's loudest number, extrabold and tabular so the digits do not jitter
+/// as the value changes. The negative tracking pulls the digits together; tabular figures carry
+/// wide side bearings of their own.
+const PERCENT: TextStyle = TextStyle::new(19.2, 800.0)
     .family(Family::Named("Inter"))
-    .features("'tnum' 1");
+    .features("'tnum' 1")
+    .tracking(-1.25);
+/// The `%` marker: a quarter under the digits and light, so it reads as a unit rather than a
+/// digit of its own. It is its own text so it can be centred against the digits instead of
+/// riding their baseline, and a hair of margin keeps it off the last digit. A touch of alpha
+/// sets it back behind the number.
+const PERCENT_SYMBOL: TextStyle = TextStyle::new(14.4, 300.0).family(Family::Named("Inter"));
+const PERCENT_SYMBOL_GAP: f32 = 3.0;
+const PERCENT_SYMBOL_ALPHA: f32 = 0.85;
+const PERCENT_MARKER: &str = "%";
 
 /// The card's inner padding and the gap between its rows, matching the Wi-Fi card.
 const CARD_PAD: f32 = 12.0;
@@ -42,8 +54,6 @@ const MUTE_W: f32 = 20.0;
 const MUTE_GAP: f32 = 10.0;
 /// The selectable outputs, in order; the first is selected on open.
 pub const OUTPUTS: [&str; 3] = ["Altavoces internos", "Auriculares Bluetooth", "HDMI / DisplayPort"];
-/// The placeholder icon's box beside an output name.
-const OUTPUT_ICON: f32 = 16.0;
 /// The default volume the panel opens at, in points.
 pub const DEFAULT_VOLUME: f32 = 65.0;
 
@@ -212,9 +222,9 @@ pub fn visible_arcs(volume: f32, muted: bool) -> usize {
     }
 }
 
-/// The title's percentage, rounded and tabular.
-pub fn percent_label(volume: f32) -> String {
-    format!("{}%", volume.round().clamp(slider::MIN, slider::MAX) as i32)
+/// The percentage's digits; the marker is painted as its own, smaller text beside them.
+pub fn percent_digits(volume: f32) -> String {
+    (volume.round().clamp(slider::MIN, slider::MAX) as i32).to_string()
 }
 
 /// Sets the local volume: clamped to the range and snapped to the step.
@@ -250,7 +260,9 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .child(footer(&colors, &t))
 }
 
-/// The title row: `Sonido` on the left, the value on the right.
+/// The title row: `Sonido` on the left, the value on the right. The digits and the marker are
+/// two texts centred on each other, so the small `%` sits in the middle of the digits rather
+/// than on their baseline.
 fn title_row(state: &State, colors: &palette::Colors) -> El {
     row()
         .h(TITLE_H)
@@ -258,10 +270,27 @@ fn title_row(state: &State, colors: &palette::Colors) -> El {
         .child(text("Sonido").font(HEADING).color(colors.heading))
         .child(el().grow(1.0))
         .child(
-            text(percent_label(state.volume))
-                .font(PERCENT)
-                .color(colors.variant),
+            row()
+                .items_center()
+                .child(
+                    text(percent_digits(state.volume))
+                        .font(PERCENT)
+                        .color(colors.heading),
+                )
+                .child(
+                    text(PERCENT_MARKER)
+                        .font(PERCENT_SYMBOL)
+                        .color(colors.heading.alpha(PERCENT_SYMBOL_ALPHA))
+                        .ml(PERCENT_SYMBOL_GAP),
+                ),
         )
+}
+
+/// The slider's exact width: what the card's content box leaves beside the mute button and the
+/// gap. Its edge has to be known here because the knob is placed from the width, not from a
+/// measured layout.
+pub fn slider_width(border: f32) -> f32 {
+    PANEL_W - 2.0 * (CARD_PAD + border) - MUTE_W - MUTE_GAP
 }
 
 /// The slider row: the mute button, a gap, then the slider filling the rest.
@@ -293,6 +322,7 @@ fn slider_row(
         )
         .child(slider::slider(
             state.volume,
+            slider_width(state.borders.width()),
             sc,
             state.muted,
             |state: &mut State, value| set_volume(state, value),
@@ -320,7 +350,7 @@ fn outputs(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
     list
 }
 
-/// One output row: a placeholder icon, its name and, when checked, the check.
+/// One output row: the device's glyph, its name and, when checked, the check.
 fn output_row(
     index: usize,
     name: &'static str,
@@ -340,7 +370,10 @@ fn output_row(
         .role("button")
         .label(format!("Use {name}"))
         .on_press(move |state: &mut State| select_output(state, index))
-        .child(output_icon(colors))
+        .child(device_icon::view(
+            icon_for(index),
+            if active { colors.base } else { colors.variant },
+        ))
         .child(
             text(name)
                 .font(type_::LABEL)
@@ -356,12 +389,13 @@ fn output_row(
         })
 }
 
-/// A placeholder output icon: a muted rounded square, until a drawn glyph lands for each kind.
-fn output_icon(colors: &palette::Colors) -> El {
-    el()
-        .size(OUTPUT_ICON, OUTPUT_ICON)
-        .radius(4.0)
-        .fill(colors.variant.alpha(0.35))
+/// The output's device kind: the internal speakers, the Bluetooth headphones, the HDMI display.
+fn icon_for(index: usize) -> DeviceIcon {
+    match index {
+        0 => DeviceIcon::Speaker,
+        1 => DeviceIcon::Headphones,
+        _ => DeviceIcon::Monitor,
+    }
 }
 
 /// The footer: `Sound settings…`, hover only for now.
@@ -407,6 +441,17 @@ mod tests {
                 height: MIN_H
             }
         );
+    }
+
+    #[test]
+    fn the_slider_takes_the_cards_remaining_width() {
+        // Border-box: the card's width carries its border, so the content shrinks with it.
+        for border in [1.0_f32, 2.0] {
+            let content = PANEL_W - 2.0 * (CARD_PAD + border);
+            assert_eq!(slider_width(border) + MUTE_W + MUTE_GAP, content);
+            assert!(slider_width(border) > slider::ROW_H, "the pill still fits");
+        }
+        assert_eq!(slider_width(1.0), PANEL_W - 2.0 * 13.0 - 30.0);
     }
 
     #[test]
@@ -476,6 +521,14 @@ mod tests {
     }
 
     #[test]
+    fn every_output_row_uses_its_device_icon() {
+        assert_eq!(OUTPUTS.len(), 3);
+        assert_eq!(icon_for(0), DeviceIcon::Speaker, "Altavoces internos");
+        assert_eq!(icon_for(1), DeviceIcon::Headphones, "Auriculares Bluetooth");
+        assert_eq!(icon_for(2), DeviceIcon::Monitor, "HDMI / DisplayPort");
+    }
+
+    #[test]
     fn each_range_lights_its_wave() {
         for value in [1.0, 20.0, 33.0] {
             assert_eq!(visible_arcs(value, false), 1, "value {value}");
@@ -490,12 +543,40 @@ mod tests {
 
     #[test]
     fn the_title_percentage_tracks_the_value() {
-        assert_eq!(percent_label(65.0), "65%");
-        assert_eq!(percent_label(0.0), "0%");
-        assert_eq!(percent_label(100.0), "100%");
+        assert_eq!(percent_digits(65.0), "65");
+        assert_eq!(percent_digits(0.0), "0");
+        assert_eq!(percent_digits(100.0), "100");
         // Out-of-range values still read within the range.
-        assert_eq!(percent_label(-4.0), "0%");
-        assert_eq!(percent_label(140.0), "100%");
+        assert_eq!(percent_digits(-4.0), "0");
+        assert_eq!(percent_digits(140.0), "100");
+    }
+
+    #[test]
+    fn the_percent_digits_are_tightened() {
+        assert_eq!(PERCENT.tracking, -1.25, "the digits are pulled together");
+    }
+
+    #[test]
+    fn the_percent_marker_is_a_quarter_smaller_and_light() {
+        assert_eq!(PERCENT_SYMBOL.size, 14.4);
+        assert_eq!(PERCENT_SYMBOL.weight, 300.0);
+        assert!(
+            (PERCENT_SYMBOL.size / PERCENT.size - 0.75).abs() < 1e-6,
+            "25% under the digits"
+        );
+        // A touch of alpha sets the marker back behind the number.
+        assert_eq!(PERCENT_SYMBOL_ALPHA, 0.85);
+        let heading = rune::color::hex("#e6ebf1").expect("a six-digit colour literal");
+        assert_eq!(heading.a, 1.0);
+        assert!((heading.alpha(PERCENT_SYMBOL_ALPHA).a - 0.85).abs() < 1e-6);
+        assert_eq!(PERCENT_SYMBOL_GAP, 3.0, "a hair of separation");
+        // The digits and the marker still spell the whole label.
+        for (volume, label) in [(0.0_f32, "0%"), (65.0, "65%"), (100.0, "100%")] {
+            assert_eq!(
+                format!("{}{PERCENT_MARKER}", percent_digits(volume)),
+                label
+            );
+        }
     }
 
     #[test]
@@ -508,7 +589,7 @@ mod tests {
         set_volume(&mut state, 250.0);
         assert_eq!(state.volume, 100.0);
         // A drag that ran off the row can never leave the range.
-        assert_eq!(percent_label(state.volume), "100%");
+        assert_eq!(percent_digits(state.volume), "100");
     }
 
     #[test]
