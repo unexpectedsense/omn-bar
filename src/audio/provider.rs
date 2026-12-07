@@ -22,7 +22,6 @@ use crate::audio::backend::{
 };
 use crate::audio::{backoff, parse_subscription, Snapshot};
 use crate::{sound, Bar};
-
 /// One user action, sent from the frame thread to the provider.
 #[derive(Clone, Debug)]
 pub enum Command {
@@ -32,9 +31,14 @@ pub enum Command {
     DragMoved(f32),
     DragReleased(f32),
     ToggleMute,
+    InputDragStarted,
+    InputDragMoved(f32),
+    InputDragReleased(f32),
+    ToggleInputMute,
     WheelUp,
     WheelDown,
     SetDefaultSink(String),
+    SetDefaultSource(String),
     ActivateProfile {
         card: String,
         profile: String,
@@ -130,7 +134,9 @@ struct Provider<B: Backend> {
     backend: B,
     snapshot: Snapshot,
     dragging: bool,
+    input_dragging: bool,
     throttle: Throttle,
+    input_throttle: Throttle,
     debounce: Debounce,
     panels_open: usize,
     #[cfg(test)]
@@ -145,7 +151,9 @@ impl<B: Backend> Provider<B> {
             backend,
             snapshot: Snapshot::empty(),
             dragging: false,
+            input_dragging: false,
             throttle: Throttle::default(),
+            input_throttle: Throttle::default(),
             debounce: Debounce::default(),
             panels_open: 0,
             #[cfg(test)]
@@ -188,7 +196,35 @@ impl<B: Backend> Provider<B> {
                 self.snapshot.error = None;
                 match self.backend.set_mute(None) {
                     Ok(()) => self.refresh(),
-                    Err(error) => self.fail("No se pudo silenciar el audio", &error),
+                    Err(error) => self.fail("Couldn't mute the audio", &error),
+                }
+            }
+            Command::InputDragStarted => {
+                self.input_dragging = true;
+                self.input_throttle.reset();
+                self.snapshot.error = None;
+            }
+            Command::InputDragMoved(value) => {
+                if !self.input_dragging {
+                    self.command(Command::InputDragStarted);
+                }
+                if let Some(value) = self.input_throttle.offer(value, rune::time::now()) {
+                    self.set_input_volume(value);
+                }
+            }
+            Command::InputDragReleased(value) => {
+                self.input_dragging = false;
+                self.snapshot.error = None;
+                if let Some(value) = self.input_throttle.flush(value) {
+                    self.set_input_volume(value);
+                }
+                self.refresh();
+            }
+            Command::ToggleInputMute => {
+                self.snapshot.error = None;
+                match self.backend.set_input_mute(None) {
+                    Ok(()) => self.refresh(),
+                    Err(error) => self.fail("Couldn't mute the input", &error),
                 }
             }
             Command::WheelUp => self.wheel(5.0),
@@ -197,7 +233,14 @@ impl<B: Backend> Provider<B> {
                 self.snapshot.error = None;
                 match self.backend.set_default_sink(&name) {
                     Ok(()) => self.refresh(),
-                    Err(error) => self.fail("No se pudo cambiar la salida", &error),
+                    Err(error) => self.fail("Couldn't change the output", &error),
+                }
+            }
+            Command::SetDefaultSource(name) => {
+                self.snapshot.error = None;
+                match self.backend.set_default_source(&name) {
+                    Ok(()) => self.refresh(),
+                    Err(error) => self.fail("Couldn't change the input", &error),
                 }
             }
             Command::ActivateProfile {
@@ -222,11 +265,11 @@ impl<B: Backend> Provider<B> {
             Ok(_) => {}
             Err(error @ (ActivationError::NotFound | ActivationError::Ambiguous)) => {
                 eprintln!("omn-bar: no se pudo identificar la nueva salida de {profile}: {error}");
-                self.snapshot.error = Some("No se pudo identificar la nueva salida");
+                self.snapshot.error = Some("Couldn't identify the new output");
             }
             Err(ActivationError::Command(error)) => {
                 eprintln!("omn-bar: no se pudo cambiar el perfil {profile}: {error}");
-                self.snapshot.error = Some("No se pudo cambiar el perfil");
+                self.snapshot.error = Some("Couldn't change the profile");
             }
         }
         self.snapshot.busy = false;
@@ -235,7 +278,13 @@ impl<B: Backend> Provider<B> {
 
     fn set_volume(&mut self, value: f32) {
         if let Err(error) = self.backend.set_volume(value) {
-            self.fail("No se pudo cambiar el volumen", &error);
+            self.fail("Couldn't change the volume", &error);
+        }
+    }
+
+    fn set_input_volume(&mut self, value: f32) {
+        if let Err(error) = self.backend.set_input_volume(value) {
+            self.fail("Couldn't change the input volume", &error);
         }
     }
 
@@ -243,20 +292,20 @@ impl<B: Backend> Provider<B> {
         self.snapshot.error = None;
         let target = wheel_target(self.snapshot.level.volume, delta);
         if let Err(error) = self.backend.set_volume(target) {
-            self.fail("No se pudo cambiar el volumen", &error);
+            self.fail("Couldn't change the volume", &error);
             return;
         }
         if self.snapshot.level.muted
             && let Err(error) = self.backend.set_mute(Some(false))
         {
-            self.fail("No se pudo activar el sonido", &error);
+            self.fail("Couldn't enable the audio", &error);
             return;
         }
         self.refresh();
     }
 
     fn changed(&mut self) {
-        if self.dragging {
+        if self.dragging || self.input_dragging {
             return;
         }
         self.debounce.bump(rune::time::now());
@@ -270,15 +319,22 @@ impl<B: Backend> Provider<B> {
         if let Some(value) = self.throttle.take_pending(now) {
             self.set_volume(value);
         }
+        if let Some(value) = self.input_throttle.take_pending(now) {
+            self.set_input_volume(value);
+        }
     }
 
     fn timeout(&self) -> Option<Duration> {
         let now = rune::time::now();
-        [self.debounce.due(), self.throttle.due()]
-            .into_iter()
-            .flatten()
-            .map(|at| at.saturating_duration_since(now))
-            .min()
+        [
+            self.debounce.due(),
+            self.throttle.due(),
+            self.input_throttle.due(),
+        ]
+        .into_iter()
+        .flatten()
+        .map(|at| at.saturating_duration_since(now))
+        .min()
     }
 
     fn refresh(&mut self) {
@@ -292,6 +348,9 @@ impl<B: Backend> Provider<B> {
                 self.snapshot.sinks = status.sinks;
                 self.snapshot.default_sink = status.default_sink;
                 self.snapshot.cards = status.cards;
+                self.snapshot.sources = status.sources;
+                self.snapshot.default_source = status.default_source;
+                self.snapshot.input = status.input;
             }
             Err(error) => {
                 eprintln!("omn-bar: no se pudo leer el audio: {error}");
@@ -300,7 +359,10 @@ impl<B: Backend> Provider<B> {
                 self.snapshot.sinks.clear();
                 self.snapshot.default_sink.clear();
                 self.snapshot.cards.clear();
-                self.snapshot.error = Some("No se pudo leer el audio");
+                self.snapshot.sources.clear();
+                self.snapshot.default_source.clear();
+                self.snapshot.input = None;
+                self.snapshot.error = Some("Couldn't read the audio");
             }
         }
         self.publish();
@@ -577,6 +639,10 @@ mod tests {
         cards: Vec<crate::audio::Card>,
         sink_name_reads: Vec<Vec<String>>,
         calls: Vec<String>,
+        sources: Vec<crate::audio::Source>,
+        default_source: String,
+        input: Option<crate::audio::InputLevel>,
+        input_writes: Vec<f32>,
     }
 
     impl Fake {
@@ -603,6 +669,23 @@ mod tests {
                 ..Fake::default()
             }
         }
+
+        fn with_input(volume: f32, muted: bool) -> Fake {
+            Fake {
+                sources: vec![source("internal"), source("usb")],
+                default_source: "internal".to_owned(),
+                input: Some(crate::audio::InputLevel { volume, muted }),
+                ..Fake::default()
+            }
+        }
+    }
+
+    fn source(name: &str) -> crate::audio::Source {
+        crate::audio::Source {
+            index: 1,
+            name: name.to_owned(),
+            description: name.to_owned(),
+        }
     }
 
     fn sink(name: &str) -> Sink {
@@ -627,6 +710,9 @@ mod tests {
                 sinks: fake.sinks.clone(),
                 default_sink: fake.default_sink.clone(),
                 cards: fake.cards.clone(),
+                sources: fake.sources.clone(),
+                default_source: fake.default_source.clone(),
+                input: fake.input,
             })
         }
 
@@ -676,6 +762,39 @@ mod tests {
             } else {
                 Ok(fake.sinks.iter().map(|sink| sink.name.clone()).collect())
             }
+        }
+
+        fn set_input_volume(&mut self, percent: f32) -> Result<(), Error> {
+            let mut fake = self.lock().unwrap();
+            if let Some(error) = fake.fail {
+                return Err(Error(error.to_owned()));
+            }
+            fake.input_writes.push(percent);
+            if let Some(input) = &mut fake.input {
+                input.volume = percent;
+            }
+            Ok(())
+        }
+
+        fn set_input_mute(&mut self, muted: Option<bool>) -> Result<(), Error> {
+            let mut fake = self.lock().unwrap();
+            if let Some(error) = fake.fail {
+                return Err(Error(error.to_owned()));
+            }
+            if let Some(input) = &mut fake.input {
+                input.muted = muted.unwrap_or(!input.muted);
+            }
+            Ok(())
+        }
+
+        fn set_default_source(&mut self, name: &str) -> Result<(), Error> {
+            let mut fake = self.lock().unwrap();
+            if let Some(error) = fake.fail {
+                return Err(Error(error.to_owned()));
+            }
+            fake.calls.push(format!("source:{name}"));
+            fake.default_source = name.to_owned();
+            Ok(())
         }
     }
 
@@ -868,7 +987,7 @@ mod tests {
         assert_eq!(provider.snapshot.default_sink, "speakers");
         assert_eq!(
             provider.snapshot.error,
-            Some("No se pudo identificar la nueva salida")
+            Some("Couldn't identify the new output")
         );
         assert!(!provider.snapshot.busy);
     }
@@ -880,7 +999,7 @@ mod tests {
         fake.lock().unwrap().sink_name_reads = vec![vec!["speakers".to_owned()]];
         let mut provider = provider(fake.clone());
         provider.command(activation());
-        assert_eq!(provider.snapshot.error, Some("No se pudo cambiar el perfil"));
+        assert_eq!(provider.snapshot.error, Some("Couldn't change the profile"));
         assert!(!provider.snapshot.busy);
     }
 
@@ -893,7 +1012,7 @@ mod tests {
         assert_eq!(provider.snapshot.level.volume, 42.0);
         assert_eq!(
             provider.snapshot.error,
-            Some("No se pudo cambiar el volumen")
+            Some("Couldn't change the volume")
         );
         assert!(
             !format!("{:?}", provider.snapshot.error).contains("wpctl"),
@@ -953,8 +1072,7 @@ mod tests {
     }
 
     #[test]
-    fn a_plug_event_rereads_the_sink_port_after_the_debounce() {
-        let fake = Arc::new(Mutex::new(Fake::with_sinks()));
+    fn a_plug_event_rereads_the_sink_port_after_the_debounce() {        let fake = Arc::new(Mutex::new(Fake::with_sinks()));
         fake.lock().unwrap().sinks = sink_fixture("sinks-analog-headphones.json");
         let mut provider = provider(fake.clone());
         assert_eq!(provider.snapshot.sinks[0].icon, DeviceIcon::Headphones);
@@ -971,5 +1089,119 @@ mod tests {
 
         assert_eq!(provider.snapshot.sinks[0].icon, DeviceIcon::Speaker);
         assert_eq!(provider.snapshot.sinks[0].description, "Speakers");
+    }
+
+    #[test]
+    fn choosing_a_source_moves_the_system_default_and_the_check() {
+        let fake = Arc::new(Mutex::new(Fake::with_input(40.0, false)));
+        let mut provider = provider(fake.clone());
+        assert_eq!(provider.snapshot.default_source, "internal");
+        provider.command(Command::SetDefaultSource("usb".to_owned()));
+        assert_eq!(provider.snapshot.default_source, "usb");
+        assert_eq!(fake.lock().unwrap().calls, ["source:usb"]);
+    }
+
+    #[test]
+    fn the_input_knob_is_throttled_and_the_release_is_final() {
+        let fake = Arc::new(Mutex::new(Fake::with_input(40.0, false)));
+        let mut provider = provider(fake.clone());
+        provider.command(Command::InputDragStarted);
+        for value in 41..60 {
+            provider.command(Command::InputDragMoved(value as f32));
+        }
+        let writes = fake.lock().unwrap().input_writes.clone();
+        assert!(writes.len() <= 2, "a burst leaves a pending step: {writes:?}");
+        assert_eq!(writes[0], 41.0, "the first move goes out at once");
+        provider.command(Command::InputDragReleased(59.0));
+        let fake = fake.lock().unwrap();
+        assert_eq!(fake.input.unwrap().volume, 59.0);
+        assert_eq!(
+            fake.input_writes.last().copied(),
+            Some(59.0),
+            "the release is final"
+        );
+        assert!(fake.input_writes.len() <= 3);
+    }
+
+    #[test]
+    fn an_event_does_not_move_the_input_knob_mid_drag() {
+        let fake = Arc::new(Mutex::new(Fake::with_input(30.0, false)));
+        let mut provider = provider(fake.clone());
+        provider.command(Command::InputDragStarted);
+        provider.command(Command::InputDragMoved(60.0));
+        if let Some(input) = &mut fake.lock().unwrap().input {
+            input.volume = 10.0;
+        }
+        provider.changed();
+        provider.tick();
+        assert_eq!(
+            provider.snapshot.input.unwrap().volume,
+            30.0,
+            "the drag owns the knob"
+        );
+        provider.command(Command::InputDragReleased(60.0));
+        assert_eq!(
+            provider.snapshot.input.unwrap().volume,
+            60.0,
+            "the release syncs again"
+        );
+    }
+
+    #[test]
+    fn the_input_mute_toggles_the_default_source() {
+        let fake = Arc::new(Mutex::new(Fake::with_input(50.0, false)));
+        let mut provider = provider(fake.clone());
+        provider.command(Command::ToggleInputMute);
+        assert!(provider.snapshot.input.unwrap().muted);
+        assert!(fake.lock().unwrap().input.unwrap().muted);
+    }
+
+    #[test]
+    fn a_failed_input_command_returns_to_the_real_state_with_its_own_message() {
+        let fake = Arc::new(Mutex::new(Fake::with_input(42.0, false)));
+        fake.lock().unwrap().fail = Some("wpctl: boom");
+        let mut provider = provider(fake.clone());
+        provider.command(Command::InputDragReleased(80.0));
+        assert_eq!(provider.snapshot.input.unwrap().volume, 42.0);
+        assert_eq!(
+            provider.snapshot.error,
+            Some("Couldn't change the input volume")
+        );
+        assert!(
+            !format!("{:?}", provider.snapshot.error).contains("wpctl"),
+            "the tool's text never reaches the card"
+        );
+    }
+
+    #[test]
+    fn a_profile_switch_that_takes_the_source_away_clears_the_input() {
+        let fake = Arc::new(Mutex::new(Fake::with_input(50.0, false)));
+        let mut provider = provider(fake.clone());
+        assert!(provider.snapshot.input.is_some());
+        {
+            let mut fake = fake.lock().unwrap();
+            fake.sources.clear();
+            fake.default_source.clear();
+            fake.input = None;
+        }
+        provider.command(Command::Refresh);
+        assert!(provider.snapshot.input.is_none(), "no dangling level");
+        assert!(provider.snapshot.sources.is_empty());
+        {
+            let mut fake = fake.lock().unwrap();
+            fake.sources = vec![source("internal")];
+            fake.default_source = "internal".to_owned();
+            fake.input = Some(crate::audio::InputLevel {
+                volume: 33.0,
+                muted: false,
+            });
+        }
+        provider.command(Command::Refresh);
+        assert_eq!(
+            provider.snapshot.input.unwrap().volume,
+            33.0,
+            "the source came back and so did its level"
+        );
+        assert_eq!(provider.snapshot.default_source, "internal");
     }
 }

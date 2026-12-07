@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::audio::{parse_cards, parse_sinks, parse_volume, Status};
+use crate::audio::{parse_cards, parse_sinks, parse_sources, parse_volume, InputLevel, Status};
 
 /// How a card profile activation can fail: the tool said no, the new sink never showed up, or
 /// more than one new sink appeared and picking one would be a guess.
@@ -90,12 +90,18 @@ pub trait Backend: Send {
     fn set_default_sink(&mut self, name: &str) -> Result<(), Error>;
     fn set_card_profile(&mut self, card: &str, profile: &str) -> Result<(), Error>;
     fn sink_names(&mut self) -> Result<Vec<String>, Error>;
+    fn set_input_volume(&mut self, percent: f32) -> Result<(), Error>;
+    fn set_input_mute(&mut self, muted: Option<bool>) -> Result<(), Error>;
+    fn set_default_source(&mut self, name: &str) -> Result<(), Error>;
 }
 
 /// How long the provider waits for the sink a profile switch creates.
 pub const PROFILE_POLL_INTERVAL: Duration = Duration::from_millis(200);
 /// Five seconds at [`PROFILE_POLL_INTERVAL`], counted instead of clocked so tests can run it fast.
 pub const PROFILE_POLL_READS: usize = 25;
+/// How long a default-source switch gives the server before it looks for streams to carry over:
+/// the microphone's default and its inputs settle a beat after the command.
+pub const SOURCE_SETTLE: Duration = Duration::from_millis(300);
 
 /// Switches a card profile, waits for the sink it creates and makes it the default.
 ///
@@ -178,6 +184,21 @@ impl Pipewire {
     pub fn pactl_path(&self) -> Option<PathBuf> {
         self.pactl.clone()
     }
+
+    /// The default source's volume and mute, or `None` when `wpctl` could not read them. The
+    /// failure is logged here, not turned into a card error: no input simply hides the section.
+    fn input_level(&self) -> Option<InputLevel> {
+        let wpctl = self.wpctl.as_deref()?;
+        match run(wpctl, &["get-volume", "@DEFAULT_AUDIO_SOURCE@"]) {
+            Ok(text) => parse_volume(&text)
+                .ok()
+                .map(|(volume, muted)| InputLevel { volume, muted }),
+            Err(error) => {
+                eprintln!("omn-bar: no se pudo leer la entrada: {error}");
+                None
+            }
+        }
+    }
 }
 
 impl Backend for Pipewire {
@@ -207,12 +228,27 @@ impl Backend for Pipewire {
             }
             None => Vec::new(),
         };
+        let (sources, default_source) = match &self.pactl {
+            Some(pactl) => {
+                let json = run(pactl, &["-f", "json", "list", "sources"])?;
+                let sources = parse_sources(&json).map_err(|error| Error(error.0))?;
+                let default = run(pactl, &["get-default-source"])?;
+                (sources, default)
+            }
+            None => (Vec::new(), String::new()),
+        };
+        // A machine with no microphone fails here, and that must not take the outputs down with
+        // it: the card hides `Entrada` when there is no level to show.
+        let input = self.input_level();
         Ok(Status {
             volume,
             muted,
             sinks,
             default_sink,
             cards,
+            sources,
+            default_source,
+            input,
         })
     }
 
@@ -239,6 +275,71 @@ impl Backend for Pipewire {
             Some(false) => "0",
         };
         run(wpctl, &["set-mute", "@DEFAULT_AUDIO_SINK@", value]).map(|_| ())
+    }
+
+    fn set_input_volume(&mut self, percent: f32) -> Result<(), Error> {
+        let wpctl = self.wpctl()?;
+        run(
+            wpctl,
+            &[
+                "set-volume",
+                "-l",
+                "1.0",
+                "@DEFAULT_AUDIO_SOURCE@",
+                &volume_arg(percent),
+            ],
+        )
+        .map(|_| ())
+    }
+
+    fn set_input_mute(&mut self, muted: Option<bool>) -> Result<(), Error> {
+        let wpctl = self.wpctl()?;
+        let value = match muted {
+            None => "toggle",
+            Some(true) => "1",
+            Some(false) => "0",
+        };
+        run(wpctl, &["set-mute", "@DEFAULT_AUDIO_SOURCE@", value]).map(|_| ())
+    }
+
+    /// Switches the default source and carries the streams the switch orphaned. The settle keeps
+    /// the source-outputs listing from answering before the server has moved anything.
+    fn set_default_source(&mut self, name: &str) -> Result<(), Error> {
+        let pactl = self.pactl()?;
+        let previous = run(pactl, &["get-default-source"]).unwrap_or_default();
+        let previous = previous.trim();
+        let previous_id = (!previous.is_empty() && previous != name)
+            .then(|| {
+                run(pactl, &["list", "short", "sources"])
+                    .ok()
+                    .and_then(|sources| sink_index(&sources, previous))
+            })
+            .flatten();
+        run(pactl, &["set-default-source", name])?;
+        std::thread::sleep(SOURCE_SETTLE);
+        let live = run(pactl, &["list", "short", "sources"]).ok();
+        let live_ids: Option<Vec<&str>> = live.as_deref().map(|listing| {
+            listing
+                .lines()
+                .filter_map(|line| line.split('\t').next())
+                .filter(|id| !id.is_empty())
+                .collect()
+        });
+        if previous_id.is_none() && live_ids.is_none() {
+            return Ok(());
+        }
+        let outputs = run(pactl, &["list", "short", "source-outputs"]).unwrap_or_default();
+        let mut moved = 0;
+        for id in inputs_to_move(&outputs, previous_id.as_deref(), live_ids.as_deref()) {
+            match run(pactl, &["move-source-output", id, name]) {
+                Ok(_) => moved += 1,
+                Err(error) => eprintln!("omn-bar: could not move input stream {id}: {error}"),
+            }
+        }
+        if moved > 0 {
+            eprintln!("omn-bar: moved {moved} input stream(s) to {name}");
+        }
+        Ok(())
     }
 
     fn set_card_profile(&mut self, card: &str, profile: &str) -> Result<(), Error> {
@@ -464,6 +565,22 @@ mod tests {
             self.calls.push(format!("read:{}", names.join(",")));
             Ok(names)
         }
+
+        fn set_input_volume(&mut self, _percent: f32) -> Result<(), Error> {
+            Err(Error("not used".to_owned()))
+        }
+
+        fn set_input_mute(&mut self, _muted: Option<bool>) -> Result<(), Error> {
+            Err(Error("not used".to_owned()))
+        }
+
+        fn set_default_source(&mut self, name: &str) -> Result<(), Error> {
+            if let Some(error) = self.fail {
+                return Err(Error(error.to_owned()));
+            }
+            self.calls.push(format!("source-default:{name}"));
+            Ok(())
+        }
     }
 
     fn activate(scripted: &mut Scripted) -> (Result<String, ActivationError>, Vec<Duration>) {
@@ -614,6 +731,19 @@ mod tests {
             Vec::<&str>::new(),
             "without a sink listing, only an explicit previous default is touched"
         );
+    }
+
+    #[test]
+    fn source_outputs_follow_the_same_rule_as_sink_inputs() {
+        // 7 is the previous default source, 9 is a live pinned one, 90 vanished with the profile.
+        let outputs =
+            "41\t7\t78\tPipeWire\n42\t9\t78\tPipeWire\n43\t90\t78\tPipeWire\n";
+        assert_eq!(
+            inputs_to_move(outputs, Some("7"), Some(&["7", "9"])),
+            ["41", "43"],
+            "a stream on the old default or on a gone source is carried; a pinned one is not"
+        );
+        assert_eq!(SOURCE_SETTLE, Duration::from_millis(300));
     }
 
     #[test]

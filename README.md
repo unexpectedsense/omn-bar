@@ -196,7 +196,7 @@ The speaker icon left of the Wi-Fi fan opens the sound card, and the card drives
 `wpctl` and `pactl` (PulseAudio's tools speak to the same server). The track is a thick pill with
 the knob inside it, the fill runs from the left edge to the knob's centre and the title shows the
 value; a click jumps, a drag follows and throttles its commands to one every 50 ms, and the last
-value always goes out on release. The fill dims to half while muted. `Salida` lists the sinks the
+value always goes out on release. The fill dims to half while muted. `Output` lists the sinks the
 server really has — the description, a Lucide glyph from the device's icon/form factor, and one
 check on `pactl get-default-sink`'s answer. When a sink exposes several ports, the active port
 (`active_port`) picks the glyph (headphones/headset, speakers, HDMI) and, when that port is usable,
@@ -205,20 +205,34 @@ a sink calls `pactl set-default-sink` and
 normally carries streams along automatically; if a stream remains on the old default or on a sink
 that no longer exists, it moves only that stream with `pactl move-sink-input`, leaving streams
 explicitly routed elsewhere alone. More than five sinks scroll inside the card; an empty
-list says `Sin dispositivos de salida`.
+list says `No output devices`.
 
-`Salida` also lists inactive one-sink outputs of the sound cards, derived from
+`Input` is the microphone half: the same slider and mute button under a small grey title, its
+percentage on the right, and the list of real sources below. The slider and mute drive
+`wpctl @DEFAULT_AUDIO_SOURCE@`; the list comes from `pactl -f json list sources`, where monitors
+(`.monitor` names or `device.class: "monitor"`) are dropped and every row carries the microphone
+glyph. A source with several ports shows the active port's description, as a sink does. Choosing a
+source calls `pactl set-default-source`, then, after 300 ms, `pactl move-source-output` for each
+stream left on the old default or on a source that disappeared, leaving pinned streams alone. The
+section appears only when `wpctl` can read the default source, so a machine without a microphone
+simply hides it; with a readable level but no listed source the list says
+`No input devices` and the slider is hidden.
+
+`Output` also lists inactive one-sink outputs of the sound cards, derived from
 `pactl -f json list cards`, as `<description> (activar)`. Choosing one calls
 `pactl set-card-profile`, waits up to five seconds for the new sink, and makes it the default; the
 inferred sink name is only a preference, and a sole new sink under another name is accepted. Zero
-or several new sinks leave the default alone and show `No se pudo identificar la nueva salida`.
-While the switch runs the list says `Cambiando…` and ignores presses. Multi-sink profiles such as
+or several new sinks leave the default alone and show `Couldn't identify the new output`.
+While the switch runs the list says `Changing…` and ignores presses. Multi-sink profiles such as
 `pro-audio` are never offered, and channel layouts of one physical output (`hdmi-stereo`,
 `hdmi-surround`, …) collapse to a single row; the active output is not listed again.
 
-One `pactl subscribe` child stays alive for the bar's lifetime. A sink, card or server event
-debounces for 100 ms, then the volume, mute, sink list, cards and default sink are read again — so
-a multimedia key, another mixer, or an unplugged Bluetooth headset reaches the card and the icon. The subscription
+One `pactl subscribe` child stays alive for the bar's lifetime. A sink, source, card or server
+event debounces for 100 ms, then the volume, mute, sinks, sources, cards and both defaults are read
+again — so a multimedia key, another mixer, or an unplugged Bluetooth headset reaches the card and
+the icon. Stream events (`sink-input`, `source-output`) are ignored: an application opening the
+microphone does not re-read anything. The card body scrolls once it reaches 70% of the display's
+height, so `Input` grows the card without pushing the footer off screen. The subscription
 restarts after a failure with a 1, 2, 4, 8, then 10-second backoff, and opening the card re-reads
 once. Volume is read with `wpctl get-volume` and set with `wpctl set-volume -l 1.0`, so over-
 amplified values such as 120% are shown as they are while the slider still stops at 100.
@@ -231,15 +245,15 @@ the card. A failed command shows
 one short line in the card and re-reads the real state — the tool's own text only reaches stderr.
 Escape, a primary press outside the card, or the icon again closes it. Opening the sound card
 closes the Wi-Fi panel, and opening either the Wi-Fi panel or the control card closes the sound
-card, so only one is ever open. The footer's `Configuración de sonido…` runs `pavucontrol` and
+card, so only one is ever open. The footer's `Sound settings…` runs `pavucontrol` and
 closes the card; when the program is not on `PATH`, the row is hidden.
 
 Its snapshots regenerate with:
 
 ```sh
-for s in "" "-muted"; do
+for s in "" "-muted" "-input-muted"; do
   cargo run -- --window omn-bar-sound --scene "panel-sound$s" \
-    --snap "snapshots/panel-sound-dark$s.png" --size 320x300 --scale 2 --theme dark --at 1.0
+    --snap "snapshots/panel-sound-dark$s.png" --size 320x360 --scale 2 --theme dark --at 1.0
 done
 for t in dark light; do
   for s in 0 18 65 100; do
@@ -331,7 +345,7 @@ writing it again.
 ### Sound settings
 
 `~/.config/omynix/apps/omn-bar/sound.jsonc`, or `$OMN_BAR_SOUND`. The only key is
-`settings_command`, the program the card's `Configuración de sonido…` footer opens. An empty list
+`settings_command`, the program the card's `Sound settings…` footer opens. An empty list
 hides the footer, and so does a program that is not on `PATH` — a press that could not run anything
 would be a dead control. `$HOME` expands in each argument when the command runs.
 

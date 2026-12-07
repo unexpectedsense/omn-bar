@@ -127,10 +127,10 @@ fn snap(value: f32) -> f32 {
 
 /// The slider: the pill with its hairline and "calado", the accent fill up to the knob, the hover
 /// wash and the knob. `muted` dims the fill (and its border) without hiding it, so the value still
-/// reads. The row is the hover group, so the wash brightens the whole 28 pt strip.
-pub fn view(value: f32, width: f32, colors: &SliderColors, muted: bool) -> El {
-    let g = geometry(value, width);
-    let (fill_top, fill_bottom, fill_border) = if muted {
+/// reads. The row is the hover group, so the wash brightens the whole 28 pt strip. `key` names
+/// the element, since one card can hold more than one slider.
+pub fn view(key: &'static str, value: f32, width: f32, colors: &SliderColors, muted: bool) -> El {
+    let g = geometry(value, width);    let (fill_top, fill_bottom, fill_border) = if muted {
         (
             colors.fill_top.alpha(MUTED_FILL),
             colors.fill_bottom.alpha(MUTED_FILL),
@@ -187,7 +187,7 @@ pub fn view(value: f32, width: f32, colors: &SliderColors, muted: bool) -> El {
         ));
 
     row()
-        .key("slider")
+        .key(key)
         .w(width)
         .h(ROW_H)
         .hover_group_pointer()
@@ -236,6 +236,7 @@ pub fn dragged(phase: Phase, x: f32, width: f32) -> Option<f32> {
 /// the knob by [`geometry`]. `on_phase` hears every phase, so the panel can tell a drag that is
 /// still moving from a release that has to send its final value and re-read the server.
 pub fn slider<S: 'static>(
+    key: &'static str,
     value: f32,
     width: f32,
     colors: &SliderColors,
@@ -243,7 +244,7 @@ pub fn slider<S: 'static>(
     on_change: impl Fn(&mut S, f32) + 'static,
     on_phase: impl Fn(&mut S, Phase) + 'static,
 ) -> El {
-    view(value, width, colors, muted)
+    view(key, value, width, colors, muted)
         .hit()
         .cursor(Cursor::Pointer)
         .role("slider")

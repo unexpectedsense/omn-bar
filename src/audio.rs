@@ -45,6 +45,23 @@ pub struct Sink {
     pub icon: DeviceIcon,
 }
 
+/// One input `pactl` lists. Monitors are the server's own loopbacks and never reach this list, so
+/// every entry is a real microphone; the description follows the active port as the sinks do.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    pub index: u32,
+    pub name: String,
+    pub description: String,
+}
+
+/// The default source's volume and mute, read from `wpctl`. Its absence hides the whole `Entrada`
+/// section: without a readable level there is nothing to show or to slide.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct InputLevel {
+    pub volume: f32,
+    pub muted: bool,
+}
+
 /// What one refresh of the sound server produced.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Status {
@@ -53,6 +70,9 @@ pub struct Status {
     pub sinks: Vec<Sink>,
     pub default_sink: String,
     pub cards: Vec<Card>,
+    pub sources: Vec<Source>,
+    pub default_source: String,
+    pub input: Option<InputLevel>,
 }
 
 /// What the provider hands to the bar and the card. It is the [`Status`] plus the fixed message a
@@ -67,6 +87,9 @@ pub struct Snapshot {
     pub error: Option<&'static str>,
     pub cards: Vec<Card>,
     pub busy: bool,
+    pub sources: Vec<Source>,
+    pub default_source: String,
+    pub input: Option<InputLevel>,
 }
 
 impl Snapshot {
@@ -79,6 +102,9 @@ impl Snapshot {
             error: None,
             cards: Vec::new(),
             busy: false,
+            sources: Vec::new(),
+            default_source: String::new(),
+            input: None,
         }
     }
 }
@@ -220,6 +246,73 @@ impl SinkPort {
             None
         }
     }
+}
+
+/// Parses `pactl -f json list sources`, dropping the server's own monitors. The description
+/// follows the active port under the same rule as a sink: when more than one port exists and the
+/// active one (or a spare) is usable, the row speaks of that connector instead of the card.
+pub fn parse_sources(json: &str) -> Result<Vec<Source>, ParseError> {
+    let values: Vec<serde_json::Value> =
+        serde_json::from_str(json).map_err(|error| ParseError(format!("source json: {error}")))?;
+    let mut sources = Vec::new();
+    for value in values {
+        let name = value
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| ParseError("a source without a name".to_owned()))?
+            .to_owned();
+        let properties = value
+            .get("properties")
+            .and_then(serde_json::Value::as_object);
+        if is_monitor(&name, properties) {
+            continue;
+        }
+        let index = value
+            .get("index")
+            .and_then(serde_json::Value::as_u64)
+            .ok_or_else(|| ParseError("a source without an index".to_owned()))?
+            as u32;
+        let description = value
+            .get("description")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&name)
+            .to_owned();
+        let ports: Vec<SinkPort> = value
+            .get("ports")
+            .and_then(serde_json::Value::as_array)
+            .map(|ports| ports.iter().map(SinkPort::from_json).collect())
+            .unwrap_or_default();
+        let active_port = value
+            .get("active_port")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|name| ports.iter().find(|port| port.name == name));
+        let usable_ports = ports.iter().filter(|port| port.usable).count();
+        let active_is_usable = active_port.is_some_and(|port| port.usable);
+        let description = if ports.len() > 1 && (active_is_usable || usable_ports > 1) {
+            active_port
+                .map(|port| port.description.clone())
+                .filter(|description| !description.is_empty())
+                .unwrap_or(description)
+        } else {
+            description
+        };
+        sources.push(Source {
+            index,
+            name,
+            description,
+        });
+    }
+    Ok(sources)
+}
+
+/// Whether a `list sources` entry is a monitor. The server marks it twice, and either mark is
+/// enough: the name ends in `.monitor` and `properties.device.class` says `monitor`.
+fn is_monitor(name: &str, properties: Option<&serde_json::Map<String, serde_json::Value>>) -> bool {
+    name.ends_with(".monitor")
+        || properties
+            .and_then(|properties| properties.get("device.class"))
+            .and_then(serde_json::Value::as_str)
+            == Some("monitor")
 }
 
 /// The glyph for one sink. The device's own properties speak first, except that `speaker` and
@@ -452,13 +545,17 @@ pub fn activation_profiles(cards: &[Card], sinks: &[Sink]) -> Vec<ActivationProf
     candidates
 }
 
-/// Whether a line of `pactl subscribe` output is a sink, a card or the server itself. Client,
-/// source and stream churn is noise for the card, and `sink-input` is a stream, not a sink.
+/// Whether a line of `pactl subscribe` output is a sink, a source, a card or the server itself.
+/// Client and stream churn is noise for the card, and `sink-input`/`source-output` are streams,
+/// not devices: an application opening the microphone must not cause a re-read.
 pub fn parse_subscription(line: &str) -> bool {
     let Some((_, rest)) = line.split_once(" on ") else {
         return false;
     };
-    matches!(rest.split_whitespace().next(), Some("sink" | "card" | "server"))
+    matches!(
+        rest.split_whitespace().next(),
+        Some("sink" | "source" | "card" | "server")
+    )
 }
 
 /// The wait before reconnecting the subscription: 1, 2, 4, 8, then 10 seconds.
@@ -729,6 +826,76 @@ mod tests {
     }
 
     #[test]
+    fn real_sources_drop_the_monitor_and_follow_the_active_port() {
+        let sources = parse_sources(&real_sinks("sources-real.json")).expect("real sources parse");
+        assert_eq!(sources.len(), 1, "the monitor is not a microphone");
+        assert_eq!(
+            sources[0].name,
+            "alsa_input.pci-0000_00_1f.3.analog-stereo"
+        );
+        assert_eq!(
+            sources[0].description, "Microphone",
+            "two ports, the active one usable: the row speaks of the connector"
+        );
+    }
+
+    #[test]
+    fn a_monitor_is_dropped_by_its_name_or_by_its_device_class() {
+        let json = r#"[
+          {"index": 1, "name": "alsa_output.pci.hdmi.monitor",
+           "description": "Monitor of Built-in Audio"},
+          {"index": 2, "name": "odd-loopback", "description": "Loopback",
+           "properties": {"device.class": "monitor"}},
+          {"index": 3, "name": "alsa_input.usb.mic", "description": "USB Microphone"}
+        ]"#;
+        let sources = parse_sources(json).unwrap();
+        assert_eq!(
+            sources.iter().map(|source| source.index).collect::<Vec<_>>(),
+            [3],
+            "both monitors are gone, the real microphone stays"
+        );
+        assert_eq!(sources[0].description, "USB Microphone");
+    }
+
+    #[test]
+    fn a_source_without_ports_keeps_its_description() {
+        let json = r#"[{"index": 1, "name": "alsa_input.usb", "description": "Studio Microphone"}]"#;
+        let sources = parse_sources(json).unwrap();
+        assert_eq!(sources[0].description, "Studio Microphone");
+    }
+
+    #[test]
+    fn a_multi_port_source_takes_the_active_port_even_when_its_availability_is_unknown() {
+        let json = r#"[{
+          "index": 1,
+          "name": "alsa_input.pci",
+          "description": "Built-in Audio Analog Stereo",
+          "active_port": "analog-input-mic",
+          "ports": [
+            {"name": "analog-input-internal-mic", "description": "Internal Microphone",
+             "availability": "not available"},
+            {"name": "analog-input-mic", "description": "Microphone",
+             "availability": "availability unknown"}
+          ]
+        }]"#;
+        let sources = parse_sources(json).unwrap();
+        assert_eq!(sources[0].description, "Microphone");
+    }
+
+    #[test]
+    fn a_single_port_source_keeps_the_card_description() {
+        let json = r#"[{
+          "index": 1,
+          "name": "alsa_input.usb",
+          "description": "Mono Microphone",
+          "active_port": "mic",
+          "ports": [{"name": "mic", "description": "Microphone", "availability": "available"}]
+        }]"#;
+        let sources = parse_sources(json).unwrap();
+        assert_eq!(sources[0].description, "Mono Microphone");
+    }
+
+    #[test]
     fn real_analog_sink_takes_the_speaker_icon_from_its_active_port() {
         let sinks = parse_sinks(&real_sinks("sinks-analog-speaker.json")).unwrap();
         assert_eq!(sinks[0].icon, DeviceIcon::Speaker);
@@ -805,14 +972,17 @@ mod tests {
     }
 
     #[test]
-    fn subscription_lines_that_matter_are_sink_card_and_server_changes() {
+    fn subscription_lines_that_matter_are_sink_source_card_and_server_changes() {
         assert!(parse_subscription("Event 'change' on sink #54"));
         assert!(parse_subscription("Event 'new' on sink #55"));
+        assert!(parse_subscription("Event 'change' on source #2"));
+        assert!(parse_subscription("Event 'new' on source #3"));
         assert!(parse_subscription("Event 'change' on card #0"));
         assert!(parse_subscription("Event 'new' on card #1"));
         assert!(parse_subscription("Event 'change' on server"));
         assert!(!parse_subscription("Event 'change' on sink-input #78"));
-        assert!(!parse_subscription("Event 'change' on source #2"));
+        assert!(!parse_subscription("Event 'change' on source-output #4"));
+        assert!(!parse_subscription("Event 'new' on source-output #5"));
         assert!(!parse_subscription("Event 'new' on client #9"));
         assert!(!parse_subscription("Got SIGINT, exiting."));
     }

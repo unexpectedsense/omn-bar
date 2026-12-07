@@ -14,7 +14,7 @@ use rune::{
 pub mod config;
 
 use crate::audio;
-use crate::device_icon;
+use crate::device_icon::{self, DeviceIcon};
 use crate::network::panel;
 use crate::palette;
 use crate::settings;
@@ -46,15 +46,27 @@ const PERCENT_SYMBOL: TextStyle = TextStyle::new(14.4, 300.0).family(Family::Nam
 const PERCENT_SYMBOL_GAP: f32 = 3.0;
 const PERCENT_SYMBOL_ALPHA: f32 = 0.85;
 const PERCENT_MARKER: &str = "%";
+/// The `Input` row's percentage: a step under the title's digits, so the microphone never
+/// competes with the card's own number, tabular for the same reason.
+const INPUT_PERCENT: TextStyle = TextStyle::new(13.0, 600.0)
+    .family(Family::Named("Inter"))
+    .features("'tnum' 1")
+    .tracking(-0.4);
+/// The column the input percentage occupies, wide enough for `100%`.
+pub const INPUT_PERCENT_W: f32 = 38.0;
 
 /// The card's inner padding and the gap between its rows, matching the Wi-Fi card.
 const CARD_PAD: f32 = 12.0;
 const CARD_GAP: f32 = 6.0;
 /// The title row's height, matching the Wi-Fi card's.
 const TITLE_H: f32 = 28.0;
+/// The footer row's height, and the hairline above it.
+const FOOTER_H: f32 = 28.0;
 /// The mute button's width and the gap to the slider, as authored.
 const MUTE_W: f32 = 20.0;
 const MUTE_GAP: f32 = 10.0;
+/// The tallest card, as a share of the display, before its body scrolls instead of growing.
+pub const MAX_SCREEN_FRACTION: f32 = 0.70;
 /// The high-water mark of the scrolling output list: five 24 pt rows and their hairlines, so a
 /// sixth sink scrolls inside the card instead of growing it.
 pub const LIST_MAX_H: f32 = 5.0 * 24.0 + 4.0 * 1.0;
@@ -87,6 +99,18 @@ pub struct State {
     pub sinks: Vec<audio::Sink>,
     /// The name of the default sink; the check follows this, not a list position.
     pub default_sink: String,
+    /// The default source's volume and mute, or `None` when `wpctl` could not read it.
+    pub input: Option<audio::InputLevel>,
+    /// The inputs the server lists, monitors already dropped.
+    pub sources: Vec<audio::Source>,
+    /// The name of the default source; the input check follows this.
+    pub default_source: String,
+    /// The input slider's value, 0–100, mirroring the default source until a drag owns it.
+    pub input_volume: f32,
+    /// Whether the default source is muted.
+    pub input_muted: bool,
+    /// Whether the input slider has the pointer down.
+    pub input_dragging: bool,
     /// A short, fixed message after a failed action; never a tool's own text.
     pub error: Option<&'static str>,
     /// Inactive one-sink card outputs derived from the current cards and sinks.
@@ -126,6 +150,12 @@ impl State {
             available: false,
             sinks: Vec::new(),
             default_sink: String::new(),
+            input: None,
+            sources: Vec::new(),
+            default_source: String::new(),
+            input_volume: DEFAULT_VOLUME,
+            input_muted: false,
+            input_dragging: false,
             error: None,
             candidates: Vec::new(),
             busy: false,
@@ -288,12 +318,56 @@ impl State {
             self.volume = snapshot.level.volume;
             self.muted = snapshot.level.muted;
         }
+        if !self.input_dragging
+            && let Some(input) = snapshot.input
+        {
+            self.input_volume = input.volume;
+            self.input_muted = input.muted;
+        }
         self.available = snapshot.available;
         self.candidates = audio::activation_profiles(&snapshot.cards, &snapshot.sinks);
         self.sinks = snapshot.sinks;
         self.default_sink = snapshot.default_sink;
+        self.input = snapshot.input;
+        self.sources = snapshot.sources;
+        self.default_source = snapshot.default_source;
         self.error = snapshot.error;
         self.busy = snapshot.busy;
+    }
+}
+
+/// Whether the card shows the `Input` section at all: only when `wpctl` could read the default
+/// source. A machine with no microphone fails that read and keeps the section hidden, while a
+/// readable level with no usable source is what reaches the empty list instead.
+pub fn input_visible(state: &State) -> bool {
+    state.input.is_some()
+}
+
+/// The list position of the default source, or `None` when the check does not name a listed one.
+pub fn active_input_index(state: &State) -> Option<usize> {
+    state
+        .sources
+        .iter()
+        .position(|source| source.name == state.default_source)
+}
+
+/// Sets the local input volume: clamped to the range and snapped to the step, like the output.
+pub fn set_input_volume(state: &mut State, value: f32) {
+    state.input_volume = value.clamp(slider::MIN, slider::MAX).round();
+}
+
+/// Asks the provider to make one listed input the default; the check moves when the server
+/// reports the new default, not before.
+pub fn select_input(state: &mut State, index: usize) {
+    if state.busy {
+        return;
+    }
+    if let Some(source) = state.sources.get(index) {
+        state
+            .commands
+            .command(audio::provider::Command::SetDefaultSource(
+                source.name.clone(),
+            ));
     }
 }
 
@@ -340,12 +414,12 @@ pub fn candidate_label(profile: &audio::ActivationProfile) -> String {
     format!("{} (activar)", profile.description)
 }
 
-/// The list's section label: `Cambiando…` while a profile switch runs, `Salida` otherwise.
+/// The list's section label: `Changing…` while a profile switch runs, `Output` otherwise.
 pub fn list_heading(state: &State) -> &'static str {
     if state.busy {
-        "Cambiando…"
+        "Changing…"
     } else {
-        "Salida"
+        "Output"
     }
 }
 
@@ -369,13 +443,15 @@ pub fn open_settings(state: &mut State) -> bool {
         }
         Err(error) => {
             eprintln!("omn-bar: sound settings: {error}");
-            state.error = Some("No se pudo abrir Configuración de sonido");
+            state.error = Some("Couldn't open Sound settings");
             false
         }
     }
 }
 
-/// The card: the title, the slider, the output list and the footer.
+/// The card: the title, then the body — sliders, error and lists — the rule and the footer. The
+/// body scrolls once the card has reached its display's cap, so `Input` can grow the card
+/// without ever pushing the footer off the screen.
 pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let dark = cx.system_dark();
     let colors = state.palette.colors(dark);
@@ -395,11 +471,23 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     if !state.available {
         return card.child(unavailable_row(&colors, &t));
     }
-    card = card.child(slider_row(state, &colors, &sc, &t));
+    let mut body = col()
+        .key("sound-body")
+        .w_full()
+        .gap(CARD_GAP)
+        .shrink()
+        .min_h(0.0)
+        .max_h(body_max_height(state))
+        .scroll(ScrollSpec::default())
+        .child(slider_row(state, &colors, &sc, &t));
     if state.error.is_some() {
-        card = card.child(error_row(state, &colors));
+        body = body.child(error_row(state, &colors));
     }
-    card = card.child(outputs(state, &colors, &t));
+    body = body.child(outputs(state, &colors, &t));
+    if input_visible(state) {
+        body = body.child(input_section(state, &colors, &sc, &t));
+    }
+    card = card.child(body);
     if state.settings.is_some() {
         card = card
             .child(el().w_full().h(1.0).fill(colors.divider))
@@ -408,14 +496,24 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     card
 }
 
-/// The title row: `Sonido` on the left, the value on the right. The digits and the marker are
+/// The tallest the scrolling body may be on this display: the card's cap minus its padding,
+/// border, title, footer and the gaps between them.
+pub fn body_max_height(state: &State) -> f32 {
+    let border = state.borders.width();
+    let has_footer = state.settings.is_some();
+    let footer = if has_footer { 1.0 + FOOTER_H } else { 0.0 };
+    let gaps = if has_footer { 3.0 } else { 1.0 };
+    (state.max_height - 2.0 * (CARD_PAD + border) - TITLE_H - footer - gaps * CARD_GAP).max(0.0)
+}
+
+/// The title row: `Sound` on the left, the value on the right. The digits and the marker are
 /// two texts centred on each other, so the small `%` sits in the middle of the digits rather
 /// than on their baseline. Audio that could not be read shows no number at all.
 fn title_row(state: &State, colors: &palette::Colors) -> El {
     let title = row()
         .h(TITLE_H)
         .items_center()
-        .child(text("Sonido").font(HEADING).color(colors.heading))
+        .child(text("Sound").font(HEADING).color(colors.heading))
         .child(el().grow(1.0));
     if !title_shows_percent(state) {
         return title;
@@ -478,6 +576,7 @@ fn slider_row(
                 .child(volume::view(colors, arcs)),
         )
         .child(slider::slider(
+            "slider",
             state.volume,
             slider_width(state.borders.width()),
             sc,
@@ -510,7 +609,208 @@ fn slider_row(
         ))
 }
 
-/// The `Salida` section: its label and one scrolling row per sink the server lists.
+/// The `Input` section: its label, the input's slider (once there is a source to slide) and one
+/// row per microphone. It follows `Output` in the same body, so the card grows with it until the
+/// display's cap and then scrolls.
+fn input_section(
+    state: &State,
+    colors: &palette::Colors,
+    sc: &slider::SliderColors,
+    t: &tok::Theme,
+) -> El {
+    let mut section = col()
+        .w_full()
+        .gap(1.0)
+        .child(
+            text("Input")
+                .font(SECTION)
+                .color(colors.variant)
+                .px(6.0)
+                .pt(4.0)
+                .pb(2.0)
+                .single_line()
+                .truncate(),
+        );
+    // No inputs means no knob: an empty list has nothing to slide.
+    if state.input.is_some() && !state.sources.is_empty() {
+        section = section.child(input_slider_row(state, colors, sc, t));
+    }
+    section.child(input_list(state, colors, t))
+}
+
+/// The input's exact width: what the card's content box leaves beside the mute button, the two
+/// gaps and the percentage column.
+pub fn input_slider_width(border: f32) -> f32 {
+    PANEL_W
+        - 2.0 * (CARD_PAD + border)
+        - MUTE_W
+        - 2.0 * MUTE_GAP
+        - INPUT_PERCENT_W
+}
+
+/// The input slider row: the microphone's mute button, the slider and the value. The button draws
+/// the slashed glyph while the source is muted, and the drag reports its phases so the provider
+/// can throttle the writes and re-read on release.
+fn input_slider_row(
+    state: &State,
+    colors: &palette::Colors,
+    sc: &slider::SliderColors,
+    t: &tok::Theme,
+) -> El {
+    let muted = state.input_muted;
+    row()
+        .w_full()
+        .h(slider::ROW_H)
+        .gap(MUTE_GAP)
+        .items_center()
+        .child(
+            row()
+                .w(MUTE_W)
+                .h(slider::ROW_H)
+                .center()
+                .radius(6.0)
+                .hover(t.hover)
+                .hit()
+                .cursor(Cursor::Pointer)
+                .role("button")
+                .label(if muted { "Unmute input" } else { "Mute input" })
+                .on_press(|state: &mut State| {
+                    state
+                        .commands
+                        .command(audio::provider::Command::ToggleInputMute);
+                })
+                .child(device_icon::view(
+                    if muted {
+                        DeviceIcon::MicOff
+                    } else {
+                        DeviceIcon::Mic
+                    },
+                    colors.variant,
+                )),
+        )
+        .child(slider::slider(
+            "input-slider",
+            state.input_volume,
+            input_slider_width(state.borders.width()),
+            sc,
+            muted,
+            |state: &mut State, value| {
+                set_input_volume(state, value);
+                if state.input_dragging {
+                    let value = state.input_volume;
+                    state
+                        .commands
+                        .command(audio::provider::Command::InputDragMoved(value));
+                }
+            },
+            |state: &mut State, phase| match phase {
+                Phase::Down => {
+                    state.input_dragging = true;
+                    state
+                        .commands
+                        .command(audio::provider::Command::InputDragStarted);
+                }
+                Phase::Move => {}
+                Phase::Up => {
+                    state.input_dragging = false;
+                    let value = state.input_volume;
+                    state
+                        .commands
+                        .command(audio::provider::Command::InputDragReleased(value));
+                }
+            },
+        ))
+        .child(input_percent(state, colors))
+}
+
+/// The input's percentage, right-aligned in its column.
+fn input_percent(state: &State, colors: &palette::Colors) -> El {
+    row()
+        .w(INPUT_PERCENT_W)
+        .items_center()
+        .child(el().grow(1.0))
+        .child(
+            text(format!("{}{PERCENT_MARKER}", percent_digits(state.input_volume)))
+                .font(INPUT_PERCENT)
+                .color(colors.heading)
+                .single_line(),
+        )
+}
+
+/// The `Input` list: one row per microphone, or the muted notice when there is none.
+fn input_list(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
+    let mut rows = col()
+        .key("sound-inputs")
+        .w_full()
+        .gap(1.0)
+        .shrink()
+        .min_h(0.0);
+    if state.sources.is_empty() {
+        rows = rows.child(
+            text("No input devices")
+                .font(type_::LABEL)
+                .color(colors.variant)
+                .px(6.0)
+                .py(4.0)
+                .single_line()
+                .truncate(),
+        );
+    } else {
+        let checked = active_input_index(state);
+        for (index, source) in state.sources.iter().enumerate() {
+            rows = rows.child(source_row(
+                index,
+                source,
+                checked == Some(index),
+                colors,
+                t,
+            ));
+        }
+    }
+    rows
+}
+
+/// One input row: the microphone's glyph, its name and, when it is the server's default, the
+/// check. Every input shares the one glyph, per the approved phase.
+fn source_row(
+    index: usize,
+    source: &audio::Source,
+    active: bool,
+    colors: &palette::Colors,
+    t: &tok::Theme,
+) -> El {
+    row()
+        .key(format!("input-{index}"))
+        .h(24.0)
+        .px(6.0)
+        .gap(8.0)
+        .items_center()
+        .radius(8.0)
+        .hover(t.hover)
+        .hit()
+        .role("button")
+        .label(format!("Use {}", source.description))
+        .on_press(move |state: &mut State| select_input(state, index))
+        .child(device_icon::view(
+            DeviceIcon::Mic,
+            if active { colors.base } else { colors.variant },
+        ))
+        .child(
+            text(source.description.clone())
+                .font(type_::LABEL)
+                .color(if active { colors.base } else { colors.variant })
+                .grow(1.0)
+                .single_line()
+                .truncate(),
+        )
+        .child(if active {
+            panel::check(colors)
+        } else {
+            el().size(8.0, 8.0)
+        })
+}
+
+/// The `Output` section: its label and one scrolling row per sink the server lists.
 fn outputs(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
     let mut rows = col()
         .key("sound-outputs")
@@ -522,7 +822,7 @@ fn outputs(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
         .scroll(ScrollSpec::default());
     if state.sinks.is_empty() && state.candidates.is_empty() {
         rows = rows.child(
-            text("Sin dispositivos de salida")
+            text("No output devices")
                 .font(type_::LABEL)
                 .color(colors.variant)
                 .px(6.0)
@@ -636,7 +936,7 @@ fn unavailable_row(colors: &palette::Colors, t: &tok::Theme) -> El {
         .radius(8.0)
         .hover(t.hover)
         .child(
-            text("Audio no disponible")
+            text("Audio unavailable")
                 .font(type_::LABEL)
                 .color(colors.variant),
         )
@@ -662,12 +962,12 @@ fn footer(colors: &palette::Colors, t: &tok::Theme) -> El {
         .hover(t.hover)
         .hit()
         .role("button")
-        .label("Configuración de sonido")
+        .label("Sound settings")
         .on_press(|state: &mut State| {
             open_settings(state);
         })
         .child(
-            text("Configuración de sonido…")
+            text("Sound settings…")
                 .font(type_::LABEL)
                 .color(colors.variant),
         )
@@ -719,7 +1019,27 @@ mod tests {
             error: None,
             cards: Vec::new(),
             busy: false,
+            sources: Vec::new(),
+            default_source: String::new(),
+            input: None,
         }
+    }
+
+    fn source(name: &str) -> audio::Source {
+        audio::Source {
+            index: 1,
+            name: name.to_owned(),
+            description: name.to_owned(),
+        }
+    }
+
+    /// A snapshot with a readable input, the two microphones and the first one default.
+    fn with_input(volume: f32, muted: bool) -> Snapshot {
+        let mut snapshot = snapshot(50.0, false, Vec::new(), "");
+        snapshot.sources = vec![source("internal"), source("usb")];
+        snapshot.default_source = "internal".to_owned();
+        snapshot.input = Some(audio::InputLevel { volume, muted });
+        snapshot
     }
 
     #[test]
@@ -745,6 +1065,164 @@ mod tests {
             assert!(slider_width(border) > slider::ROW_H, "the pill still fits");
         }
         assert_eq!(slider_width(1.0), PANEL_W - 2.0 * 13.0 - 30.0);
+    }
+
+    #[test]
+    fn the_input_row_fits_the_mute_button_the_slider_and_the_percentage() {
+        for border in [1.0_f32, 2.0] {
+            let content = PANEL_W - 2.0 * (CARD_PAD + border);
+            assert_eq!(
+                input_slider_width(border) + MUTE_W + 2.0 * MUTE_GAP + INPUT_PERCENT_W,
+                content
+            );
+            assert!(
+                input_slider_width(border) > slider::ROW_H,
+                "the input pill still fits beside the percentage"
+            );
+        }
+    }
+
+    #[test]
+    fn the_input_section_appears_only_with_a_readable_level() {
+        let mut state = state();
+        assert!(!input_visible(&state), "no level, no section");
+        state.sources = vec![source("usb")];
+        assert!(
+            !input_visible(&state),
+            "a list without a level cannot show a knob"
+        );
+        state.input = Some(audio::InputLevel {
+            volume: 40.0,
+            muted: false,
+        });
+        assert!(input_visible(&state));
+    }
+
+    #[test]
+    fn the_input_check_follows_the_default_source() {
+        let mut state = state();
+        state.apply(with_input(50.0, false));
+        assert_eq!(active_input_index(&state), Some(0));
+        let mut moved = with_input(50.0, false);
+        moved.default_source = "usb".to_owned();
+        state.apply(moved);
+        assert_eq!(active_input_index(&state), Some(1));
+    }
+
+    #[test]
+    fn a_source_press_asks_for_the_default_and_the_check_waits_for_the_server() {
+        let (commands, rx) = channel();
+        let mut state = state_with(commands);
+        state.apply(with_input(50.0, false));
+        select_input(&mut state, 1);
+        assert_eq!(
+            active_input_index(&state),
+            Some(0),
+            "no optimistic check before the new default is read"
+        );
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(Message::Command(Command::SetDefaultSource(name))) if name == "usb"
+        ));
+    }
+
+    #[test]
+    fn the_local_input_value_is_clamped_and_stepped_like_the_output() {
+        let mut state = state();
+        set_input_volume(&mut state, 140.0);
+        assert_eq!(state.input_volume, slider::MAX);
+        set_input_volume(&mut state, -4.0);
+        assert_eq!(state.input_volume, slider::MIN);
+        set_input_volume(&mut state, 47.4);
+        assert_eq!(state.input_volume, 47.0);
+    }
+
+    #[test]
+    fn a_drag_owns_the_input_knob_and_its_mute_until_the_release() {
+        let mut state = state();
+        state.apply(with_input(30.0, false));
+        state.input_dragging = true;
+        set_input_volume(&mut state, 70.0);
+        state.apply(with_input(12.0, true));
+        assert_eq!(state.input_volume, 70.0, "the drag owns the knob");
+        assert!(!state.input_muted, "and the mute state it was dragging with");
+        state.input_dragging = false;
+        state.apply(with_input(12.0, true));
+        assert_eq!(state.input_volume, 12.0);
+        assert!(state.input_muted);
+    }
+
+    #[test]
+    fn the_body_is_capped_so_the_footer_never_leaves_the_display() {
+        let mut state = state();
+        state.max_height = 300.0 * MAX_SCREEN_FRACTION;
+        let body = body_max_height(&state);
+        let total = 2.0 * (CARD_PAD + state.borders.width())
+            + TITLE_H
+            + body
+            + 1.0
+            + FOOTER_H
+            + 3.0 * CARD_GAP;
+        assert!(
+            total <= state.max_height + 0.01,
+            "the card's rows fit inside its cap"
+        );
+        assert_eq!(
+            body,
+            state.max_height
+                - 2.0 * (CARD_PAD + state.borders.width())
+                - TITLE_H
+                - (1.0 + FOOTER_H)
+                - 3.0 * CARD_GAP
+        );
+    }
+
+    #[test]
+    fn the_input_rows_render_the_mic_and_the_percentage() {
+        let mut state = state();
+        state.apply(with_input(62.0, false));
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            (PANEL_W, 700.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        assert!(tree.to_string().contains("Input"), "the section is titled");
+        let internal = node_by_key(&tree, "input-0").expect("the built-in microphone renders");
+        assert_eq!(internal["name"], "Use internal");
+        let usb = node_by_key(&tree, "input-1").expect("the USB microphone renders");
+        assert_eq!(usb["name"], "Use usb");
+        let knob = node_by_key(&tree, "input-slider").expect("the input slider renders");
+        assert_eq!(knob["role"], "slider");
+    }
+
+    #[test]
+    fn an_empty_input_list_says_so_and_hides_the_knob() {
+        let mut state = state();
+        state.available = true;
+        state.input = Some(audio::InputLevel {
+            volume: 40.0,
+            muted: false,
+        });
+        state.input_volume = 40.0;
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            (PANEL_W, 700.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        assert!(
+            tree.to_string().contains("No input devices"),
+            "the empty list names its state"
+        );
+        assert!(
+            node_by_key(&tree, "input-slider").is_none(),
+            "nothing to slide without an input"
+        );
     }
 
     #[test]
@@ -1103,7 +1581,7 @@ mod tests {
         state.sinks = vec![sink("speakers")];
         state.candidates = vec![candidate()];
         state.busy = true;
-        assert_eq!(list_heading(&state), "Cambiando…");
+        assert_eq!(list_heading(&state), "Changing…");
         select_sink(&mut state, 0);
         select_profile(&mut state, 0);
         assert!(
@@ -1111,7 +1589,7 @@ mod tests {
             "no command leaves the card while the switch runs"
         );
         state.busy = false;
-        assert_eq!(list_heading(&state), "Salida");
+        assert_eq!(list_heading(&state), "Output");
     }
 
     #[test]
@@ -1164,7 +1642,7 @@ mod tests {
         assert!(!open_settings(&mut state));
         assert_eq!(
             state.error,
-            Some("No se pudo abrir Configuración de sonido")
+            Some("Couldn't open Sound settings")
         );
         assert!(!state.open, "a failed launch leaves the card open");
     }

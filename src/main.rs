@@ -977,8 +977,9 @@ fn main() {
                 state.set_handle(control_installed.clone())
             });
             controls.push(control_handle.clone());
-            // The sound card never asks for more than what is left below the bar either.
-            let sound_max = sound::MAX_H
+            // The sound card never asks for more than what is left below the bar either, nor more
+            // than the share of the display its body can fill before it scrolls.
+            let sound_max = (height * sound::MAX_SCREEN_FRACTION)
                 .min((height - SURFACE - sound::PANEL_GAP).max(sound::MIN_H));
             let mut sound_state = sound::State::for_display(
                 palette,
@@ -2016,6 +2017,14 @@ fn sound_preview_init() -> sound::State {
     state.available = true;
     state.sinks = sound_preview_sinks();
     state.default_sink = "alsa_output.pci".to_owned();
+    state.sources = sound_preview_sources();
+    state.default_source = "alsa_input.pci".to_owned();
+    state.input = Some(audio::InputLevel {
+        volume: 62.0,
+        muted: false,
+    });
+    state.input_volume = 62.0;
+    state.input_muted = false;
     state
 }
 
@@ -2024,12 +2033,12 @@ fn sound_preview_sinks() -> Vec<audio::Sink> {
     [
         (
             "alsa_output.pci",
-            "Altavoces internos",
+            "Built-in Speakers",
             device_icon::DeviceIcon::Speaker,
         ),
         (
             "bluez_output",
-            "Auriculares Bluetooth",
+            "Bluetooth Headphones",
             device_icon::DeviceIcon::Headphones,
         ),
         (
@@ -2059,6 +2068,33 @@ fn scene_sound_muted(state: &mut sound::State) {
     state.muted = true;
 }
 
+/// The input's muted snapshot: the slashed glyph, the dimmed fill and the same level, so the
+/// two states can be compared side by side.
+fn scene_sound_input_muted(state: &mut sound::State) {
+    state.input_muted = true;
+    state.input = Some(audio::InputLevel {
+        volume: state.input_volume,
+        muted: true,
+    });
+}
+
+/// The two microphones the `Entrada` preview lists; the odd USB one checks the row is not
+/// hard-coded to the real machine's built-in card.
+fn sound_preview_sources() -> Vec<audio::Source> {
+    [
+        ("alsa_input.pci", "Internal Microphone"),
+        ("alsa_input.usb", "USB Microphone"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, (name, description))| audio::Source {
+        index: (index + 1) as u32,
+        name: name.to_owned(),
+        description: description.to_owned(),
+    })
+    .collect()
+}
+
 fn sound_preview(state: &sound::State, cx: &mut Cx<sound::State>) -> El {
     let dark = cx.system_dark();
     let bg = if dark { "#0b1620" } else { "#f2f2f4" };
@@ -2076,6 +2112,7 @@ fn sound_preview(state: &sound::State, cx: &mut Cx<sound::State>) -> El {
 const SOUND_SCENES: &[(&str, fn(&mut sound::State))] = &[
     ("panel-sound", scene_sound),
     ("panel-sound-muted", scene_sound_muted),
+    ("panel-sound-input-muted", scene_sound_input_muted),
 ];
 
 /// The slider's headless preview: one value on the bar's ground, for the geometry snapshots.
@@ -2119,7 +2156,13 @@ fn slider_preview(state: &SliderPreview, cx: &mut Cx<SliderPreview>) -> El {
         .justify_center()
         .padding(16.0)
         .fill(rune::color::hex(bg).expect("a six-digit colour literal"))
-        .child(slider::view(state.value, SLIDER_PREVIEW_W, &sc, false))
+        .child(slider::view(
+            "preview-slider",
+            state.value,
+            SLIDER_PREVIEW_W,
+            &sc,
+            false,
+        ))
 }
 
 /// The slider's headless scenes; `--window omn-bar-slider --scene slider-*`.
