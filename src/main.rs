@@ -147,6 +147,8 @@ const CONTROL_GAP: f32 = 2.0;
 /// Temporary text button, left of the control icon: it stands in for waybar's Bluetooth
 /// module until the bar's own Bluetooth arrives, then this button goes with it.
 const BLUETOOTH_LABEL: &str = "bluetooth";
+/// The button's small type: a step under the date label's 12 pt.
+const BLUETOOTH_FONT: TextStyle = TextStyle::new(10.0, 500.0);
 const BLUETOOTH_COMMAND: [&str; 5] = ["alacritty", "--class", "bluetui-float", "-e", "bluetuith"];
 /// The bar's horizontal inset, shared by the first icon and the clock so both edges line up.
 const EDGE_X: f32 = 12.0;
@@ -639,8 +641,8 @@ fn control_button(colors: &palette::Colors, t: &tok::Theme, dark: bool) -> El {
         )
 }
 
-/// The temporary Bluetooth text button: small text at the date label's size, no icon. A click
-/// launches bluetuith in its floating Alacritty window, as waybar's module did.
+/// The temporary Bluetooth text button: small muted text, no icon. A click launches bluetuith
+/// in its floating Alacritty window, as waybar's module did.
 fn bluetooth_button(colors: &palette::Colors, t: &tok::Theme) -> El {
     row()
         .h(24.0)
@@ -661,7 +663,7 @@ fn bluetooth_button(colors: &palette::Colors, t: &tok::Theme) -> El {
                     .collect(),
             )
         })
-        .child(text(BLUETOOTH_LABEL).font(type_::LABEL).color(colors.base))
+        .child(text(BLUETOOTH_LABEL).font(BLUETOOTH_FONT).color(colors.variant))
 }
 
 /// An icon that runs a program: waybar's `custom/*` blocks. `help` is the tooltip naming its
