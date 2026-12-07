@@ -107,6 +107,8 @@ mod network;
 mod niri;
 mod palette;
 mod settings;
+mod slider;
+mod sound;
 mod toggle;
 mod volume;
 
@@ -197,6 +199,10 @@ struct Bar {
     controls_rect: [f32; 4],
     /// This display's control centre card, shown when the button is pressed.
     controls_panel: Option<OverlayHandle<control_center::State>>,
+    /// The volume icon's last laid-out rect, for anchoring the sound panel below it.
+    sound_rect: [f32; 4],
+    /// This display's sound panel overlay, shown when the volume icon is pressed.
+    sound_panel: Option<OverlayHandle<sound::State>>,
     /// The provider inbox shared by every display and the panel.
     network_commands: network::provider::Commands,
     /// The count of observers that keep the bandwidth sample alive.
@@ -232,6 +238,8 @@ fn init() -> Bar {
         network_panel: None,
         controls_rect: [0.0; 4],
         controls_panel: None,
+        sound_rect: [0.0; 4],
+        sound_panel: None,
         network_commands: network::provider::Commands::detached(),
         network_interest: network::provider::Interest::default(),
         scale: 1.0,
@@ -257,43 +265,100 @@ impl Bar {
         }
     }
 
+    /// Hides this display's sound panel if it is open.
+    fn close_sound(&mut self) {
+        if let Some(panel) = &self.sound_panel {
+            panel.update(sound::close);
+        }
+    }
+
+    /// Hides every popup but the one being opened, so only one is ever open.
+    fn close_others(&mut self, keep: Popup) {
+        if Popup::Wifi.is_closed_by(keep) {
+            self.close_wifi();
+        }
+        if Popup::Controls.is_closed_by(keep) {
+            self.close_controls();
+        }
+        if Popup::Sound.is_closed_by(keep) {
+            self.close_sound();
+        }
+    }
+
     /// Shows this display's panel under the module, or hides it if it is already open.
     fn toggle_panel(&mut self) {
-        let (Some(panel), rect, width, other) = (
+        let (Some(panel), rect, width, other, sound) = (
             self.network_panel.clone(),
             self.network_rect,
             self.width,
             self.controls_rect,
+            self.sound_rect,
         ) else {
             return;
         };
-        // Only one popup is open at a time; a press on this icon switches from the other one.
-        self.close_controls();
+        // Only one popup is open at a time; a press on this icon switches from the others.
+        self.close_others(Popup::Wifi);
         panel.update(move |state, _| {
             state.trigger = rect;
-            state.pass_through = vec![other];
+            state.pass_through = vec![other, sound];
             state.toggle(width);
         });
     }
 
     /// Shows this display's control card under the button, or hides it if already open.
     fn toggle_controls(&mut self) {
-        let (Some(panel), rect, width, other) = (
+        let (Some(panel), rect, width, other, sound) = (
             self.controls_panel.clone(),
             self.controls_rect,
             self.width,
             self.network_rect,
+            self.sound_rect,
         ) else {
             return;
         };
-        self.close_wifi();
+        self.close_others(Popup::Controls);
         panel.update(move |state, _| {
             // The trigger is the bar-height strip at the button, so the card hangs a fixed gap
             // below the bar instead of below the shorter 24 pt button.
             state.trigger = [rect[0], 0.0, rect[2], SURFACE];
-            state.pass_through = vec![other];
+            state.pass_through = vec![other, sound];
             state.toggle(width);
         });
+    }
+
+    /// Shows this display's sound panel under the volume icon, or hides it if already open.
+    fn toggle_sound(&mut self) {
+        let (Some(panel), rect, width, wifi, controls) = (
+            self.sound_panel.clone(),
+            self.sound_rect,
+            self.width,
+            self.network_rect,
+            self.controls_rect,
+        ) else {
+            return;
+        };
+        self.close_others(Popup::Sound);
+        panel.update(move |state, _| {
+            state.trigger = rect;
+            // Both other icons stay clickable, so either can switch the open popup directly.
+            state.pass_through = vec![wifi, controls];
+            state.toggle(width);
+        });
+    }
+}
+
+/// Which popup a press is opening, so the others can be closed first.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Popup {
+    Wifi,
+    Controls,
+    Sound,
+}
+
+impl Popup {
+    /// Whether opening `keep` hides this popup: every other one, never itself.
+    fn is_closed_by(self, keep: Popup) -> bool {
+        self != keep
     }
 }
 
@@ -425,7 +490,18 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 .color(colors.variant),
         )
         .child(el().w(1.0).h(13.0).fill(colors.divider));
-    let right = right.child(volume::view(&colors).ml(4.0).mr(2.4)).child(
+    let right = right.child(
+        volume::view(&colors, volume::ARCS)
+            .ml(4.0)
+            .mr(2.4)
+            .hit()
+            .cursor(Cursor::Pointer)
+            .hover(t.hover)
+            .role("button")
+            .label("Sound")
+            .on_layout(|s: &mut Bar, rect| s.sound_rect = rect)
+            .on_press(|s: &mut Bar| s.toggle_sound()),
+    ).child(
         network::view(&s.network.snapshot, &colors, cx.is_reduced_motion(), &t)
             .on_layout(|s: &mut Bar, rect| s.network_rect = rect)
             .on_press(|s: &mut Bar| s.toggle_panel())
@@ -708,6 +784,7 @@ fn main() {
         let mut bars: Vec<OverlayHandle<Bar>> = Vec::new();
         let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
         let mut controls: Vec<OverlayHandle<control_center::State>> = Vec::new();
+        let mut sounds: Vec<OverlayHandle<sound::State>> = Vec::new();
         for display in displays {
             let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
             let height = (display.size.1 as f32 / display.scale.max(0.1) as f32).max(64.0);
@@ -803,6 +880,48 @@ fn main() {
                 state.set_handle(control_installed.clone())
             });
             controls.push(control_handle.clone());
+            // The sound card never asks for more than what is left below the bar either.
+            let sound_max = sound::MAX_H
+                .min((height - SURFACE - sound::PANEL_GAP).max(sound::MIN_H));
+            let mut sound_state =
+                sound::State::for_display(palette, borders.clone());
+            sound_state.max_height = sound_max;
+            let sound_handle = app.overlay(
+                OverlaySpec {
+                    name: "omn-bar-sound",
+                    size: (sound::PANEL_W, sound::MIN_H),
+                    edge: ScreenEdge::Top,
+                    margin: 0.0,
+                    align: Align::Start,
+                    inset: 0.0,
+                    interactive: true,
+                    view: sound::view,
+                }
+                .options(OverlayOptions {
+                    display: target(display),
+                    input: OverlayInput::All,
+                    keys: KeyPolicy::OnDemand,
+                    prewarm: true,
+                    ..Default::default()
+                })
+                .sizing(ContentSizing::FitHeight)
+                .min_size((sound::PANEL_W, sound::MIN_H))
+                .max_size((sound::PANEL_W, sound_max))
+                .wayland_layer(WaylandLayer::Overlay)
+                .exclusive_zone(ExclusiveZone::Ignore)
+                .outside(
+                    match &display.name {
+                        Some(name) => format!("omn-bar-sound-{name}"),
+                        None => "omn-bar-sound".to_owned(),
+                    },
+                    sound::outside_press,
+                )
+                .on_key(sound::on_key),
+                sound_state,
+            );
+            let sound_installed = sound_handle.clone();
+            sound_handle.update(move |state, _| state.set_handle(sound_installed.clone()));
+            sounds.push(sound_handle.clone());
             let handle = app.overlay(
                 OverlaySpec {
                     name: "omn-bar",
@@ -846,6 +965,8 @@ fn main() {
                     network_panel: Some(panel_handle),
                     controls_rect: [0.0; 4],
                     controls_panel: Some(control_handle),
+                    sound_rect: [0.0; 4],
+                    sound_panel: Some(sound_handle),
                     network_commands: network_commands.clone(),
                     network_interest: network_interest.clone(),
                     scale: display.scale as f32,
@@ -911,7 +1032,7 @@ fn main() {
                 eprintln!("omn-bar: no control socket at {}: {err}", path.display());
             }
         }
-        watch_config(bars.clone(), panels, controls);
+        watch_config(bars.clone(), panels, controls, sounds);
         let feeds = bars;
         niri::watch(move |model| {
             for bar in &feeds {
@@ -983,6 +1104,36 @@ fn main() {
                 )
                 .into(),
             );
+            windows.push(
+                WindowSpec::new(
+                    "omn-bar-sound",
+                    AppSpec {
+                        scenes: SOUND_SCENES,
+                        ..AppSpec::new(
+                            "omn-bar-sound",
+                            (320.0, 540.0),
+                            sound_preview_init,
+                            sound_preview,
+                        )
+                    },
+                )
+                .into(),
+            );
+            windows.push(
+                WindowSpec::new(
+                    "omn-bar-slider",
+                    AppSpec {
+                        scenes: SLIDER_SCENES,
+                        ..AppSpec::new(
+                            "omn-bar-slider",
+                            (272.0, 60.0),
+                            slider_preview_init,
+                            slider_preview,
+                        )
+                    },
+                )
+                .into(),
+            );
         }
         windows
     });
@@ -1024,6 +1175,7 @@ fn watch_config(
     bars: Vec<OverlayHandle<Bar>>,
     panels: Vec<OverlayHandle<network::panel::State>>,
     controls: Vec<OverlayHandle<control_center::State>>,
+    sounds: Vec<OverlayHandle<sound::State>>,
 ) {
     let colours = palette::path();
     let battery_path = battery::config::path();
@@ -1049,7 +1201,7 @@ fn watch_config(
             let stamp = palette::stamp(colours.as_deref());
             if stamp != last_colours {
                 last_colours = stamp;
-                reload_colours(&bars, &panels, &controls);
+                reload_colours(&bars, &panels, &controls, &sounds);
             }
             let stamp = battery::config::stamp(battery_path.as_deref());
             if stamp != last_battery {
@@ -1080,6 +1232,7 @@ fn reload_colours(
     bars: &[OverlayHandle<Bar>],
     panels: &[OverlayHandle<network::panel::State>],
     controls: &[OverlayHandle<control_center::State>],
+    sounds: &[OverlayHandle<sound::State>],
 ) {
     match palette::read() {
         Ok((next, warnings)) => {
@@ -1100,6 +1253,9 @@ fn reload_colours(
             for control in controls {
                 control.update(move |s, _| s.palette = next);
             }
+            for sound in sounds {
+                sound.update(move |s, _| s.palette = next);
+            }
         }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
             // Removed while running: fall back to the theme's colours, but do not write the file
@@ -1112,6 +1268,9 @@ fn reload_colours(
             }
             for control in controls {
                 control.update(move |s, _| s.palette = palette::Palette::default());
+            }
+            for sound in sounds {
+                sound.update(move |s, _| s.palette = palette::Palette::default());
             }
         }
         Err(err) => eprintln!("omn-bar: {err}"),
@@ -1660,7 +1819,7 @@ fn volume_preview(state: &palette::Palette, _cx: &mut Cx<palette::Palette>) -> E
         .items_center()
         .justify_center()
         .fill(rune::color::hex("#0b1620").unwrap())
-        .child(volume::view(&colors))
+        .child(volume::view(&colors, volume::ARCS))
 }
 
 /// The volume icon's headless scenes; `--window omn-bar-volume --scene volume` renders one.
@@ -1686,6 +1845,94 @@ fn scene_controls_on(state: &mut control_center::State) {
 const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
     ("controls-off", scene_controls_off),
     ("controls-on", scene_controls_on),
+];
+
+/// The sound card's headless preview; `--window omn-bar-sound` renders it over the bar's ground.
+fn sound_preview_init() -> sound::State {
+    sound::State::for_display(
+        palette::Palette::default(),
+        settings::Borders::detached(true),
+    )
+}
+
+fn scene_sound(state: &mut sound::State) {
+    state.volume = sound::DEFAULT_VOLUME;
+    state.muted = false;
+    state.output = 0;
+}
+
+fn scene_sound_muted(state: &mut sound::State) {
+    state.volume = sound::DEFAULT_VOLUME;
+    state.muted = true;
+    state.output = 0;
+}
+
+fn sound_preview(state: &sound::State, cx: &mut Cx<sound::State>) -> El {
+    let dark = cx.system_dark();
+    let bg = if dark { "#0b1620" } else { "#f2f2f4" };
+    col()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .padding(16.0)
+        .fill(rune::color::hex(bg).expect("a six-digit colour literal"))
+        .child(sound::view(state, cx))
+}
+
+/// The sound card's headless scenes; `--window omn-bar-sound --scene panel-sound*`.
+const SOUND_SCENES: &[(&str, fn(&mut sound::State))] = &[
+    ("panel-sound", scene_sound),
+    ("panel-sound-muted", scene_sound_muted),
+];
+
+/// The slider's headless preview: one value on the bar's ground, for the geometry snapshots.
+#[derive(Clone, Copy)]
+struct SliderPreview {
+    value: f32,
+}
+
+fn slider_preview_init() -> SliderPreview {
+    SliderPreview { value: 65.0 }
+}
+
+fn scene_slider_0(state: &mut SliderPreview) {
+    state.value = 0.0;
+}
+
+fn scene_slider_65(state: &mut SliderPreview) {
+    state.value = 65.0;
+}
+
+fn scene_slider_100(state: &mut SliderPreview) {
+    state.value = 100.0;
+}
+
+fn slider_preview(state: &SliderPreview, cx: &mut Cx<SliderPreview>) -> El {
+    let dark = cx.system_dark();
+    let colors = palette::Palette::default().colors(dark);
+    let sc = slider::slider_colors(dark, colors.accent);
+    let bg = if dark { "#0b1620" } else { "#f2f2f4" };
+    col()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .padding(16.0)
+        .fill(rune::color::hex(bg).expect("a six-digit colour literal"))
+        .child(
+            row()
+                .w(240.0)
+                .h(slider::ROW_H)
+                .child(slider::view(state.value, &sc, false)),
+        )
+}
+
+/// The slider's headless scenes; `--window omn-bar-slider --scene slider-*`.
+const SLIDER_SCENES: &[(&str, fn(&mut SliderPreview))] = &[
+    ("slider-0", scene_slider_0),
+    ("slider-65", scene_slider_65),
+    ("slider-100", scene_slider_100),
 ];
 
 /// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.
@@ -1754,5 +2001,20 @@ mod tests {
         assert_eq!(weekday_of(1_796_083_200_000), 2, "2026-12-01 was a Tuesday");
         assert_eq!(weekday_of(951_782_400_000), 2, "2000-02-29 was a Tuesday");
         assert_eq!(weekday_of(1_709_251_200_000), 5, "2024-03-01 was a Friday");
+    }
+
+    #[test]
+    fn opening_one_popup_closes_the_other_two() {
+        for keep in [Popup::Wifi, Popup::Controls, Popup::Sound] {
+            let closed: Vec<Popup> = [Popup::Wifi, Popup::Controls, Popup::Sound]
+                .into_iter()
+                .filter(|popup| popup.is_closed_by(keep))
+                .collect();
+            assert_eq!(closed.len(), 2, "opening {keep:?} closes the other two");
+            assert!(!keep.is_closed_by(keep), "opening keeps its own popup");
+        }
+        // The pair that prompted the rule: the sound panel and the Wi-Fi panel never coexist.
+        assert!(Popup::Wifi.is_closed_by(Popup::Sound));
+        assert!(Popup::Sound.is_closed_by(Popup::Wifi));
     }
 }

@@ -1565,7 +1565,7 @@ fn footer(colors: &palette::Colors, t: &tok::Theme) -> El {
         )
 }
 
-fn check(colors: &palette::Colors) -> El {
+pub fn check(colors: &palette::Colors) -> El {
     canvas(
         Shape::new().stroke_with(CHECK.to_vec(), false, 1.6, LineCap::Round, colors.accent),
     )

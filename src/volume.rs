@@ -105,13 +105,18 @@ fn ink_offset() -> [f32; 2] {
     ]
 }
 
-/// The volume icon: a filled speaker body and three waves in the base ink,
-/// the outer waves fading by alpha.
-pub fn view(colors: &palette::Colors) -> El {
+/// The wave count the bar's icon draws.
+pub const ARCS: usize = 3;
+
+/// The volume icon: a filled speaker body and up to three waves in the base ink. `arcs` (0–3) is
+/// how many waves are drawn, so a muted or silent control keeps the speaker body and drops the
+/// sound waves. The body stays where it is whatever the count, so only the waves switch.
+pub fn view(colors: &palette::Colors, arcs: usize) -> El {
     let offset = ink_offset();
     let base = colors.base;
     let mut shape = Shape::new().fill(shift(&scaled(&BODY), offset), base);
-    for (radius, alpha) in WAVE_RADII.iter().zip(WAVE_ALPHAS) {
+    let arcs = arcs.min(WAVE_RADII.len());
+    for (radius, alpha) in WAVE_RADII.iter().zip(WAVE_ALPHAS).take(arcs) {
         shape = shape.stroke_with(
             shift(&wave_points(*radius), offset),
             false,
