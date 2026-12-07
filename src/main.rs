@@ -97,6 +97,7 @@ use rune::{
 mod apps;
 mod audio;
 mod battery;
+mod bluetooth;
 mod center;
 mod control;
 mod control_center;
@@ -556,7 +557,8 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 }
                 true
             }),
-    ).child(
+    ).child(bluetooth::view(&colors).role("image").label("Bluetooth").key("bluetooth-icon"))
+    .child(
         network::view(&s.network.snapshot, &colors, cx.is_reduced_motion(), &t)
             .on_layout(|s: &mut Bar, rect| s.network_rect = rect)
             .on_press(|s: &mut Bar| s.toggle_panel())
@@ -2265,6 +2267,49 @@ mod tests {
             assert_eq!(right, placed[0].2, "same right inset");
             assert_eq!(right, (1920.0 - sound::PANEL_GAP).round());
         }
+    }
+
+    fn accessibility_names(node: &serde_json::Value, names: &mut Vec<String>) {
+        if let Some(name) = node.get("name").and_then(serde_json::Value::as_str) {
+            names.push(name.to_owned());
+        }
+        if let Some(children) = node.get("children").and_then(serde_json::Value::as_array) {
+            for child in children {
+                accessibility_names(child, names);
+            }
+        }
+    }
+
+    #[test]
+    fn the_bluetooth_icon_sits_immediately_before_the_wifi_fan() {
+        let mut rt = rune::Runtime::new(
+            init(),
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        let mut names = Vec::new();
+        accessibility_names(&tree, &mut names);
+        let bluetooth = names
+            .iter()
+            .position(|name| name == "Bluetooth")
+            .expect("the Bluetooth icon renders");
+        let fan = names
+            .iter()
+            .position(|name| {
+                name.starts_with("Wi-Fi ")
+                    || name == "Wi-Fi off"
+                    || name == "Disconnected"
+                    || name == "NetworkManager unavailable"
+            })
+            .expect("the Wi-Fi fan renders");
+        assert_eq!(
+            fan,
+            bluetooth + 1,
+            "immediately before the fan, names: {names:?}"
+        );
     }
 
     #[test]
