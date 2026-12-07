@@ -106,6 +106,7 @@ mod motion;
 mod network;
 mod niri;
 mod palette;
+mod settings;
 mod toggle;
 
 /// Bar height in points, a touch taller than waybar's own bar; the glass is exactly this tall,
@@ -679,12 +680,14 @@ fn main() {
     let battery_contrast = battery::config::contrast_warning(&battery_config, &palette);
     let (specs, items_warnings) = items_json::load();
     let (names, names_warnings) = apps::load();
+    let (borders, settings_warnings) = settings::load();
     for warning in warnings
         .into_iter()
         .chain(items_warnings)
         .chain(names_warnings)
         .chain(battery_warnings)
         .chain(network_warnings)
+        .chain(settings_warnings)
         .chain(battery_contrast)
     {
         eprintln!("omn-bar: {warning}");
@@ -716,6 +719,7 @@ fn main() {
                 network_commands.clone(),
                 network_interest.clone(),
                 display.name.clone(),
+                borders.clone(),
             );
             panel_state.max_height = panel_max;
             let panel_handle = app.overlay(
@@ -757,7 +761,8 @@ fn main() {
             // The control card never asks for more than what is left below the bar either.
             let control_max = control_center::MAX_H
                 .min((height - SURFACE - control_center::PANEL_GAP).max(control_center::MIN_H));
-            let mut control_state = control_center::State::for_display(palette);
+            let mut control_state =
+                control_center::State::for_display(palette, borders.clone());
             control_state.max_height = control_max;
             let control_handle = app.overlay(
                 OverlaySpec {
@@ -1510,6 +1515,7 @@ fn panel_init() -> network::panel::State {
         network::provider::Commands::detached(),
         network::provider::Interest::default(),
         None,
+        settings::Borders::detached(true),
     );
     state.data = panel_demo();
     state
@@ -1627,15 +1633,18 @@ const TOGGLE_SCENES: &[(&str, fn(&mut TogglePreview))] = &[
 
 /// The control card's headless preview; `--window omn-bar-controls` renders it.
 fn controls_preview_init() -> control_center::State {
-    control_center::State::for_display(palette::Palette::default())
+    control_center::State::for_display(
+        palette::Palette::default(),
+        settings::Borders::detached(true),
+    )
 }
 
 fn scene_controls_off(state: &mut control_center::State) {
-    state.switch_on = false;
+    state.borders = settings::Borders::detached(false);
 }
 
 fn scene_controls_on(state: &mut control_center::State) {
-    state.switch_on = true;
+    state.borders = settings::Borders::detached(true);
 }
 
 /// The control card's headless scenes; `--window omn-bar-controls --scene controls-*`.

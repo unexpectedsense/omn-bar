@@ -10,6 +10,7 @@ use rune::{
 
 use crate::network::panel;
 use crate::palette;
+use crate::settings;
 use crate::toggle;
 
 /// The card's width and its height bounds, and the gap under the bar button.
@@ -22,6 +23,8 @@ pub const PANEL_GAP: f32 = 6.0;
 const TITLE: TextStyle = TextStyle::new(13.0, 900.0).family(Family::Named("Inter"));
 /// The section label: light and a step under body size, so it separates rather than competes.
 const SECTION: TextStyle = TextStyle::new(10.5, 300.0).family(Family::Named("Inter"));
+/// The row label beside a switch: the bar's body face, a step under the section label.
+const LABEL: TextStyle = TextStyle::new(11.0, 400.0).family(Family::Named("Inter"));
 
 /// The card's own state, one per display.
 pub struct State {
@@ -35,13 +38,13 @@ pub struct State {
     pub origin: (f32, f32),
     pub card: [f32; 4],
     pub max_height: f32,
-    /// The `Look & feel` switch; local until it drives a real setting.
-    pub switch_on: bool,
+    /// The shared popup border weight the card's switch drives.
+    pub borders: settings::Borders,
 }
 
 impl State {
     /// A closed card for one display; the overlay handle arrives when it is created.
-    pub fn for_display(palette: palette::Palette) -> State {
+    pub fn for_display(palette: palette::Palette, borders: settings::Borders) -> State {
         State {
             palette,
             open: false,
@@ -53,7 +56,7 @@ impl State {
             // safer than one that lets a press inside the card act outside it.
             card: [0.0, 0.0, PANEL_W, MAX_H],
             max_height: MAX_H,
-            switch_on: false,
+            borders,
         }
     }
 
@@ -165,9 +168,9 @@ pub fn outside_press(state: &mut State, button: PointerButton, tx: &mut Tx) {
     }
 }
 
-/// The card's only control: a local switch that drives no system setting yet.
+/// The card's only control: the shared popup border weight, saved when it flips.
 pub fn flip_switch(state: &mut State) {
-    state.switch_on = !state.switch_on;
+    state.borders.flip();
 }
 
 /// The card: a title, one section label and the Toggle it names.
@@ -184,7 +187,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .fill(state.palette.tint(dark, blur))
         .system_material(SystemMaterial::Glass)
         .radius(6.0)
-        .border(2.0, colors.divider)
+        .border(state.borders.width(), colors.divider)
         .child(
             row()
                 .h(28.0)
@@ -209,15 +212,20 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                         .w_full()
                         .h(28.0)
                         .items_center()
-                        .justify_end()
+                        .justify_between()
                         .px(6.0)
                         .child(
-                            toggle::view(state.switch_on, &switches)
+                            text("Thick borders")
+                                .font(LABEL)
+                                .color(colors.base),
+                        )
+                        .child(
+                            toggle::view(state.borders.thick(), &switches)
                                 .hit()
                                 .cursor(Cursor::Pointer)
                                 .role("switch")
-                                .label("Look & feel")
-                                .checked(state.switch_on)
+                                .label("Thick borders")
+                                .checked(state.borders.thick())
                                 .on_press(|state: &mut State| flip_switch(state)),
                         ),
                 ),
@@ -231,7 +239,10 @@ mod tests {
     use super::*;
 
     fn state() -> State {
-        let mut state = State::for_display(palette::Palette::default());
+        let mut state = State::for_display(
+            palette::Palette::default(),
+            settings::Borders::detached(true),
+        );
         state.max_height = 300.0;
         state
     }
@@ -275,15 +286,15 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_keeps_its_state_across_reopen() {
+    fn the_border_preference_keeps_its_state_across_reopen() {
         let mut state = state();
-        state.switch_on = true;
+        flip_switch(&mut state);
         state.toggle(1280.0);
         state.toggle(1280.0);
-        assert!(state.switch_on);
+        assert!(!state.borders.thick());
         state.toggle(1280.0);
         assert!(
-            state.switch_on,
+            !state.borders.thick(),
             "the popup remembers the switch, not resets it"
         );
     }
@@ -327,12 +338,14 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_flips_locally() {
+    fn the_switch_flips_the_shared_border() {
         let mut state = state();
+        assert_eq!(state.borders.width(), settings::THICK_WIDTH);
         flip_switch(&mut state);
-        assert!(state.switch_on);
+        assert!(!state.borders.thick());
+        assert_eq!(state.borders.width(), settings::THIN_WIDTH);
         flip_switch(&mut state);
-        assert!(!state.switch_on);
+        assert!(state.borders.thick());
     }
 
     #[test]

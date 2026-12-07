@@ -15,6 +15,7 @@ use crate::network::{
     Current, Known, Network, Outcome, PanelData, Path, Pose, arc_points, fan, parse_dns, provider,
 };
 use crate::palette;
+use crate::settings;
 
 /// The card's width, its height bounds and the gap under the bar module.
 pub const PANEL_W: f32 = 270.0;
@@ -136,6 +137,8 @@ fn toggle_expanded(state: &mut State, ap: &Path) {
 pub struct State {
     pub data: PanelData,
     pub palette: palette::Palette,
+    /// The shared popup border weight, set by the control card's switch.
+    pub borders: settings::Borders,
     pub config: crate::network::config::Config,
     pub commands: provider::Commands,
     pub interest: provider::Interest,
@@ -174,10 +177,12 @@ impl State {
         commands: provider::Commands,
         interest: provider::Interest,
         _output: Option<String>,
+        borders: settings::Borders,
     ) -> State {
         State {
             data: PanelData::default(),
             palette,
+            borders,
             config,
             commands,
             interest,
@@ -632,7 +637,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
         .fill(state.palette.tint(dark, blur))
         .system_material(SystemMaterial::Glass)
         .radius(6.0)
-        .border(2.0, colors.divider);
+        .border(state.borders.width(), colors.divider);
 
     match state.view {
         PanelView::Main => main_view(card, state, &colors, &t, cx.is_reduced_motion()),
@@ -1605,6 +1610,7 @@ mod tests {
             provider::Commands::test_sender(),
             provider::Interest::default(),
             None,
+            settings::Borders::detached(true),
         )
     }
 
