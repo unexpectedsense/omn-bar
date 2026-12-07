@@ -108,6 +108,7 @@ mod niri;
 mod palette;
 mod settings;
 mod toggle;
+mod volume;
 
 /// Bar height in points, a touch taller than waybar's own bar; the glass is exactly this tall,
 /// flush with the display edge.
@@ -424,7 +425,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 .color(colors.variant),
         )
         .child(el().w(1.0).h(13.0).fill(colors.divider));
-    let right = right.child(
+    let right = right.child(volume::view(&colors).ml(4.0).mr(2.4)).child(
         network::view(&s.network.snapshot, &colors, cx.is_reduced_motion(), &t)
             .on_layout(|s: &mut Bar, rect| s.network_rect = rect)
             .on_press(|s: &mut Bar| s.toggle_panel())
@@ -962,6 +963,21 @@ fn main() {
                             (320.0, 540.0),
                             panel_init,
                             network::panel::view,
+                        )
+                    },
+                )
+                .into(),
+            );
+            windows.push(
+                WindowSpec::new(
+                    "omn-bar-volume",
+                    AppSpec {
+                        scenes: VOLUME_SCENES,
+                        ..AppSpec::new(
+                            "omn-bar-volume",
+                            (120.0, 80.0),
+                            volume_preview_init,
+                            volume_preview,
                         )
                     },
                 )
@@ -1630,6 +1646,25 @@ const TOGGLE_SCENES: &[(&str, fn(&mut TogglePreview))] = &[
     ("toggle-light-off", scene_toggle_light_off),
     ("toggle-light-on", scene_toggle_light_on),
 ];
+
+/// The volume icon's headless preview; `--window omn-bar-volume` renders it enlarged.
+fn volume_preview_init() -> palette::Palette {
+    palette::Palette::default()
+}
+
+fn volume_preview(state: &palette::Palette, _cx: &mut Cx<palette::Palette>) -> El {
+    let colors = state.colors(true);
+    col()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .fill(rune::color::hex("#0b1620").unwrap())
+        .child(volume::view(&colors))
+}
+
+/// The volume icon's headless scenes; `--window omn-bar-volume --scene volume` renders one.
+const VOLUME_SCENES: &[(&str, fn(&mut palette::Palette))] = &[("volume", |_| {})];
 
 /// The control card's headless preview; `--window omn-bar-controls` renders it.
 fn controls_preview_init() -> control_center::State {
