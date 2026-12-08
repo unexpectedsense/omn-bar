@@ -271,8 +271,28 @@ Two wheels sit in the centre zone, immediately left of the date and clock. Each 
 inset 1.5 pt from the bar's top and bottom, rounded and clipped at the corners, with a vertical
 vignette and a faint gold rule down each side that fades to nothing at its ends. The current value
 is centred in the largest type; the numbers above and below ride a cylinder —
-`y = R · sin(d · 38°)`, shrinking by `cos(d · 38°)` and fading by `0.5` per step. Only rows within
-two steps of the position are drawn, so `0` and `100` never show a neighbour outside their range.
+`y = R · sin(d · 38°)`, shrinking by `cos(d · 38°)`.
+
+Each wheel paints a short *belt*. At rest it is the value plus `WHEEL_PAD` (3) consecutive
+neighbours on each side, and the meter is a ring: past `100` the padding paints `0`, and before
+`0` it paints `100`, so `100` shows `0` below it and `0` shows `100` above it. A change of
+at most `WHEEL_MAX_TRAVEL` (5) rows keeps every real integer between old and new; a longer jump
+compresses to five rows — the two neighbours next to the movement, two evenly spaced fillers and
+the endpoints — so `75 → 87` rolls through `76, 79, 83, 86` and `87 → 23` through
+`24, 45, 65, 86`. Every row is a fixed-size box (width `WHEEL_W`, height `WHEEL_FONT_SIZE`)
+anchored by its centre; only the position moves, and `El::scale` shrinks the neighbours around
+that centre. Opacity is `1 - 0.5|d|` through one row and falls linearly to zero at `1.5`, so a
+row at opacity zero is never built.
+
+One continuous `pos`, in belt indices, eases from the change's start row to its end row on
+`WHEEL_SPIN_EASING` (Rune's `Easing::EASE_IN_OUT`, smooth at both ends). The duration is
+`WHEEL_ROW_MS` (110 ms) per row travelled, clamped to `WHEEL_ANIM_MS_MIN` (300 ms) and
+`WHEEL_ANIM_MS_MAX` (650 ms). The central number and its level colour take the target from the
+first frame; when the spin lands the temporary belt gives way to the rest strip of the new value
+without a pop. A reading that arrives mid-spin waits in a one-slot queue (the last one wins) and
+starts only after `WHEEL_HOLD_MS` (1200 ms) on the landing; a queued reading equal to the landing
+is dropped. The bar wakes for the end of the hold through `Deck::wait`, so a settled wheel still
+redraws nothing.
 
 The `CPU` label sits 6 pt to the left of its window and the `RAM` label 6 pt to its right, so both
 labels stay outside and the two windows meet at the centre with a 2 pt gap. The labels are 20%
@@ -284,9 +304,14 @@ slider do, so the view never names a colour of its own.
 The digits take `WHEEL_FONT_RATIO` of the window height (0.44, tunable between 0.36 and 0.44);
 `snapshots/wheel-font-036-040-044.png` compares those three sizes side by side.
 
-This phase draws fixed data: `CPU_VALUE` and `RAM_VALUE` at the top of `src/wheel.rs`, each
-pointing at an entry of `DEMO_VALUES` so a different level can be previewed by hand. The block
-hangs off the centre group's left edge, so it follows the date and clock if the date ever goes.
+Set `OMN_BAR_WHEEL_DEMO=1` to feed both wheels the sequence
+`75, 76, 87, 23, 24, 99, 7, 63, 88, 88, 100, 0` every `DEMO_INTERVAL_MS` (3000 ms).
+`OMN_BAR_WHEEL_DEMO_MS` shortens that wait (1500 ms stresses the queue and the hold). The demo is
+off unless the variable is `1`, `true` or `yes`, and the bar still starts on `CPU_VALUE` and
+`RAM_VALUE`, the fixed data this phase draws.
+
+The block hangs off the centre group's left edge, so it follows the date and clock if the date
+ever goes.
 
 Its snapshots regenerate with:
 
@@ -300,6 +325,18 @@ cargo run -- --window omn-bar-wheel --scene wheel-light-63 \
 cargo run -- --window omn-bar --snap snapshots/bar-wheels-dark.png \
   --size 1280x33 --scale 2 --theme dark --at 1.0
 ```
+
+`wheel-dark-63-5` is the halfway point of the real `63 → 64` spin. The contact sheet samples the
+three belt spins, eight frames each, with the duration and curve the code computes printed above
+every row:
+
+```sh
+cargo run -- --window omn-bar-wheel --scene wheel-sheet \
+  --snap snapshots/wheel-belt-contact.png --size 520x190 --scale 4 --theme dark --at 1.0
+```
+
+`WheelMeter::spin` builds each frame from the same `belt` and `spin_duration_ms` the bar uses, so
+the sheet is a sample of the animation, not a copy of its curve.
 
 ## Configuration
 

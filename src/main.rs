@@ -228,6 +228,10 @@ struct Bar {
     /// The overlay's waker, kept so a configuration change can rasterize the new drawings
     /// without waiting for a restart.
     waker: Option<Waker>,
+    /// The CPU and RAM wheels: their targets and the positions spinning towards them.
+    wheels: wheel::Deck,
+    /// The scripted demo, only when `OMN_BAR_WHEEL_DEMO` asks for it.
+    demo: Option<wheel::Demo>,
     /// Where the bar sits: `[0, 0]` shown, lifted by `motion::LIFT` when hidden.
     slide: Live<[f32; 2]>,
     /// The bar's alpha: `1.0` shown, `0.0` hidden.
@@ -261,6 +265,8 @@ fn init() -> Bar {
         scale: 1.0,
         width: 1280.0,
         waker: None,
+        wheels: wheel::Deck::new(wheel::CPU_VALUE, wheel::RAM_VALUE),
+        demo: None,
         slide: Live::new([0.0, 0.0]),
         fade: Live::new(1.0),
     }
@@ -508,8 +514,8 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     )
     .absolute(group_left, (SURFACE - center::PILL_H) / 2.0);
     let wheels = wheel::block(
-        wheel::WheelMeter::fixed(wheel::CPU_LABEL, wheel::CPU_VALUE),
-        wheel::WheelMeter::fixed(wheel::RAM_LABEL, wheel::RAM_VALUE),
+        s.wheels.cpu.meter(),
+        s.wheels.ram.meter(),
         &wheel::wheel_colors(dark),
     )
     .absolute(wheel::block_x(group_left), 0.0);
@@ -827,16 +833,35 @@ fn pill(w: &niri::Workspace, dark: bool, accent: Color) -> El {
         )
 }
 
-fn poll(s: &mut Bar, _t: f64, tx: &mut Tx) -> bool {
+fn poll(s: &mut Bar, now: f64, tx: &mut Tx) -> bool {
     let ms = epoch_ms();
     let minute = ms.div_euclid(60_000);
-    let changed = minute != s.clock.minute;
+    let mut changed = minute != s.clock.minute;
     if changed {
         s.clock = Clock::at(minute);
     }
-    tx.wake_after(Duration::from_millis(
-        (60_000 - ms.rem_euclid(60_000)).max(1) as u64,
-    ));
+    // The demo feeds both wheels on the frame clock. A reading that arrives mid-spin is queued
+    // and starts after the hold; `Deck::wait` asks for the frame that starts it, so a settled
+    // wheel still does not redraw.
+    if let Some(demo) = s.demo.as_mut()
+        && let Some((cpu, ram)) = demo.tick(now)
+    {
+        changed |= s.wheels.set(cpu, ram, now);
+    }
+    if s.wheels.step(now) {
+        changed = true;
+    }
+    let minute_wait = (60_000 - ms.rem_euclid(60_000)).max(1) as f64 / 1000.0;
+    let mut wait = minute_wait;
+    if let Some(seconds) = s.wheels.wait(now) {
+        wait = wait.min(seconds);
+    }
+    if let Some(demo) = &s.demo
+        && let Some(remaining) = demo.wait(now)
+    {
+        wait = wait.min(remaining);
+    }
+    tx.wake_after(Duration::from_secs_f64(wait));
     changed
 }
 
@@ -1087,6 +1112,8 @@ fn main() {
                     scale: display.scale as f32,
                     width,
                     waker: None,
+                    wheels: wheel::Deck::new(wheel::CPU_VALUE, wheel::RAM_VALUE),
+                    demo: wheel::Demo::from_env(),
                     slide: Live::new([0.0, 0.0]),
                     fade: Live::new(1.0),
                 },
@@ -2199,23 +2226,27 @@ const SLIDER_SCENES: &[(&str, fn(&mut SliderPreview))] = &[
     ("slider-100", scene_slider_100),
 ];
 
-/// The wheel's headless preview: one meter over the bar's ground, enlarged by `--scale`.
-#[derive(Clone, Copy, Default)]
+/// The wheel's headless preview: one meter over the bar's ground, enlarged by `--scale`, or the
+/// contact sheet of the three belt spins when `sheet` is set.
+#[derive(Clone)]
 struct WheelPreview {
-    pos: f32,
-    value: i32,
+    meter: wheel::WheelMeter,
     dark: bool,
+    sheet: bool,
 }
 
 fn wheel_preview_init() -> WheelPreview {
     WheelPreview {
-        pos: 63.0,
-        value: 63,
+        meter: wheel::WheelMeter::rest(wheel::CPU_LABEL, wheel::CPU_VALUE),
         dark: true,
+        sheet: false,
     }
 }
 
 fn wheel_preview(state: &WheelPreview, _cx: &mut Cx<WheelPreview>) -> El {
+    if state.sheet {
+        return wheel_sheet();
+    }
     let colors = wheel::wheel_colors(state.dark);
     let backdrop = if state.dark { "#0b1620" } else { "#f2f2f4" };
     col()
@@ -2224,59 +2255,117 @@ fn wheel_preview(state: &WheelPreview, _cx: &mut Cx<WheelPreview>) -> El {
         .items_center()
         .justify_center()
         .fill(rune::color::hex(backdrop).expect("a six-digit colour literal"))
-        .child(
-            wheel::view(
-                &wheel::WheelMeter {
-                    label: wheel::CPU_LABEL,
-                    value: state.value,
-                    pos: state.pos,
-                },
-                &colors,
-            )
-            .key("wheel"),
-        )
+        .child(wheel::view(&state.meter, &colors).key("wheel"))
+}
+
+/// The contact sheet behind `--scene wheel-sheet`: three spins, eight frames each, with the real
+/// duration the code computes and the curve it uses printed above every row.
+fn wheel_sheet() -> El {
+    let colors = wheel::wheel_colors(true);
+    let mut grid = col().gap(10.0).items_center();
+    for (from, to) in [(75, 76), (75, 87), (87, 23)] {
+        let ms = wheel::spin_duration_ms(wheel::belt(from, to).travel());
+        let mut frames = row().gap(4.0).items_center();
+        for frame in 0..8 {
+            let t = frame as f64 / 7.0;
+            let meter = wheel::WheelMeter::spin(
+                wheel::CPU_LABEL,
+                from,
+                to,
+                t * ms as f64 / 1000.0,
+            );
+            frames = frames.child(
+                col()
+                    .w(56.0)
+                    .items_center()
+                    .gap(1.0)
+                    .child(
+                        text(format!("{t:.2}"))
+                            .font(wheel::WHEEL_LABEL)
+                            .color(colors.label),
+                    )
+                    .child(wheel::view(&meter, &colors)),
+            );
+        }
+        grid = grid.child(
+            col()
+                .items_center()
+                .gap(3.0)
+                .child(
+                    text(format!(
+                        "{from} → {to}   {ms} ms   {}",
+                        wheel::WHEEL_EASING_LABEL
+                    ))
+                    .font(wheel::WHEEL_LABEL)
+                    .color(colors.text_normal),
+                )
+                .child(frames),
+        );
+    }
+    col()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .fill(rune::color::hex("#0b1620").expect("a six-digit colour literal"))
+        .child(grid)
+}
+
+fn wheel_rest(value: i32, dark: bool) -> WheelPreview {
+    WheelPreview {
+        meter: wheel::WheelMeter::rest(wheel::CPU_LABEL, value),
+        dark,
+        sheet: false,
+    }
+}
+
+/// The frame at eased progress `t` of a real `from → to` spin: the same belt and duration the bar
+/// uses, sampled instead of a copy of the curve.
+fn wheel_spin(from: i32, to: i32, t: f64) -> WheelPreview {
+    let ms = wheel::spin_duration_ms(wheel::belt(from, to).travel()) as f64;
+    WheelPreview {
+        meter: wheel::WheelMeter::spin(wheel::CPU_LABEL, from, to, t * ms / 1000.0),
+        dark: true,
+        sheet: false,
+    }
 }
 
 fn scene_wheel_dark_0(state: &mut WheelPreview) {
-    state.pos = 0.0;
-    state.value = 0;
-    state.dark = true;
+    *state = wheel_rest(0, true);
 }
 
 fn scene_wheel_dark_7(state: &mut WheelPreview) {
-    state.pos = 7.0;
-    state.value = 7;
-    state.dark = true;
+    *state = wheel_rest(7, true);
 }
 
 fn scene_wheel_dark_63(state: &mut WheelPreview) {
-    state.pos = 63.0;
-    state.value = 63;
-    state.dark = true;
+    *state = wheel_rest(63, true);
 }
 
+/// The 63→64 hop at its halfway point, for the static look of an in-flight frame.
 fn scene_wheel_dark_63_5(state: &mut WheelPreview) {
-    state.pos = 63.5;
-    state.value = 64;
-    state.dark = true;
+    *state = wheel_spin(63, 64, 0.5);
 }
 
 fn scene_wheel_dark_64(state: &mut WheelPreview) {
-    state.pos = 64.0;
-    state.value = 64;
-    state.dark = true;
+    *state = wheel_rest(64, true);
 }
 
 fn scene_wheel_dark_100(state: &mut WheelPreview) {
-    state.pos = 100.0;
-    state.value = 100;
-    state.dark = true;
+    *state = wheel_rest(100, true);
 }
 
 fn scene_wheel_light_63(state: &mut WheelPreview) {
-    state.pos = 63.0;
-    state.value = 63;
-    state.dark = false;
+    *state = wheel_rest(63, false);
+}
+
+/// The 24-frame contact sheet of 75→76, 75→87 and 87→23.
+fn scene_wheel_sheet(state: &mut WheelPreview) {
+    *state = WheelPreview {
+        meter: wheel::WheelMeter::rest(wheel::CPU_LABEL, 75),
+        dark: true,
+        sheet: true,
+    };
 }
 
 /// The wheel's headless scenes; `--window omn-bar-wheel --scene wheel-*`.
@@ -2288,6 +2377,7 @@ const WHEEL_SCENES: &[(&str, fn(&mut WheelPreview))] = &[
     ("wheel-dark-64", scene_wheel_dark_64),
     ("wheel-dark-100", scene_wheel_dark_100),
     ("wheel-light-63", scene_wheel_light_63),
+    ("wheel-sheet", scene_wheel_sheet),
 ];
 
 /// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.
@@ -2503,6 +2593,97 @@ mod tests {
             ram[0] + ram[2] < 640.0,
             "both wheels stay left of the centred clock"
         );
+    }
+
+    #[test]
+    fn a_resting_bar_does_not_redraw_for_the_wheels() {
+        let mut rt = rune::Runtime::new(
+            init(),
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.poll = Some(poll);
+        for step in 0..10 {
+            rt.frame(step as f64 / 60.0);
+        }
+        let commits = rt.stats.commits;
+        for step in 10..40 {
+            rt.frame(step as f64 / 60.0);
+        }
+        assert_eq!(rt.stats.commits, commits, "no wheel animates at rest");
+    }
+
+    /// The belt's rows are appended farthest-first, so their child order changes every frame of
+    /// a spin. Each row must keep its own box: the value, top to bottom, has to stay increasing.
+    #[test]
+    fn the_rows_keep_their_places_while_the_belt_moves() {
+        for (from, to) in [(99, 7), (24, 99), (75, 87), (63, 64)] {
+            let mut bar = init();
+            bar.wheels = wheel::Deck::new(from, from);
+            assert!(bar.wheels.set(to, to, 0.0));
+            let mut rt = rune::Runtime::new(
+                bar,
+                view,
+                (1280.0, WINDOW_H),
+                rune::Env::new(true, 1.0),
+            );
+            rt.poll = Some(poll);
+            let mut now = 0.0;
+            while now < 2.0 {
+                rt.frame(now);
+                // Read the rows from the element tree, not from keys, so the test also covers
+                // the reconciler pairing each value with its own box.
+                let mut rows: Vec<(f32, i32)> = rt
+                    .elements()
+                    .into_iter()
+                    .filter(|element| {
+                        !element.exiting
+                            && element.opacity > 0.0
+                            && element.path.starts_with("wheel-cpu/")
+                    })
+                    .filter_map(|element| {
+                        let value = element.text.as_deref()?.parse::<i32>().ok()?;
+                        Some((element.rect[1], value))
+                    })
+                    .collect();
+                rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+                for pair in rows.windows(2) {
+                    assert_eq!(
+                        pair[1].1,
+                        (pair[0].1 + 1) % wheel::WHEEL_VALUES,
+                        "{from}->{to} at {now:.3}s: {} sits above {}",
+                        pair[0].1,
+                        pair[1].1
+                    );
+                }
+                now += 1.0 / 60.0;
+            }
+        }
+    }
+
+    #[test]
+    fn a_spin_redraws_until_it_lands_and_then_rests() {
+        let mut bar = init();
+        bar.wheels.cpu.set(64, 0.0);
+        let mut rt = rune::Runtime::new(bar, view, (1280.0, WINDOW_H), rune::Env::new(true, 1.0));
+        rt.poll = Some(poll);
+        rt.frame(0.0);
+        let started = rt.stats.commits;
+        let mut now = 0.1;
+        rt.frame(now);
+        assert!(rt.stats.commits > started, "the spin redraws while it runs");
+        // The reel's own timing decides how long the spin takes; wait for it rather than assume.
+        while rt.state.wheels.spinning() && now < 5.0 {
+            now += 1.0 / 60.0;
+            rt.frame(now);
+        }
+        assert!(!rt.state.wheels.spinning(), "the spin lands");
+        let landed = rt.stats.commits;
+        for step in 0..10 {
+            rt.frame(now + 1.0 + step as f64 / 60.0);
+        }
+        assert_eq!(rt.stats.commits, landed, "once landed, the bar rests");
     }
 
     #[test]
