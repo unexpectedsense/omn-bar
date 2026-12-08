@@ -23,6 +23,7 @@ use rune::text::advance;
 use rune::{Color, Easing, El, Family, Live, TextStyle, el, row, text};
 
 use crate::SURFACE;
+use crate::usage::Reading;
 
 /// The bar's height in points, read from [`SURFACE`] instead of repeating the number. Everything
 /// vertical below is proportional to it.
@@ -293,6 +294,8 @@ pub struct WheelMeter {
     pub rows: Vec<i32>,
     /// The continuous position in `rows`, in belt indices.
     pub pos: f32,
+    /// Whether the meter has no trustworthy reading and paints `--` instead of a strip.
+    pub blank: bool,
 }
 
 impl WheelMeter {
@@ -304,6 +307,7 @@ impl WheelMeter {
             value,
             rows: rest_rows(value),
             pos: WHEEL_PAD as f32,
+            blank: false,
         }
     }
 
@@ -327,6 +331,7 @@ impl WheelMeter {
             value: to,
             rows: belt.rows,
             pos: pos as f32,
+            blank: false,
         }
     }
 }
@@ -340,6 +345,8 @@ pub struct Wheel {
     label: &'static str,
     /// The destination: the centre number and level colour, set when a spin starts.
     target: i32,
+    /// Whether the meter has no trustworthy reading and paints `--` instead of a belt.
+    blank: bool,
     pos: Live<f32>,
     belt: Belt,
     started: f64,
@@ -356,6 +363,7 @@ impl Wheel {
         Self {
             label,
             target: value,
+            blank: false,
             pos: Live::new(WHEEL_PAD as f32),
             belt: Belt {
                 rows: rest_rows(value),
@@ -391,6 +399,7 @@ impl Wheel {
             value: self.target,
             rows: self.belt.rows.clone(),
             pos: self.pos(),
+            blank: self.blank,
         }
     }
 
@@ -399,6 +408,22 @@ impl Wheel {
     /// Reports whether a target or queued reading changed.
     pub fn set(&mut self, value: i32, now: f64) -> bool {
         let value = value.clamp(0, 100);
+        if self.blank {
+            // A meter coming back from `--` has no trustworthy strip to roll from, so it rests on
+            // the new value instead of spinning from a number the bar no longer shows.
+            self.blank = false;
+            self.moving = false;
+            self.pending = None;
+            self.target = value;
+            self.belt = Belt {
+                rows: rest_rows(value),
+                start: WHEEL_PAD,
+                end: WHEEL_PAD,
+                direction: Direction::Up,
+            };
+            self.pos.set(WHEEL_PAD as f32);
+            return true;
+        }
         if self.moving || self.pending.is_some() {
             let changed = value != self.target && self.pending != Some(value);
             self.pending = Some(value);
@@ -412,6 +437,18 @@ impl Wheel {
             return true;
         }
         self.start(value, now);
+        true
+    }
+
+    /// Replace the strip with `--`: no trustworthy reading reached the bar. A spin in flight is
+    /// dropped, since its target is no longer true.
+    pub fn blank(&mut self, _now: f64) -> bool {
+        if self.blank {
+            return false;
+        }
+        self.blank = true;
+        self.moving = false;
+        self.pending = None;
         true
     }
 
@@ -507,6 +544,19 @@ impl Deck {
     pub fn set(&mut self, cpu: i32, ram: i32, now: f64) -> bool {
         let cpu = self.cpu.set(cpu, now);
         let ram = self.ram.set(ram, now);
+        cpu || ram
+    }
+
+    /// Retarget both wheels from a reading, blanking the side that has none.
+    pub fn set_reading(&mut self, reading: Reading, now: f64) -> bool {
+        let cpu = match reading.cpu {
+            Some(value) => self.cpu.set(value, now),
+            None => self.cpu.blank(now),
+        };
+        let ram = match reading.ram {
+            Some(value) => self.ram.set(value, now),
+            None => self.ram.blank(now),
+        };
         cpu || ram
     }
 
@@ -747,9 +797,25 @@ pub fn view(meter: &WheelMeter, colors: &WheelColors) -> El {
             ],
         )
         .role("image")
-        .label(format!("{} {}", meter.label, meter.value));
+        .label(if meter.blank {
+            format!("{} --", meter.label)
+        } else {
+            format!("{} {}", meter.label, meter.value)
+        });
 
-    let mut rows = drawn_rows(meter);
+    if meter.blank {
+        wheel = wheel.child(
+            row()
+                .key("row-blank")
+                .absolute(0.0, WHEEL_H / 2.0 - WHEEL_FONT_SIZE / 2.0)
+                .w(WHEEL_W)
+                .h(WHEEL_FONT_SIZE)
+                .items_center()
+                .justify_center()
+                .child(text("--").font(digit_style()).color(colors.text_normal)),
+        );
+    }
+    let mut rows = if meter.blank { Vec::new() } else { drawn_rows(meter) };
     // Farthest first, so the central value lands on top of its neighbours.
     rows.sort_by(|a, b| {
         let a = (a.0 as f32 - meter.pos).abs();
@@ -1115,6 +1181,7 @@ mod tests {
                 value: 100,
                 rows: up.rows.clone(),
                 pos,
+                blank: false,
             };
             let mut rows = drawn_rows(&meter);
             rows.sort_by(|a, b| a.2.y.total_cmp(&b.2.y));
@@ -1188,6 +1255,7 @@ mod tests {
                         value: to,
                         rows: belt.rows.clone(),
                         pos,
+                        blank: false,
                     };
                     let values: Vec<i32> = drawn_rows(&meter).into_iter().map(|r| r.1).collect();
                     for pair in values.windows(2) {
@@ -1225,6 +1293,7 @@ mod tests {
                     value: to,
                     rows: belt.rows.clone(),
                     pos: belt.start as f32,
+                    blank: false,
                 };
                 assert_eq!(
                     picture(&at_start),
@@ -1236,6 +1305,7 @@ mod tests {
                     value: to,
                     rows: belt.rows.clone(),
                     pos: belt.end as f32,
+                    blank: false,
                 };
                 assert_eq!(
                     picture(&at_end),
@@ -1276,6 +1346,7 @@ mod tests {
                     value: to,
                     rows: belt.rows.clone(),
                     pos,
+                    blank: false,
                 };
                 let rows = drawn_rows(&meter);
                 for pair in rows.windows(2) {
@@ -1429,6 +1500,51 @@ mod tests {
         assert_eq!(deck.wait(now + 1.0), None);
     }
     // BELT-TESTS-END
+
+    #[test]
+    fn a_missing_reading_blanks_the_wheel_and_a_new_one_rests_on_it() {
+        let mut wheel = Wheel::new(CPU_LABEL, 75);
+        assert!(wheel.blank(0.0));
+        let meter = wheel.meter();
+        assert!(meter.blank);
+        assert_eq!(meter.value, 75);
+        assert!(!wheel.blank(1.0), "already blank");
+        assert!(!wheel.step(1.0), "a blank wheel needs no frames");
+
+        assert!(wheel.set(10, 2.0));
+        let meter = wheel.meter();
+        assert!(!meter.blank);
+        assert_eq!(meter.value, 10);
+        assert_eq!(meter.rows, rest_rows(10));
+        assert_eq!(meter.pos, WHEEL_PAD as f32);
+        assert!(!wheel.step(2.1), "recovery rests at once, without a spin");
+    }
+
+    #[test]
+    fn a_deck_takes_each_side_of_a_reading() {
+        let mut deck = Deck::new(63, 88);
+        assert!(deck.set_reading(
+            Reading {
+                cpu: None,
+                ram: Some(50),
+            },
+            0.0
+        ));
+        assert!(deck.cpu.meter().blank);
+        assert!(!deck.ram.meter().blank);
+        assert_eq!(deck.ram.meter().value, 50);
+
+        assert!(deck.set_reading(
+            Reading {
+                cpu: Some(10),
+                ram: None,
+            },
+            1.0
+        ));
+        assert!(!deck.cpu.meter().blank);
+        assert!(deck.ram.meter().blank);
+        assert_eq!(deck.cpu.meter().value, 10);
+    }
 
     #[test]
     fn the_demo_is_off_unless_asked_for() {

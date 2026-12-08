@@ -307,8 +307,18 @@ The digits take `WHEEL_FONT_RATIO` of the window height (0.44, tunable between 0
 Set `OMN_BAR_WHEEL_DEMO=1` to feed both wheels the sequence
 `75, 76, 87, 23, 24, 99, 7, 63, 88, 88, 100, 0` every `DEMO_INTERVAL_MS` (3000 ms).
 `OMN_BAR_WHEEL_DEMO_MS` shortens that wait (1500 ms stresses the queue and the hold). The demo is
-off unless the variable is `1`, `true` or `yes`, and the bar still starts on `CPU_VALUE` and
-`RAM_VALUE`, the fixed data this phase draws.
+off unless the variable is `1`, `true` or `yes`.
+
+Without the demo the wheels read the machine itself, through one shared sampler. It reads
+`/proc/stat` every 3 s and `/proc/meminfo` every 10 s; the CPU share is
+`100 · (1 - Δidle / Δtotal)` with `idle + iowait` as idle, and the memory share is
+`(MemTotal - MemAvailable) / MemTotal`, falling back to
+`MemFree + Buffers + Cached + SReclaimable - Shmem` when an older kernel has no `MemAvailable`.
+The first CPU read only takes the baseline, so the first percentage lands after one interval.
+Five consecutive failed reads paint `--` on that wheel alone; a good read clears the run, and
+after one the next CPU read re-establishes the baseline. Hiding the bar stops the reads and
+forgets that baseline, so the paused interval never reaches the next share. Previews and
+`--scene` runs keep starting on `CPU_VALUE` and `RAM_VALUE`.
 
 The block hangs off the centre group's left edge, so it follows the date and clock if the date
 ever goes.

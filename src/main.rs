@@ -113,6 +113,7 @@ mod settings;
 mod slider;
 mod sound;
 mod toggle;
+mod usage;
 mod volume;
 mod wheel;
 
@@ -230,6 +231,8 @@ struct Bar {
     waker: Option<Waker>,
     /// The CPU and RAM wheels: their targets and the positions spinning towards them.
     wheels: wheel::Deck,
+    /// The latest CPU/RAM reading: the fixed values until the sampler publishes, then `/proc`.
+    usage: usage::Reading,
     /// The scripted demo, only when `OMN_BAR_WHEEL_DEMO` asks for it.
     demo: Option<wheel::Demo>,
     /// Where the bar sits: `[0, 0]` shown, lifted by `motion::LIFT` when hidden.
@@ -266,6 +269,10 @@ fn init() -> Bar {
         width: 1280.0,
         waker: None,
         wheels: wheel::Deck::new(wheel::CPU_VALUE, wheel::RAM_VALUE),
+        usage: usage::Reading {
+            cpu: Some(wheel::CPU_VALUE),
+            ram: Some(wheel::RAM_VALUE),
+        },
         demo: None,
         slide: Live::new([0.0, 0.0]),
         fade: Live::new(1.0),
@@ -848,6 +855,10 @@ fn poll(s: &mut Bar, now: f64, tx: &mut Tx) -> bool {
     {
         changed |= s.wheels.set(cpu, ram, now);
     }
+    // The sampler owns the real readings; the scripted demo, when on, owns the wheels instead.
+    if s.demo.is_none() {
+        changed |= s.wheels.set_reading(s.usage, now);
+    }
     if s.wheels.step(now) {
         changed = true;
     }
@@ -903,6 +914,8 @@ fn main() {
     let names = Arc::new(names);
     let audio_handle: Arc<Mutex<Option<audio::provider::Handle>>> = Arc::new(Mutex::new(None));
     let audio_slot = Arc::clone(&audio_handle);
+    let usage_handle: Arc<Mutex<Option<usage::provider::Handle>>> = Arc::new(Mutex::new(None));
+    let usage_slot = Arc::clone(&usage_handle);
     rune::run_windows_with(RunOptions { accessory: true }, move |displays| {
         let model = Arc::new(niri::Model::default());
         let mut app = App::new(AppSpec {
@@ -913,6 +926,7 @@ fn main() {
         .windowless();
         let (network_commands, provider_rx) = network::provider::channel();
         let (audio_commands, audio_rx) = audio::provider::channel();
+        let (usage_commands, usage_rx) = usage::provider::channel();
         let network_interest = network::provider::Interest::default();
         let mut bars: Vec<OverlayHandle<Bar>> = Vec::new();
         let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
@@ -1113,6 +1127,10 @@ fn main() {
                     width,
                     waker: None,
                     wheels: wheel::Deck::new(wheel::CPU_VALUE, wheel::RAM_VALUE),
+                    usage: usage::Reading {
+                        cpu: Some(wheel::CPU_VALUE),
+                        ram: Some(wheel::RAM_VALUE),
+                    },
                     demo: wheel::Demo::from_env(),
                     slide: Live::new([0.0, 0.0]),
                     fade: Live::new(1.0),
@@ -1142,6 +1160,10 @@ fn main() {
             if let Ok(mut slot) = audio_slot.lock() {
                 *slot = Some(handle);
             }
+            let handle = usage::provider::spawn(bars.clone(), usage_commands.clone(), usage_rx);
+            if let Ok(mut slot) = usage_slot.lock() {
+                *slot = Some(handle);
+            }
         }
         // One socket for every display: the binding hides and shows all of them together. Showing
         // remaps the surfaces at once and animates them back in; hiding fades first and unmaps only
@@ -1151,9 +1173,11 @@ fn main() {
         if let Some(path) = control::path() {
             let bars = bars.clone();
             let tickets = Arc::new(AtomicU64::new(0));
+            let usage_commands = usage_commands.clone();
             let apply = move |command: control::Command| match command {
                 control::Command::Show => {
                     tickets.fetch_add(1, Ordering::SeqCst);
+                    usage_commands.command(usage::provider::Command::Shown);
                     for bar in &bars {
                         bar.show();
                         bar.update(motion::show_target);
@@ -1161,6 +1185,7 @@ fn main() {
                 }
                 control::Command::Hide => {
                     let ticket = tickets.fetch_add(1, Ordering::SeqCst) + 1;
+                    usage_commands.command(usage::provider::Command::Hidden);
                     for bar in &bars {
                         bar.update(motion::hide_target);
                     }
@@ -1320,6 +1345,11 @@ fn main() {
     });
     // The `pactl subscribe` child must not outlive the bar.
     if let Ok(mut slot) = audio_handle.lock() {
+        if let Some(handle) = slot.take() {
+            handle.stop();
+        }
+    }
+    if let Ok(mut slot) = usage_handle.lock() {
         if let Some(handle) = slot.take() {
             handle.stop();
         }
@@ -2666,6 +2696,9 @@ mod tests {
     fn a_spin_redraws_until_it_lands_and_then_rests() {
         let mut bar = init();
         bar.wheels.cpu.set(64, 0.0);
+        // The sampler is the source of truth the poll retargets from; keep it in step with the
+        // wheel this test drives by hand.
+        bar.usage.cpu = Some(64);
         let mut rt = rune::Runtime::new(bar, view, (1280.0, WINDOW_H), rune::Env::new(true, 1.0));
         rt.poll = Some(poll);
         rt.frame(0.0);
