@@ -177,7 +177,7 @@ Mod+Shift+ArrowUp { spawn "omn-bar" "toggle"; }
 
 ## Control centre
 
-The switch icon left of the date opens a small card. For now it holds a `Look & feel` toggle
+The switch icon right of the battery opens a small card. For now it holds a `Look & feel` toggle
 that flips locally and drives no setting; it keeps its state while the bar runs. Escape, a
 primary press outside the card, or the icon again closes it. Pressing the Wi-Fi icon while the
 card is open switches to the Wi-Fi panel in the same click, and the reverse works too. Its

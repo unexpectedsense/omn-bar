@@ -145,9 +145,7 @@ const ICON_WALKER: TextStyle = TextStyle { size: 16.0, ..ICON };
 const CONTROL_W: f32 = 16.5;
 const CONTROL_H: f32 = 6.03;
 const CONTROL_STACK_GAP: f32 = 1.34;
-/// The room between the control icon and the clock: the right row's own 8 pt gap plus 2.
-const CONTROL_GAP: f32 = 2.0;
-/// Temporary text button, left of the control icon: it stands in for waybar's Bluetooth
+/// Temporary text button at the start of the status row: it stands in for waybar's Bluetooth
 /// module until the bar's own Bluetooth arrives, then this button goes with it.
 const BLUETOOTH_LABEL: &str = "bluetooth";
 /// The button's small type: a step under the date label's 12 pt.
@@ -539,12 +537,6 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     }
     let right = right
         .child(bluetooth_button(&colors, &t))
-        .child(
-            control_button(&colors, &t, dark)
-                .mr(CONTROL_GAP)
-                .on_layout(|s: &mut Bar, rect| s.controls_rect = rect)
-                .on_press(|s: &mut Bar| s.toggle_controls()),
-        )
         // .child(text(s.clock.time.clone()).font(CLOCK).color(colors.base))
         .child(el().w(1.0).h(13.0).fill(colors.divider))
         .child(
@@ -594,8 +586,8 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 }
             }),
     );
-    // Future right-block modules go before the battery, so the battery stays flush with the
-    // right edge. A machine with no battery draws no module at all.
+    // Future right-block modules go before the battery; the control button then closes the row
+    // at the right edge. A machine with no battery still ends on the control button.
     let right = match s.battery.reading {
         Some(reading) => right.child(
             battery::view(
@@ -609,6 +601,12 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         ),
         None => right,
     };
+    let right = right.child(
+        control_button(&colors, &t, dark)
+            .key("controls")
+            .on_layout(|s: &mut Bar, rect| s.controls_rect = rect)
+            .on_press(|s: &mut Bar| s.toggle_controls()),
+    );
 
     // The whole bar fades and lifts as one block when it hides or shows. The tooltip tail below
     // rides along, invisible, and the glass fades with the tint (a fully transparent material is
@@ -2540,6 +2538,36 @@ mod tests {
         assert!(
             sound[0] - (ram_label[0] + ram_label[2]) < 16.0,
             "the wheels sit immediately left of the sound icon"
+        );
+    }
+
+    #[test]
+    fn the_control_button_closes_the_status_row_right_of_the_battery() {
+        let mut rt = rune::Runtime::new(
+            init(),
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.state.battery.reading = Some(battery::Reading {
+            capacity: 85,
+            status: battery::Status::Discharging,
+            power: 6.2,
+        });
+        rt.frame(0.0);
+        let battery = rt.presented("battery").expect("the battery renders").0;
+        let controls = rt.presented("controls").expect("the control button renders").0;
+        assert!(
+            controls[0] >= battery[0] + battery[2],
+            "the control button sits right of the battery"
+        );
+        assert!(
+            controls[0] + controls[2] > battery[0] + battery[2],
+            "the control button is the rightmost status item"
+        );
+        assert!(
+            (controls[0] + controls[2] - (1280.0 - EDGE_X)).abs() < 1.0,
+            "the control button ends at the bar's right inset"
         );
     }
 
