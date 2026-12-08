@@ -33,6 +33,19 @@ Done:
 - **Two bars.** A second surface reserving the top edge stacks below the first, which is why the
   bar appears under waybar while waybar still runs.
 
+## Later: GPU wheel
+
+- **A third `WheelMeter` for GPU usage.** Build it when a machine with a powerful GPU is
+  available. The current dev machine has only an Intel UHD (CometLake-U GT2, i915) integrated GPU
+  with no `gpu_busy_percent`: the simple metric there is a proxy (the awake fraction from RC6
+  residency in `/sys/class/drm/card1/power/rc6_residency_ms`), and the precise one
+  (`intel_gpu_top`) needs `CAP_PERFMON` and NixOS changes.
+- **Sources.** AMD via `/sys/class/drm/card*/device/gpu_busy_percent`; NVIDIA via `nvidia-smi` or
+  NVML. With two GPUs, read only the active one so the discrete GPU is not woken up.
+- **Implementation.** Reuse `WheelMeter` and the shared sampler, adding a new data source behind
+  the existing trait with a fake backend for tests. Open question: where a third wheel fits in the
+  central zone, since the two wheels already use about 150 pt.
+
 ## Later: a settings popup
 
 - **Right-click on empty bar space** opens a popup with the bar's own settings. Today the bar is
