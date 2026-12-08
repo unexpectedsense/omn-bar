@@ -502,8 +502,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         center::AppState::Normal
     };
     let divider = center::divider_left(&s.clock.weekday, &s.clock.day, &s.clock.time);
-    // The wheels hang off the centre group's left edge, not off a fixed x or the clock: if the
-    // date goes, the group moves right and the wheels follow it without touching anything else.
+    // The date and pill stay pinned over the centre row.
     let group_left = s.width / 2.0 - divider;
     let group = center::group(
         &s.clock.weekday,
@@ -515,12 +514,12 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         &colors,
     )
     .absolute(group_left, (SURFACE - center::PILL_H) / 2.0);
+    // The CPU/RAM pair joins the status row below, immediately left of the sound icon.
     let wheels = wheel::block(
         s.wheels.cpu.meter(),
         s.wheels.ram.meter(),
         &wheel::wheel_colors(dark),
-    )
-    .absolute(wheel::block_x(group_left), 0.0);
+    );
     let mut center = row()
         .grow(1.0)
         .h_full()
@@ -553,9 +552,11 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 .font(type_::LABEL)
                 .color(colors.variant),
         )
-        .child(el().w(1.0).h(13.0).fill(colors.divider));
+        .child(el().w(1.0).h(13.0).fill(colors.divider))
+        .child(wheels);
     let right = right.child(
         volume::view(&colors, bar_arcs(s.audio))
+            .key("sound")
             .ml(4.0)
             .mr(2.4)
             .hit()
@@ -634,7 +635,6 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                         .child(right),
                 )
                 .child(group)
-                .child(wheels)
                 .child(el().key("edge").w_full().h(1.0).fill(hairline)),
         )
 }
@@ -2467,7 +2467,7 @@ mod tests {
     }
 
     #[test]
-    fn the_wheels_are_inset_with_equal_margins_and_sit_left_of_the_centre_group() {
+    fn the_wheels_are_inset_and_sit_just_left_of_the_sound_icon() {
         let mut rt = rune::Runtime::new(
             init(),
             view,
@@ -2490,6 +2490,10 @@ mod tests {
         let ram_label = rt
             .presented("label-ram")
             .expect("the RAM label renders")
+            .0;
+        let sound = rt
+            .presented("sound")
+            .expect("the sound icon renders")
             .0;
         assert_eq!(
             cpu[1],
@@ -2526,8 +2530,16 @@ mod tests {
             "the RAM label sits right of its wheel at the label gap"
         );
         assert!(
-            ram[0] + ram[2] < 640.0,
-            "both wheels stay left of the centred clock"
+            cpu_label[0] > 640.0,
+            "the block sits in the right status zone"
+        );
+        assert!(
+            ram_label[0] + ram_label[2] < sound[0],
+            "the wheels stay left of the sound icon"
+        );
+        assert!(
+            sound[0] - (ram_label[0] + ram_label[2]) < 16.0,
+            "the wheels sit immediately left of the sound icon"
         );
     }
 

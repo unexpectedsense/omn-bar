@@ -267,8 +267,8 @@ cargo run -- --window omn-bar-device-icons --scene device-icons \
 
 ## CPU and RAM
 
-Two wheels sit in the centre zone, immediately left of the date and clock. Each is a 44 pt window
-inset 1.5 pt from the bar's top and bottom, rounded and clipped at the corners, with a vertical
+Two wheels sit in the right-hand status row, immediately left of the sound icon. Each is a 44 pt
+window inset 1.5 pt from the bar's top and bottom, rounded and clipped at the corners, with a vertical
 vignette and a faint gold rule down each side that fades to nothing at its ends. The current value
 is centred in the largest type; the numbers above and below ride a cylinder —
 `y = R · sin(d · 38°)`, shrinking by `cos(d · 38°)`.
@@ -311,12 +311,12 @@ The wheels read the machine itself, through one shared sampler. It reads
 The first CPU read only takes the baseline, so the first percentage lands after one interval.
 Five consecutive failed reads paint `--` on that wheel alone; a good read clears the run, and
 after one the next CPU read re-establishes the baseline. Hiding the bar stops the reads and
-forgets that baseline, so the paused interval never reaches the next share. Previews and
-`--scene` runs keep starting on `CPU_VALUE` and `RAM_VALUE`; the live bar starts on `--` and
-fills each wheel as its first reading arrives.
+forgets that baseline, so the paused interval never reaches the next share. The wheel preview
+(`omn-bar-wheel`) starts on `CPU_VALUE` and `RAM_VALUE`; the live bar starts on `--` and fills
+each wheel as its first reading arrives. A full-bar snapshot has no sampler, so it keeps `--`.
 
-The block hangs off the centre group's left edge, so it follows the date and clock if the date
-ever goes.
+The block sits between the date's divider and the sound icon, with the volume, Bluetooth,
+network and battery to its right.
 
 Its snapshots regenerate with:
 

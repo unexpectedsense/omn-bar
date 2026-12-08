@@ -17,7 +17,6 @@
 
 use std::f32::consts::{FRAC_PI_2, PI};
 
-use rune::text::advance;
 use rune::{Color, Easing, El, Family, Live, TextStyle, el, row, text};
 
 use crate::SURFACE;
@@ -57,9 +56,6 @@ pub const WHEEL_LABEL: TextStyle = TextStyle::new(7.2, 500.0)
 /// The room between a label and its wheel, and between the two wheels at the centre.
 pub const WHEEL_LABEL_GAP: f32 = 6.0;
 pub const WHEEL_WHEEL_GAP: f32 = 2.0;
-/// The room between the RAM block and the centre group (the same gap the centre row uses).
-pub const WHEEL_GROUP_GAP: f32 = 8.0;
-
 /// The bar's face for the wheel digits. Inter is already the bar's text face and its `tnum`
 /// feature makes the figures tabular; no new font is bundled.
 const WHEEL_FAMILY: Family = Family::Named("Inter");
@@ -328,7 +324,6 @@ impl WheelMeter {
     }
 }
 
-// WHEEL-BEGIN
 /// A live wheel: the target it shows, the belt it paints and the position inside that belt. A
 /// reading that arrives while it moves is kept in `pending` (the last one wins) and starts only
 /// after [`WHEEL_HOLD_MS`] once the current spin lands.
@@ -515,7 +510,6 @@ impl Wheel {
         }
     }
 }
-// WHEEL-END
 
 /// The CPU/RAM pair the bar draws, in the block's order.
 #[derive(Clone)]
@@ -649,26 +643,6 @@ pub fn level_color(colors: &WheelColors, value: i32) -> Color {
 /// The window's local box: its width and height, which the block centres in the bar.
 pub fn window_rect() -> [f32; 4] {
     [0.0, 0.0, WHEEL_W, WHEEL_H]
-}
-
-/// The width of the labelled CPU/RAM pair, measured with the same text system that draws the
-/// labels. The view places the block from the centre group, so this never hardcodes a margin
-/// towards the clock.
-pub fn block_width(cpu_label: &str, ram_label: &str) -> f32 {
-    advance(cpu_label, WHEEL_LABEL)
-        + WHEEL_LABEL_GAP
-        + WHEEL_W
-        + WHEEL_WHEEL_GAP
-        + WHEEL_W
-        + WHEEL_LABEL_GAP
-        + advance(ram_label, WHEEL_LABEL)
-}
-
-/// The block's left edge for a centre group starting at `group_left`: it hangs to the group's
-/// left with the centre row's gap. If the date disappears later, the group (and this block)
-/// simply move with it, landing beside the clock with no other change.
-pub fn block_x(group_left: f32) -> f32 {
-    group_left - WHEEL_GROUP_GAP - block_width(CPU_LABEL, RAM_LABEL)
 }
 
 /// The labelled pair: `[CPU label][wheel][wheel][RAM label]`. The labels stay outside the pair,
@@ -809,6 +783,8 @@ fn digit_style() -> TextStyle {
 
 #[cfg(test)]
 mod tests {
+    use rune::text::advance;
+
     use super::*;
 
     fn close(a: f32, b: f32) -> bool {
@@ -984,16 +960,6 @@ mod tests {
     }
 
     #[test]
-    fn the_block_hangs_left_of_the_centre_group() {
-        let group_left = 640.0 - crate::center::divider_left("Monday", "07", "20:13");
-        let x = block_x(group_left);
-        let right = x + block_width(CPU_LABEL, RAM_LABEL);
-        assert!(x > 0.0);
-        assert!(close(right, group_left - WHEEL_GROUP_GAP));
-        assert!(right < group_left);
-    }
-
-    #[test]
     fn the_fixed_meters_start_on_their_values() {
         let cpu = WheelMeter::rest(CPU_LABEL, CPU_VALUE);
         let ram = WheelMeter::rest(RAM_LABEL, RAM_VALUE);
@@ -1005,7 +971,6 @@ mod tests {
         assert_eq!(ram.rows[WHEEL_PAD], 88);
     }
 
-    // BELT-TESTS-BEGIN
     #[test]
     fn a_short_hop_keeps_every_integer_between_the_two_values() {
         let one = belt(63, 64);
@@ -1426,7 +1391,6 @@ mod tests {
         assert!(!deck.step(now + 1.0));
         assert_eq!(deck.wait(now + 1.0), None);
     }
-    // BELT-TESTS-END
 
     #[test]
     fn a_missing_reading_blanks_the_wheel_and_a_new_one_rests_on_it() {
