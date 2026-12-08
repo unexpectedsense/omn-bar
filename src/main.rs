@@ -86,7 +86,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
 use rune::time::LocalTime;
-use rune::tok::{self, type_};
+use rune::tok;
 use rune::{
     Align, AnyWindowSpec, App, AppSpec, Color, ContentSizing, Cursor, Cx, Display, DisplayTarget,
     El, ExclusiveZone, Family, HelpLook, KeyPolicy, Live, OverlayHandle, OverlayInput,
@@ -538,13 +538,13 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     let right = right
         .child(bluetooth_button(&colors, &t))
         // .child(text(s.clock.time.clone()).font(CLOCK).color(colors.base))
-        .child(el().w(1.0).h(13.0).fill(colors.divider))
         .child(
-            text(s.clock.date.clone())
-                .font(type_::LABEL)
-                .color(colors.variant),
+            el()
+                .key("status-divider")
+                .w(1.0)
+                .h(13.0)
+                .fill(colors.divider),
         )
-        .child(el().w(1.0).h(13.0).fill(colors.divider))
         .child(wheels);
     let right = right.child(
         volume::view(&colors, bar_arcs(s.audio))
@@ -1608,8 +1608,6 @@ struct Clock {
     minute: i64,
     /// `11:41`, in the right region and in the centre pill.
     time: String,
-    /// `Tue 1 Dec`, in the right region.
-    date: String,
     /// `Tuesday`, in the centre group.
     weekday: String,
     /// `01`, in the centre group.
@@ -1630,19 +1628,12 @@ impl Clock {
         Clock {
             minute,
             time: format!("{:02}:{:02}", local.hour, local.minute),
-            date: format!(
-                "{} {} {}",
-                WEEKDAYS[weekday_idx as usize],
-                local.day,
-                MONTHS[local.month as usize - 1]
-            ),
             weekday: WEEKDAYS_LONG[weekday_idx as usize].to_owned(),
             day: format!("{:02}", local.day),
         }
     }
 }
 
-const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const WEEKDAYS_LONG: [&str; 7] = [
     "Sunday",
     "Monday",
@@ -1651,9 +1642,6 @@ const WEEKDAYS_LONG: [&str; 7] = [
     "Thursday",
     "Friday",
     "Saturday",
-];
-const MONTHS: [&str; 12] = [
-    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
 /// 0 = Sunday, from the date alone (1970-01-01 was a Thursday).
@@ -2404,7 +2392,6 @@ mod tests {
         // 2026-12-01T09:41:00Z read two hours east.
         let clock = Clock::from(29_935_301, LocalTime::at_offset(1_796_118_060_000, 7_200));
         assert_eq!(clock.time, "11:41");
-        assert_eq!(clock.date, "Tue 1 Dec");
         assert_eq!(clock.weekday, "Tuesday");
         assert_eq!(clock.day, "01");
     }
@@ -2568,6 +2555,36 @@ mod tests {
         assert!(
             (controls[0] + controls[2] - (1280.0 - EDGE_X)).abs() < 1.0,
             "the control button ends at the bar's right inset"
+        );
+    }
+
+    #[test]
+    fn the_status_row_has_no_date_between_bluetooth_and_the_cpu() {
+        let mut rt = rune::Runtime::new(
+            init(),
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let texts: Vec<String> = rt
+            .elements()
+            .into_iter()
+            .filter(|element| element.role == "text")
+            .filter_map(|element| element.text)
+            .collect();
+        let bluetooth = texts
+            .iter()
+            .position(|text| text == BLUETOOTH_LABEL)
+            .expect("the bluetooth button renders");
+        assert_eq!(
+            texts.get(bluetooth + 1).map(String::as_str),
+            Some(wheel::CPU_LABEL),
+            "the CPU label follows the bluetooth button, texts: {texts:?}"
+        );
+        assert!(
+            rt.presented("status-divider").is_some(),
+            "one divider still separates the button from the wheels"
         );
     }
 

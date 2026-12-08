@@ -315,8 +315,8 @@ forgets that baseline, so the paused interval never reaches the next share. The 
 (`omn-bar-wheel`) starts on `CPU_VALUE` and `RAM_VALUE`; the live bar starts on `--` and fills
 each wheel as its first reading arrives. A full-bar snapshot has no sampler, so it keeps `--`.
 
-The block sits between the date's divider and the sound icon, with the volume, Bluetooth,
-network and battery to its right.
+The block sits between the status divider and the sound icon, with the `bluetooth` button to its
+left and the volume, Bluetooth, network, battery and control switch to its right.
 
 Its snapshots regenerate with:
 
