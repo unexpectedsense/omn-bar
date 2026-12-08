@@ -231,10 +231,9 @@ struct Bar {
     waker: Option<Waker>,
     /// The CPU and RAM wheels: their targets and the positions spinning towards them.
     wheels: wheel::Deck,
-    /// The latest CPU/RAM reading: the fixed values until the sampler publishes, then `/proc`.
+    /// The latest CPU/RAM reading: `None` until the sampler publishes, which the wheel paints
+    /// as `--`.
     usage: usage::Reading,
-    /// The scripted demo, only when `OMN_BAR_WHEEL_DEMO` asks for it.
-    demo: Option<wheel::Demo>,
     /// Where the bar sits: `[0, 0]` shown, lifted by `motion::LIFT` when hidden.
     slide: Live<[f32; 2]>,
     /// The bar's alpha: `1.0` shown, `0.0` hidden.
@@ -269,11 +268,7 @@ fn init() -> Bar {
         width: 1280.0,
         waker: None,
         wheels: wheel::Deck::new(wheel::CPU_VALUE, wheel::RAM_VALUE),
-        usage: usage::Reading {
-            cpu: Some(wheel::CPU_VALUE),
-            ram: Some(wheel::RAM_VALUE),
-        },
-        demo: None,
+        usage: usage::Reading::default(),
         slide: Live::new([0.0, 0.0]),
         fade: Live::new(1.0),
     }
@@ -847,18 +842,9 @@ fn poll(s: &mut Bar, now: f64, tx: &mut Tx) -> bool {
     if changed {
         s.clock = Clock::at(minute);
     }
-    // The demo feeds both wheels on the frame clock. A reading that arrives mid-spin is queued
-    // and starts after the hold; `Deck::wait` asks for the frame that starts it, so a settled
-    // wheel still does not redraw.
-    if let Some(demo) = s.demo.as_mut()
-        && let Some((cpu, ram)) = demo.tick(now)
-    {
-        changed |= s.wheels.set(cpu, ram, now);
-    }
-    // The sampler owns the real readings; the scripted demo, when on, owns the wheels instead.
-    if s.demo.is_none() {
-        changed |= s.wheels.set_reading(s.usage, now);
-    }
+    // A reading that arrives mid-spin is queued and starts after the hold; `Deck::wait` asks for
+    // the frame that starts it, so a settled wheel still does not redraw.
+    changed |= s.wheels.set_reading(s.usage, now);
     if s.wheels.step(now) {
         changed = true;
     }
@@ -866,11 +852,6 @@ fn poll(s: &mut Bar, now: f64, tx: &mut Tx) -> bool {
     let mut wait = minute_wait;
     if let Some(seconds) = s.wheels.wait(now) {
         wait = wait.min(seconds);
-    }
-    if let Some(demo) = &s.demo
-        && let Some(remaining) = demo.wait(now)
-    {
-        wait = wait.min(remaining);
     }
     tx.wake_after(Duration::from_secs_f64(wait));
     changed
@@ -1127,11 +1108,7 @@ fn main() {
                     width,
                     waker: None,
                     wheels: wheel::Deck::new(wheel::CPU_VALUE, wheel::RAM_VALUE),
-                    usage: usage::Reading {
-                        cpu: Some(wheel::CPU_VALUE),
-                        ram: Some(wheel::RAM_VALUE),
-                    },
-                    demo: wheel::Demo::from_env(),
+                    usage: usage::Reading::default(),
                     slide: Live::new([0.0, 0.0]),
                     fade: Live::new(1.0),
                 },
@@ -1349,10 +1326,10 @@ fn main() {
             handle.stop();
         }
     }
-    if let Ok(mut slot) = usage_handle.lock() {
-        if let Some(handle) = slot.take() {
-            handle.stop();
-        }
+    if let Ok(mut slot) = usage_handle.lock()
+        && let Some(handle) = slot.take()
+    {
+        handle.stop();
     }
 }
 
@@ -2256,27 +2233,21 @@ const SLIDER_SCENES: &[(&str, fn(&mut SliderPreview))] = &[
     ("slider-100", scene_slider_100),
 ];
 
-/// The wheel's headless preview: one meter over the bar's ground, enlarged by `--scale`, or the
-/// contact sheet of the three belt spins when `sheet` is set.
+/// The wheel's headless preview: one meter over the bar's ground, enlarged by `--scale`.
 #[derive(Clone)]
 struct WheelPreview {
     meter: wheel::WheelMeter,
     dark: bool,
-    sheet: bool,
 }
 
 fn wheel_preview_init() -> WheelPreview {
     WheelPreview {
         meter: wheel::WheelMeter::rest(wheel::CPU_LABEL, wheel::CPU_VALUE),
         dark: true,
-        sheet: false,
     }
 }
 
 fn wheel_preview(state: &WheelPreview, _cx: &mut Cx<WheelPreview>) -> El {
-    if state.sheet {
-        return wheel_sheet();
-    }
     let colors = wheel::wheel_colors(state.dark);
     let backdrop = if state.dark { "#0b1620" } else { "#f2f2f4" };
     col()
@@ -2288,64 +2259,10 @@ fn wheel_preview(state: &WheelPreview, _cx: &mut Cx<WheelPreview>) -> El {
         .child(wheel::view(&state.meter, &colors).key("wheel"))
 }
 
-/// The contact sheet behind `--scene wheel-sheet`: three spins, eight frames each, with the real
-/// duration the code computes and the curve it uses printed above every row.
-fn wheel_sheet() -> El {
-    let colors = wheel::wheel_colors(true);
-    let mut grid = col().gap(10.0).items_center();
-    for (from, to) in [(75, 76), (75, 87), (87, 23)] {
-        let ms = wheel::spin_duration_ms(wheel::belt(from, to).travel());
-        let mut frames = row().gap(4.0).items_center();
-        for frame in 0..8 {
-            let t = frame as f64 / 7.0;
-            let meter = wheel::WheelMeter::spin(
-                wheel::CPU_LABEL,
-                from,
-                to,
-                t * ms as f64 / 1000.0,
-            );
-            frames = frames.child(
-                col()
-                    .w(56.0)
-                    .items_center()
-                    .gap(1.0)
-                    .child(
-                        text(format!("{t:.2}"))
-                            .font(wheel::WHEEL_LABEL)
-                            .color(colors.label),
-                    )
-                    .child(wheel::view(&meter, &colors)),
-            );
-        }
-        grid = grid.child(
-            col()
-                .items_center()
-                .gap(3.0)
-                .child(
-                    text(format!(
-                        "{from} → {to}   {ms} ms   {}",
-                        wheel::WHEEL_EASING_LABEL
-                    ))
-                    .font(wheel::WHEEL_LABEL)
-                    .color(colors.text_normal),
-                )
-                .child(frames),
-        );
-    }
-    col()
-        .w_full()
-        .h_full()
-        .items_center()
-        .justify_center()
-        .fill(rune::color::hex("#0b1620").expect("a six-digit colour literal"))
-        .child(grid)
-}
-
 fn wheel_rest(value: i32, dark: bool) -> WheelPreview {
     WheelPreview {
         meter: wheel::WheelMeter::rest(wheel::CPU_LABEL, value),
         dark,
-        sheet: false,
     }
 }
 
@@ -2356,7 +2273,6 @@ fn wheel_spin(from: i32, to: i32, t: f64) -> WheelPreview {
     WheelPreview {
         meter: wheel::WheelMeter::spin(wheel::CPU_LABEL, from, to, t * ms / 1000.0),
         dark: true,
-        sheet: false,
     }
 }
 
@@ -2389,15 +2305,6 @@ fn scene_wheel_light_63(state: &mut WheelPreview) {
     *state = wheel_rest(63, false);
 }
 
-/// The 24-frame contact sheet of 75→76, 75→87 and 87→23.
-fn scene_wheel_sheet(state: &mut WheelPreview) {
-    *state = WheelPreview {
-        meter: wheel::WheelMeter::rest(wheel::CPU_LABEL, 75),
-        dark: true,
-        sheet: true,
-    };
-}
-
 /// The wheel's headless scenes; `--window omn-bar-wheel --scene wheel-*`.
 const WHEEL_SCENES: &[(&str, fn(&mut WheelPreview))] = &[
     ("wheel-dark-0", scene_wheel_dark_0),
@@ -2407,7 +2314,6 @@ const WHEEL_SCENES: &[(&str, fn(&mut WheelPreview))] = &[
     ("wheel-dark-64", scene_wheel_dark_64),
     ("wheel-dark-100", scene_wheel_dark_100),
     ("wheel-light-63", scene_wheel_light_63),
-    ("wheel-sheet", scene_wheel_sheet),
 ];
 
 /// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.
@@ -2623,6 +2529,31 @@ mod tests {
             ram[0] + ram[2] < 640.0,
             "both wheels stay left of the centred clock"
         );
+    }
+
+    #[test]
+    fn the_bar_starts_blank_until_the_sampler_publishes() {
+        let mut rt = rune::Runtime::new(
+            init(),
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.poll = Some(poll);
+        rt.frame(0.0);
+        assert_eq!(rt.state.usage, usage::Reading::default());
+        assert!(rt.state.wheels.cpu.meter().blank, "the CPU starts on --");
+        assert!(rt.state.wheels.ram.meter().blank, "the RAM starts on --");
+
+        rt.state.usage = usage::Reading {
+            cpu: Some(20),
+            ram: Some(69),
+        };
+        rt.frame(0.1);
+        let cpu = rt.state.wheels.cpu.meter();
+        let ram = rt.state.wheels.ram.meter();
+        assert!(!cpu.blank && !ram.blank);
+        assert_eq!((cpu.value, ram.value), (20, 69));
     }
 
     #[test]

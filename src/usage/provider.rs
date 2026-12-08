@@ -57,6 +57,9 @@ impl<B: Backend> Sampler<B> {
                 // After a run of failures the old counters are too far away to compare: this
                 // read only re-establishes the baseline, so a suspend or a reboot is not counted.
                 if recovering {
+                    if self.reading.cpu.is_none() {
+                        eprintln!("omn-bar: el CPU vuelve a leerse");
+                    }
                     return false;
                 }
                 let Some(previous) = previous else {
@@ -68,9 +71,11 @@ impl<B: Backend> Sampler<B> {
                 }
             }
             Err(error) => {
-                eprintln!("omn-bar: no se pudo leer el CPU: {error}");
                 self.cpu_failures += 1;
-                if self.cpu_failures >= MAX_FAILURES {
+                if self.cpu_failures == MAX_FAILURES {
+                    eprintln!(
+                        "omn-bar: no se pudo leer el CPU tras {MAX_FAILURES} intentos: {error}"
+                    );
                     self.set_cpu(None)
                 } else {
                     false
@@ -83,13 +88,19 @@ impl<B: Backend> Sampler<B> {
     pub fn sample_ram(&mut self) -> bool {
         match self.backend.memory() {
             Ok(memory) => {
+                let recovering = self.ram_failures > 0;
                 self.ram_failures = 0;
+                if recovering && self.reading.ram.is_none() {
+                    eprintln!("omn-bar: la memoria vuelve a leerse");
+                }
                 self.set_ram(Some(memory_percent(memory)))
             }
             Err(error) => {
-                eprintln!("omn-bar: no se pudo leer la memoria: {error}");
                 self.ram_failures += 1;
-                if self.ram_failures >= MAX_FAILURES {
+                if self.ram_failures == MAX_FAILURES {
+                    eprintln!(
+                        "omn-bar: no se pudo leer la memoria tras {MAX_FAILURES} intentos: {error}"
+                    );
                     self.set_ram(None)
                 } else {
                     false
@@ -138,7 +149,9 @@ pub struct Commands(Sender<Command>);
 
 impl Commands {
     pub fn command(&self, command: Command) {
-        drop(self.0.send(command));
+        if self.0.send(command).is_err() {
+            // The provider thread has already stopped; there is no one left to tell.
+        }
     }
 }
 
@@ -155,7 +168,9 @@ pub struct Handle {
 
 impl Handle {
     pub fn stop(mut self) {
-        drop(self.commands.send(Command::Stop));
+        if self.commands.send(Command::Stop).is_err() {
+            // The receiver is gone, so the thread is already on its way out; still join it.
+        }
         if let Some(thread) = self.thread.take() {
             drop(thread.join());
         }
@@ -172,6 +187,9 @@ pub fn spawn(bars: Vec<OverlayHandle<Bar>>, commands: Commands, rx: Receiver<Com
     }
 }
 
+// This is a native thread, so a monotonic `Instant` is the right clock: the rune clock is for
+// the headless frame loop, where the wall clock can jump.
+#[allow(clippy::disallowed_methods)]
 fn run<B: Backend>(backend: B, bars: Vec<OverlayHandle<Bar>>, rx: Receiver<Command>) {
     let mut sampler = Sampler::new(backend);
     let mut visible = true;

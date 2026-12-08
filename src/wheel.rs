@@ -16,8 +16,6 @@
 //! [`wheel_colors`] turns the dark or light theme into every token the view paints with.
 
 use std::f32::consts::{FRAC_PI_2, PI};
-use std::ffi::OsStr;
-use std::time::Duration;
 
 use rune::text::advance;
 use rune::{Color, Easing, El, Family, Live, TextStyle, el, row, text};
@@ -100,8 +98,6 @@ const WHEEL_HOLD_S: f64 = WHEEL_HOLD_MS as f64 / 1000.0;
 /// The spin's curve: Rune's ease-in-out, smooth at both ends. Swap this for another `Easing`
 /// (for example `Easing::cubic(0.45, 0.0, 0.25, 1.0)`) to retune the motion.
 pub const WHEEL_SPIN_EASING: Easing = Easing::cubic(0.42, 0.0, 0.58, 1.0);
-/// The curve above, spelled out for the preview sheet's title so the picture and the code agree.
-pub const WHEEL_EASING_LABEL: &str = "ease-in-out cubic(0.42, 0, 0.58, 1)";
 
 /// The direction the *viewer* sees the belt travel: up when the value grows, down when it falls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,12 +220,8 @@ pub fn spin_duration_ms(rows: usize) -> u32 {
     (rows as u32 * WHEEL_ROW_MS).clamp(WHEEL_ANIM_MS_MIN, WHEEL_ANIM_MS_MAX)
 }
 
-/// The test values the demo reads through, with both short hops and jumps: `75→76` is one row,
-/// `75→87` and `87→23` are compressed, `88→88` must not animate, and `100→0` crosses the range.
-pub const DEMO_READINGS: [i32; 12] = [75, 76, 87, 23, 24, 99, 7, 63, 88, 88, 100, 0];
-/// The wait between the demo's readings.
-pub const DEMO_INTERVAL_MS: u64 = 3000;
-/// The labels and the values the bar starts with. In demo mode [`DEMO_READINGS`] moves them on.
+/// The labels and the values a fresh deck starts on. The live bar replaces them with `--` until
+/// the sampler publishes; the headless scenes keep the fixed numbers.
 pub const CPU_LABEL: &str = "CPU";
 pub const RAM_LABEL: &str = "RAM";
 pub const CPU_VALUE: i32 = 63;
@@ -385,9 +377,9 @@ impl Wheel {
     }
 
     /// Whether a spin is in flight. A queued reading during the hold is not "spinning": the bar
-    /// wakes for it through [`Self::wait`] instead of redrawing every frame. The bar itself uses
-    /// [`Self::wait`]; the flag is read by the motion tests.
-    #[allow(dead_code)]
+    /// wakes for it through [`Self::wait`] instead of redrawing every frame. Only the motion tests
+    /// read the flag; the bar uses [`Self::wait`].
+    #[cfg(test)]
     pub fn is_spinning(&self) -> bool {
         self.moving
     }
@@ -442,7 +434,7 @@ impl Wheel {
 
     /// Replace the strip with `--`: no trustworthy reading reached the bar. A spin in flight is
     /// dropped, since its target is no longer true.
-    pub fn blank(&mut self, _now: f64) -> bool {
+    pub fn blank(&mut self) -> bool {
         if self.blank {
             return false;
         }
@@ -540,7 +532,9 @@ impl Deck {
         }
     }
 
-    /// Retarget both wheels; reports whether either target or queue changed.
+    /// Retarget both wheels; reports whether either target or queue changed. Only the motion
+    /// tests move a pair by hand; the bar goes through [`Self::set_reading`].
+    #[cfg(test)]
     pub fn set(&mut self, cpu: i32, ram: i32, now: f64) -> bool {
         let cpu = self.cpu.set(cpu, now);
         let ram = self.ram.set(ram, now);
@@ -551,11 +545,11 @@ impl Deck {
     pub fn set_reading(&mut self, reading: Reading, now: f64) -> bool {
         let cpu = match reading.cpu {
             Some(value) => self.cpu.set(value, now),
-            None => self.cpu.blank(now),
+            None => self.cpu.blank(),
         };
         let ram = match reading.ram {
             Some(value) => self.ram.set(value, now),
-            None => self.ram.blank(now),
+            None => self.ram.blank(),
         };
         cpu || ram
     }
@@ -567,7 +561,7 @@ impl Deck {
         cpu || ram
     }
 
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn spinning(&self) -> bool {
         self.cpu.is_spinning() || self.ram.is_spinning()
     }
@@ -579,73 +573,6 @@ impl Deck {
             (Some(a), None) | (None, Some(a)) => Some(a),
             (None, None) => None,
         }
-    }
-}
-
-/// The demo script's clock. It starts unarmed and arms on its first tick, so the bar can create
-/// it before the frame clock exists.
-#[derive(Clone, Debug)]
-pub struct Demo {
-    step: usize,
-    next: Option<f64>,
-    interval: Duration,
-}
-
-impl Demo {
-    /// Whether the demo was asked for: only `1`, `true` or `yes`, so a stray value keeps it off.
-    pub fn enabled(value: Option<&OsStr>) -> bool {
-        matches!(
-            value.and_then(OsStr::to_str),
-            Some("1" | "true" | "yes")
-        )
-    }
-
-    /// The demo when `OMN_BAR_WHEEL_DEMO` asks for it; off by default. `OMN_BAR_WHEEL_DEMO_MS`
-    /// overrides the wait (1500 ms stresses the queue and the hold), and a bad value keeps
-    /// [`DEMO_INTERVAL_MS`].
-    pub fn from_env() -> Option<Demo> {
-        Self::enabled(std::env::var_os("OMN_BAR_WHEEL_DEMO").as_deref()).then(|| {
-            let ms = std::env::var("OMN_BAR_WHEEL_DEMO_MS")
-                .ok()
-                .and_then(|value| value.parse::<u64>().ok())
-                .unwrap_or(DEMO_INTERVAL_MS);
-            Self::with_interval(Duration::from_millis(ms))
-        })
-    }
-
-    /// The default demo; the bar builds it from the environment, the tests use this directly.
-    #[allow(dead_code)]
-    pub fn new() -> Self {
-        Self::with_interval(Duration::from_millis(DEMO_INTERVAL_MS))
-    }
-
-    /// A demo that emits the next reading every `interval`.
-    pub fn with_interval(interval: Duration) -> Self {
-        Self {
-            step: 0,
-            next: None,
-            interval,
-        }
-    }
-
-    /// The next scripted CPU/RAM pair once its wait is over; `None` until then. Both meters read
-    /// the same value so the script tests the belt itself; the pair is kept so the bar can feed
-    /// the two wheels independently later.
-    pub fn tick(&mut self, now: f64) -> Option<(i32, i32)> {
-        let interval = self.interval.as_secs_f64();
-        let next = *self.next.get_or_insert(now + interval);
-        if now + 1e-9 < next {
-            return None;
-        }
-        let value = DEMO_READINGS[self.step % DEMO_READINGS.len()];
-        self.step = (self.step + 1) % DEMO_READINGS.len();
-        self.next = Some(now + interval);
-        Some((value, value))
-    }
-
-    /// Seconds until the next scripted reading, for the poll's wake.
-    pub fn wait(&self, now: f64) -> Option<f64> {
-        self.next.map(|next| (next - now).max(0.0))
     }
 }
 
@@ -1504,11 +1431,11 @@ mod tests {
     #[test]
     fn a_missing_reading_blanks_the_wheel_and_a_new_one_rests_on_it() {
         let mut wheel = Wheel::new(CPU_LABEL, 75);
-        assert!(wheel.blank(0.0));
+        assert!(wheel.blank());
         let meter = wheel.meter();
         assert!(meter.blank);
         assert_eq!(meter.value, 75);
-        assert!(!wheel.blank(1.0), "already blank");
+        assert!(!wheel.blank(), "already blank");
         assert!(!wheel.step(1.0), "a blank wheel needs no frames");
 
         assert!(wheel.set(10, 2.0));
@@ -1544,66 +1471,5 @@ mod tests {
         assert!(!deck.cpu.meter().blank);
         assert!(deck.ram.meter().blank);
         assert_eq!(deck.cpu.meter().value, 10);
-    }
-
-    #[test]
-    fn the_demo_is_off_unless_asked_for() {
-        assert!(!Demo::enabled(None));
-        assert!(!Demo::enabled(Some(OsStr::new("0"))));
-        assert!(!Demo::enabled(Some(OsStr::new(""))));
-        assert!(Demo::enabled(Some(OsStr::new("1"))));
-        assert!(Demo::enabled(Some(OsStr::new("true"))));
-    }
-
-    #[test]
-    fn the_demo_readings_have_short_hops_big_jumps_and_a_repeat() {
-        assert_eq!(DEMO_INTERVAL_MS, 3000);
-        assert_eq!(DEMO_READINGS.first(), Some(&75));
-        assert!(
-            DEMO_READINGS
-                .windows(2)
-                .any(|pair| (pair[1] - pair[0]).abs() <= 1),
-            "a one-row hop"
-        );
-        assert!(
-            DEMO_READINGS
-                .windows(2)
-                .any(|pair| (pair[1] - pair[0]).abs() > WHEEL_MAX_TRAVEL as i32),
-            "a compressed jump"
-        );
-        assert!(
-            DEMO_READINGS
-                .windows(2)
-                .any(|pair| pair[0] == pair[1]),
-            "88 -> 88 must not animate"
-        );
-        assert!(DEMO_READINGS.contains(&0) && DEMO_READINGS.contains(&100));
-    }
-
-    #[test]
-    fn the_demo_waits_its_interval_and_wraps() {
-        let mut demo = Demo::new();
-        assert_eq!(demo.tick(0.0), None, "the first reading waits 3 s");
-        assert_eq!(demo.tick(2.999), None);
-        assert_eq!(demo.tick(3.0), Some((75, 75)));
-        assert_eq!(demo.tick(5.999), None);
-        assert_eq!(demo.tick(6.0), Some((76, 76)));
-        assert!(
-            demo.wait(6.0)
-                .is_some_and(|wait| (wait - 3.0).abs() < 1e-9)
-        );
-    }
-
-    #[test]
-    fn the_demo_interval_can_be_shortened_for_the_queue() {
-        let mut demo = Demo::with_interval(Duration::from_millis(1500));
-        assert_eq!(demo.tick(0.0), None);
-        assert_eq!(demo.tick(1.499), None);
-        assert_eq!(demo.tick(1.5), Some((75, 75)));
-        assert_eq!(demo.tick(3.0), Some((76, 76)));
-        assert!(
-            demo.wait(3.0)
-                .is_some_and(|wait| (wait - 1.5).abs() < 1e-9)
-        );
     }
 }

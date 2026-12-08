@@ -301,15 +301,9 @@ to 90 and red from 91; the neighbours stay neutral and inherit the position's op
 semantic palette (`wheel_colors`) supplies every colour in both modes, as the toggle and the
 slider do, so the view never names a colour of its own.
 
-The digits take `WHEEL_FONT_RATIO` of the window height (0.44, tunable between 0.36 and 0.44);
-`snapshots/wheel-font-036-040-044.png` compares those three sizes side by side.
+The digits take `WHEEL_FONT_RATIO` of the window height (0.44, tunable between 0.36 and 0.44).
 
-Set `OMN_BAR_WHEEL_DEMO=1` to feed both wheels the sequence
-`75, 76, 87, 23, 24, 99, 7, 63, 88, 88, 100, 0` every `DEMO_INTERVAL_MS` (3000 ms).
-`OMN_BAR_WHEEL_DEMO_MS` shortens that wait (1500 ms stresses the queue and the hold). The demo is
-off unless the variable is `1`, `true` or `yes`.
-
-Without the demo the wheels read the machine itself, through one shared sampler. It reads
+The wheels read the machine itself, through one shared sampler. It reads
 `/proc/stat` every 3 s and `/proc/meminfo` every 10 s; the CPU share is
 `100 · (1 - Δidle / Δtotal)` with `idle + iowait` as idle, and the memory share is
 `(MemTotal - MemAvailable) / MemTotal`, falling back to
@@ -318,7 +312,8 @@ The first CPU read only takes the baseline, so the first percentage lands after 
 Five consecutive failed reads paint `--` on that wheel alone; a good read clears the run, and
 after one the next CPU read re-establishes the baseline. Hiding the bar stops the reads and
 forgets that baseline, so the paused interval never reaches the next share. Previews and
-`--scene` runs keep starting on `CPU_VALUE` and `RAM_VALUE`.
+`--scene` runs keep starting on `CPU_VALUE` and `RAM_VALUE`; the live bar starts on `--` and
+fills each wheel as its first reading arrives.
 
 The block hangs off the centre group's left edge, so it follows the date and clock if the date
 ever goes.
@@ -336,17 +331,7 @@ cargo run -- --window omn-bar --snap snapshots/bar-wheels-dark.png \
   --size 1280x33 --scale 2 --theme dark --at 1.0
 ```
 
-`wheel-dark-63-5` is the halfway point of the real `63 → 64` spin. The contact sheet samples the
-three belt spins, eight frames each, with the duration and curve the code computes printed above
-every row:
-
-```sh
-cargo run -- --window omn-bar-wheel --scene wheel-sheet \
-  --snap snapshots/wheel-belt-contact.png --size 520x190 --scale 4 --theme dark --at 1.0
-```
-
-`WheelMeter::spin` builds each frame from the same `belt` and `spin_duration_ms` the bar uses, so
-the sheet is a sample of the animation, not a copy of its curve.
+`wheel-dark-63-5` is the halfway point of the real `63 → 64` spin.
 
 ## Configuration
 
