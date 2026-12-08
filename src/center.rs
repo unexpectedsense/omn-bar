@@ -1,14 +1,15 @@
 //! The centre group: the date, and a pill with the local time and the focused app.
 //!
-//! The date is two texts that share one baseline row (`Tuesday` in the secondary ink, `01` a
-//! size up in the primary one), and the pill stacks a heavy time beside the app's name, split by
-//! the seam the title half's left border draws. The halves only meet at that seam, never with a
-//! gap, and each carries its own fill and ring so the two can read with different weight.
+//! The date stacks the month over the weekday (`DEC` above `TUE`, two small caps in the
+//! secondary ink) and sets `01` a size up in the primary ink beside them. The pill stacks a
+//! heavy time beside the app's name, split by the seam the title half's left border draws. The
+//! halves only meet at that seam, never with a gap, and each carries its own fill and ring so
+//! the two can read with different weight.
 //! Everything here is set in Inter (`FAMILY`), the bar's one text face, so the group reads as
 //! part of the same bar. Icons keep their glyph faces through the fallback chain.
 
 use rune::text::advance;
-use rune::{El, Family, Image, SurfaceFit, TextStyle, el, row, text};
+use rune::{El, Family, Image, SurfaceFit, TextStyle, col, el, row, text};
 
 use crate::apps;
 use crate::palette;
@@ -16,8 +17,11 @@ use crate::palette;
 /// The bar's one text face: Inter.
 const FAMILY: Family = Family::Named("Inter");
 
-/// `Tuesday`: the smallest text in the group.
-const WEEKDAY: TextStyle = TextStyle::new(9.2, 500.0).family(FAMILY);
+/// `TUE`/`DEC`: the smallest text in the group, on a compact line box so the stacked month and
+/// weekday sit close together.
+const WEEKDAY: TextStyle = TextStyle::new(9.2, 500.0)
+    .family(FAMILY)
+    .lh(10.0);
 /// `01`: a size up, digits of one width.
 const DAY: TextStyle = TextStyle::new(14.0, 600.0)
     .family(FAMILY)
@@ -42,7 +46,7 @@ const HALF_PX: f32 = 10.0;
 const APP_TOP_ROOM: f32 = 2.0;
 /// The room between a rule's icon and the name it introduces.
 const ICON_GAP: f32 = 5.0;
-/// The distance between the weekday and the day, and from the date to the pill.
+/// The distance between the date labels and the day, and from the date to the pill.
 const DAY_GAP: f32 = 10.0;
 const DATE_ROOM: f32 = 12.0;
 
@@ -65,12 +69,14 @@ pub enum AppState {
     Empty,
 }
 
-/// The group the centre region draws: `weekday` and `day` as the date, then the pill with `time`
-/// and the focused `app`. `state` picks the title half's face, and with it the fill, outline and
-/// ink the palette gives that state; an empty workspace shows [`HELLO`] instead of a name. The
+/// The group the centre region draws: `month` stacked over `weekday` in the date, `day` a size
+/// up beside them, then the pill with `time` and the focused `app`. `state` picks the title
+/// half's face, and with it the fill, outline and ink the palette gives that state; an empty
+/// workspace shows [`HELLO`] instead of a name. The
 /// label carries whether its rule asked for the italic face, and `icon` is that rule's SVG, if
 /// it loaded: the half paints it in its ink before the name.
 pub fn group(
+    month: &str,
     weekday: &str,
     day: &str,
     time: &str,
@@ -79,12 +85,34 @@ pub fn group(
     state: AppState,
     colors: &palette::Colors,
 ) -> El {
-    // The whole date takes the app's ink, so the two read as one line beside the pill.
+    // The weekday and day share the heading ink; the month takes the status row's secondary ink,
+    // one step quieter. The day sits a size up to the left of the labels, which stack in a
+    // column with their left edges flush.
     let date = row()
         .items_center()
         .gap(DAY_GAP)
-        .child(text(weekday.to_owned()).font(WEEKDAY).color(colors.heading))
-        .child(text(day.to_owned()).font(DAY).color(colors.heading));
+        .child(
+            text(day.to_owned())
+                .key("date-day")
+                .font(DAY)
+                .color(colors.heading),
+        )
+        .child(
+            col()
+                .items_start()
+                .child(
+                    text(month.to_owned())
+                        .key("date-month")
+                        .font(WEEKDAY)
+                        .color(colors.variant),
+                )
+                .child(
+                    text(weekday.to_owned())
+                        .key("date-weekday")
+                        .font(WEEKDAY)
+                        .color(colors.heading),
+                ),
+        );
     // Each half carries its own ring: a box's border draws over its own fill, while the pill's
     // border draws *under* its children, which is what hid it behind this fill. The sides that
     // meet at the seam are left open, so no line doubles up there.
@@ -167,8 +195,9 @@ pub fn group(
 /// midpoint, however wide the date or the app's name grow; the layout never centres the group
 /// itself. The widths come from the same text system that draws them, so they match the cells
 /// the view lays out.
-pub fn divider_left(weekday: &str, day: &str, time: &str) -> f32 {
-    let date = advance(weekday, WEEKDAY) + DAY_GAP + advance(day, DAY);
+pub fn divider_left(month: &str, weekday: &str, day: &str, time: &str) -> f32 {
+    let labels = advance(month, WEEKDAY).max(advance(weekday, WEEKDAY));
+    let date = labels + DAY_GAP + advance(day, DAY);
     let time_half = HALF_PX + advance(time, TIME) + HALF_PX;
     date + DATE_ROOM + time_half + APP_BORDER_W / 2.0
 }

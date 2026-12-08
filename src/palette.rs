@@ -30,8 +30,9 @@
 //! `background` is the bar's fill: a value without alpha takes the glass alpha for the current
 //! mode, so the blur still shows through, while an eight-digit one keeps its own. `base` is the
 //! primary ink (clock, icons, and items that name no other), `accent` the workspace lines and a
-//! hovered item, and `variant` the secondary ink (the right-hand date, and the hairlines drawn
-//! from it). `heading` is the centre date and, unless `app_ink` says otherwise, the title's ink.
+//! hovered item, and `variant` the secondary ink (the centre month, the status labels, and the
+//! hairlines drawn from it). `heading` is the centre weekday and day and, unless `app_ink` says
+//! otherwise, the title's ink.
 //!
 //! The centre pill's two halves have their own keys: `clock_fill` and `clock_border` for the time
 //! side, `app_fill`, `app_border` and `app_ink` for the title side. `clock_fill` also fills the
@@ -69,8 +70,8 @@ const FIRST_RUN: &str = r##"{
   // The active workspace's line, and the ink of a hovered item.
   "accent": "#4392f7",
 
-  // Secondary ink: the date on the right and the hairlines beside the workspace lines and the
-  // right-hand clock (this colour at 35% alpha).
+  // Secondary ink: the centre month, the bluetooth label, and the hairlines beside the workspace
+  // lines and the right-hand clock (this colour at 35% alpha).
   "variant": "#a2a5aa",
 
   // The centre date and, unless app_ink says otherwise, the window title's ink. Falls back to
@@ -157,7 +158,7 @@ pub struct Colors {
     pub base: Color,
     /// The workspace lines' blue.
     pub accent: Color,
-    /// Secondary ink: the date.
+    /// Secondary ink: the centre month and the status row's labels.
     pub variant: Color,
     /// The hairline between the groups, from `variant` when the file sets one.
     pub divider: Color,

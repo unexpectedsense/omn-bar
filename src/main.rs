@@ -499,10 +499,16 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
     } else {
         center::AppState::Normal
     };
-    let divider = center::divider_left(&s.clock.weekday, &s.clock.day, &s.clock.time);
+    let divider = center::divider_left(
+        &s.clock.month,
+        &s.clock.weekday,
+        &s.clock.day,
+        &s.clock.time,
+    );
     // The date and pill stay pinned over the centre row.
     let group_left = s.width / 2.0 - divider;
     let group = center::group(
+        &s.clock.month,
         &s.clock.weekday,
         &s.clock.day,
         &s.clock.time,
@@ -1608,8 +1614,10 @@ struct Clock {
     minute: i64,
     /// `11:41`, in the right region and in the centre pill.
     time: String,
-    /// `Tuesday`, in the centre group.
+    /// `TUE`, in the centre group: three uppercase letters, the usual short name.
     weekday: String,
+    /// `DEC`, above the weekday in the centre group, in the same three-letter style.
+    month: String,
     /// `01`, in the centre group.
     day: String,
 }
@@ -1628,20 +1636,16 @@ impl Clock {
         Clock {
             minute,
             time: format!("{:02}:{:02}", local.hour, local.minute),
-            weekday: WEEKDAYS_LONG[weekday_idx as usize].to_owned(),
+            weekday: WEEKDAYS[weekday_idx as usize].to_owned(),
+            month: MONTHS[local.month as usize - 1].to_owned(),
             day: format!("{:02}", local.day),
         }
     }
 }
 
-const WEEKDAYS_LONG: [&str; 7] = [
-    "Sunday",
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
+const WEEKDAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+const MONTHS: [&str; 12] = [
+    "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
 ];
 
 /// 0 = Sunday, from the date alone (1970-01-01 was a Thursday).
@@ -2392,7 +2396,8 @@ mod tests {
         // 2026-12-01T09:41:00Z read two hours east.
         let clock = Clock::from(29_935_301, LocalTime::at_offset(1_796_118_060_000, 7_200));
         assert_eq!(clock.time, "11:41");
-        assert_eq!(clock.weekday, "Tuesday");
+        assert_eq!(clock.weekday, "TUE");
+        assert_eq!(clock.month, "DEC");
         assert_eq!(clock.day, "01");
     }
 
@@ -2406,6 +2411,41 @@ mod tests {
             false,
             ["--scene".to_owned(), "battery-85".to_owned()]
         ));
+    }
+
+    #[test]
+    fn the_weekday_is_a_three_letter_uppercase_abbreviation() {
+        // 2026-11-29T00:00:00Z was a Sunday; walk one week from there.
+        let sunday = 1_795_910_400_000_i64;
+        let expected = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+        for (index, name) in expected.iter().enumerate() {
+            let ms = sunday + index as i64 * 86_400_000;
+            let clock = Clock::from(ms / 60_000, LocalTime::at_offset(ms, 0));
+            assert_eq!(&clock.weekday, name, "day {index}");
+        }
+    }
+
+    #[test]
+    fn the_month_is_a_three_letter_uppercase_abbreviation() {
+        // The first of each month in 2026, at 00:00 UTC.
+        let starts = [
+            (1_767_225_600_000_i64, "JAN"),
+            (1_769_904_000_000, "FEB"),
+            (1_772_323_200_000, "MAR"),
+            (1_775_001_600_000, "APR"),
+            (1_777_593_600_000, "MAY"),
+            (1_780_272_000_000, "JUN"),
+            (1_782_864_000_000, "JUL"),
+            (1_785_542_400_000, "AUG"),
+            (1_788_220_800_000, "SEP"),
+            (1_790_812_800_000, "OCT"),
+            (1_793_491_200_000, "NOV"),
+            (1_796_083_200_000, "DEC"),
+        ];
+        for (ms, month) in starts {
+            let clock = Clock::from(ms / 60_000, LocalTime::at_offset(ms, 0));
+            assert_eq!(clock.month, month, "{month}");
+        }
     }
 
     #[test]
@@ -2555,6 +2595,76 @@ mod tests {
         assert!(
             (controls[0] + controls[2] - (1280.0 - EDGE_X)).abs() < 1.0,
             "the control button ends at the bar's right inset"
+        );
+    }
+
+    #[test]
+    fn the_day_sits_left_of_the_stacked_month_and_weekday() {
+        let mut rt = rune::Runtime::new(
+            init(),
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        // 2026-12-01T09:41:00Z, so the group reads DEC / TUE / 01.
+        let clock = Clock::from(
+            1_796_118_060_000 / 60_000,
+            LocalTime::at_offset(1_796_118_060_000, 0),
+        );
+        rt.state.clock = clock;
+        rt.frame(0.0);
+        let day = rt.presented("date-day").expect("the day renders").0;
+        let month = rt.presented("date-month").expect("the month renders").0;
+        let weekday = rt.presented("date-weekday").expect("the weekday renders").0;
+        assert!(
+            day[0] + day[2] < month[0],
+            "the day sits left of the stacked labels"
+        );
+        assert!(
+            month[1] + month[3] <= weekday[1],
+            "the month sits above the weekday"
+        );
+        assert!(
+            (month[0] - weekday[0]).abs() < 0.5,
+            "the month and weekday share a left edge"
+        );
+    }
+
+    #[test]
+    fn the_month_is_quieter_and_tighter_than_the_weekday() {
+        let mut rt = rune::Runtime::new(
+            init(),
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.state.clock = Clock::from(
+            1_796_118_060_000 / 60_000,
+            LocalTime::at_offset(1_796_118_060_000, 0),
+        );
+        rt.frame(0.0);
+        let month = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("date-month"))
+            .expect("the month renders");
+        let weekday = rt
+            .elements()
+            .into_iter()
+            .find(|element| element.key.as_deref() == Some("date-weekday"))
+            .expect("the weekday renders");
+        let month_ink = month.text_color.expect("the month has ink");
+        let weekday_ink = weekday.text_color.expect("the weekday has ink");
+        assert!(
+            month_ink.luminance() < weekday_ink.luminance(),
+            "the month ink is dimmer than the weekday's"
+        );
+        let month_h = month.text_size.expect("the month has a text box")[1];
+        let weekday_h = weekday.text_size.expect("the weekday has a text box")[1];
+        assert_eq!(month_h, weekday_h, "both labels share one line height");
+        assert!(
+            month_h < 11.0,
+            "the two lines sit closer than the default leading"
         );
     }
 
