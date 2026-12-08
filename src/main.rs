@@ -114,6 +114,7 @@ mod slider;
 mod sound;
 mod toggle;
 mod volume;
+mod wheel;
 
 /// Bar height in points, a touch taller than waybar's own bar; the glass is exactly this tall,
 /// flush with the display edge.
@@ -493,6 +494,9 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         center::AppState::Normal
     };
     let divider = center::divider_left(&s.clock.weekday, &s.clock.day, &s.clock.time);
+    // The wheels hang off the centre group's left edge, not off a fixed x or the clock: if the
+    // date goes, the group moves right and the wheels follow it without touching anything else.
+    let group_left = s.width / 2.0 - divider;
     let group = center::group(
         &s.clock.weekday,
         &s.clock.day,
@@ -502,7 +506,13 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
         state,
         &colors,
     )
-    .absolute(s.width / 2.0 - divider, (SURFACE - center::PILL_H) / 2.0);
+    .absolute(group_left, (SURFACE - center::PILL_H) / 2.0);
+    let wheels = wheel::block(
+        wheel::WheelMeter::fixed(wheel::CPU_LABEL, wheel::CPU_VALUE),
+        wheel::WheelMeter::fixed(wheel::RAM_LABEL, wheel::RAM_VALUE),
+        &wheel::wheel_colors(dark),
+    )
+    .absolute(wheel::block_x(group_left), 0.0);
     let mut center = row()
         .grow(1.0)
         .h_full()
@@ -616,6 +626,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                         .child(right),
                 )
                 .child(group)
+                .child(wheels)
                 .child(el().key("edge").w_full().h(1.0).fill(hairline)),
         )
 }
@@ -1257,6 +1268,21 @@ fn main() {
                             (112.0, 48.0),
                             volume_preview_init,
                             device_icons_preview,
+                        )
+                    },
+                )
+                .into(),
+            );
+            windows.push(
+                WindowSpec::new(
+                    "omn-bar-wheel",
+                    AppSpec {
+                        scenes: WHEEL_SCENES,
+                        ..AppSpec::new(
+                            "omn-bar-wheel",
+                            (56.0, 45.0),
+                            wheel_preview_init,
+                            wheel_preview,
                         )
                     },
                 )
@@ -2173,6 +2199,97 @@ const SLIDER_SCENES: &[(&str, fn(&mut SliderPreview))] = &[
     ("slider-100", scene_slider_100),
 ];
 
+/// The wheel's headless preview: one meter over the bar's ground, enlarged by `--scale`.
+#[derive(Clone, Copy, Default)]
+struct WheelPreview {
+    pos: f32,
+    value: i32,
+    dark: bool,
+}
+
+fn wheel_preview_init() -> WheelPreview {
+    WheelPreview {
+        pos: 63.0,
+        value: 63,
+        dark: true,
+    }
+}
+
+fn wheel_preview(state: &WheelPreview, _cx: &mut Cx<WheelPreview>) -> El {
+    let colors = wheel::wheel_colors(state.dark);
+    let backdrop = if state.dark { "#0b1620" } else { "#f2f2f4" };
+    col()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .fill(rune::color::hex(backdrop).expect("a six-digit colour literal"))
+        .child(
+            wheel::view(
+                &wheel::WheelMeter {
+                    label: wheel::CPU_LABEL,
+                    value: state.value,
+                    pos: state.pos,
+                },
+                &colors,
+            )
+            .key("wheel"),
+        )
+}
+
+fn scene_wheel_dark_0(state: &mut WheelPreview) {
+    state.pos = 0.0;
+    state.value = 0;
+    state.dark = true;
+}
+
+fn scene_wheel_dark_7(state: &mut WheelPreview) {
+    state.pos = 7.0;
+    state.value = 7;
+    state.dark = true;
+}
+
+fn scene_wheel_dark_63(state: &mut WheelPreview) {
+    state.pos = 63.0;
+    state.value = 63;
+    state.dark = true;
+}
+
+fn scene_wheel_dark_63_5(state: &mut WheelPreview) {
+    state.pos = 63.5;
+    state.value = 64;
+    state.dark = true;
+}
+
+fn scene_wheel_dark_64(state: &mut WheelPreview) {
+    state.pos = 64.0;
+    state.value = 64;
+    state.dark = true;
+}
+
+fn scene_wheel_dark_100(state: &mut WheelPreview) {
+    state.pos = 100.0;
+    state.value = 100;
+    state.dark = true;
+}
+
+fn scene_wheel_light_63(state: &mut WheelPreview) {
+    state.pos = 63.0;
+    state.value = 63;
+    state.dark = false;
+}
+
+/// The wheel's headless scenes; `--window omn-bar-wheel --scene wheel-*`.
+const WHEEL_SCENES: &[(&str, fn(&mut WheelPreview))] = &[
+    ("wheel-dark-0", scene_wheel_dark_0),
+    ("wheel-dark-7", scene_wheel_dark_7),
+    ("wheel-dark-63", scene_wheel_dark_63),
+    ("wheel-dark-63-5", scene_wheel_dark_63_5),
+    ("wheel-dark-64", scene_wheel_dark_64),
+    ("wheel-dark-100", scene_wheel_dark_100),
+    ("wheel-light-63", scene_wheel_light_63),
+];
+
 /// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.
 const PANEL_SCENES: &[(&str, fn(&mut network::panel::State))] = &[
     ("panel-list", scene_panel_list),
@@ -2321,6 +2438,71 @@ mod tests {
                 accessibility_names(child, names);
             }
         }
+    }
+
+    #[test]
+    fn the_wheels_are_inset_with_equal_margins_and_sit_left_of_the_centre_group() {
+        let mut rt = rune::Runtime::new(
+            init(),
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let cpu = rt
+            .presented("wheel-cpu")
+            .expect("the CPU wheel renders")
+            .0;
+        let ram = rt
+            .presented("wheel-ram")
+            .expect("the RAM wheel renders")
+            .0;
+        let cpu_label = rt
+            .presented("label-cpu")
+            .expect("the CPU label renders")
+            .0;
+        let ram_label = rt
+            .presented("label-ram")
+            .expect("the RAM label renders")
+            .0;
+        assert_eq!(
+            cpu[1],
+            wheel::WHEEL_V_MARGIN,
+            "the CPU wheel leaves the top margin"
+        );
+        assert_eq!(
+            cpu[1] + cpu[3],
+            SURFACE - wheel::WHEEL_V_MARGIN,
+            "the CPU wheel leaves the same margin below"
+        );
+        assert_eq!(cpu[3], wheel::WHEEL_H, "the CPU window is BAR_H less both margins");
+        assert_eq!(
+            ram[1],
+            wheel::WHEEL_V_MARGIN,
+            "the RAM wheel leaves the top margin"
+        );
+        assert_eq!(
+            ram[1] + ram[3],
+            SURFACE - wheel::WHEEL_V_MARGIN,
+            "the RAM wheel leaves the same margin below"
+        );
+        assert_eq!(ram[3], wheel::WHEEL_H, "the RAM window is BAR_H less both margins");
+        assert!(
+            (ram[0] - (cpu[0] + cpu[2]) - wheel::WHEEL_WHEEL_GAP).abs() < 1e-3,
+            "the two wheels meet at the centre with the hairline gap"
+        );
+        assert!(
+            (cpu[0] - (cpu_label[0] + cpu_label[2]) - wheel::WHEEL_LABEL_GAP).abs() < 1e-2,
+            "the CPU label sits left of its wheel at the label gap"
+        );
+        assert!(
+            (ram_label[0] - (ram[0] + ram[2]) - wheel::WHEEL_LABEL_GAP).abs() < 1e-2,
+            "the RAM label sits right of its wheel at the label gap"
+        );
+        assert!(
+            ram[0] + ram[2] < 640.0,
+            "both wheels stay left of the centred clock"
+        );
     }
 
     #[test]

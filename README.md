@@ -5,9 +5,9 @@ A frosted top bar for the [niri](https://github.com/YaLTeR/niri) compositor, bui
 
 One `wlr-layer-shell` surface per display, anchored to the top edge and full width, reserving its
 height so maximized windows and tiled columns start below it instead of underneath. It draws the
-workspaces, the focused window's title and a clock, the Wi-Fi fan and the battery, plus whatever
-items `items.jsonc` adds, with a translucent tint over compositor blur where the compositor offers
-it.
+workspaces, the focused window's title, a clock, two inset CPU and RAM wheels, the Wi-Fi fan
+and the battery, plus whatever items `items.jsonc` adds, with a translucent tint over compositor
+blur where the compositor offers it.
 
 ## Requirements
 
@@ -263,6 +263,42 @@ for t in dark light; do
 done
 cargo run -- --window omn-bar-device-icons --scene device-icons \
   --snap snapshots/device-icons-dark.png --size 112x48 --scale 4 --theme dark --at 1.0
+```
+
+## CPU and RAM
+
+Two wheels sit in the centre zone, immediately left of the date and clock. Each is a 44 pt window
+inset 1.5 pt from the bar's top and bottom, rounded and clipped at the corners, with a vertical
+vignette and a faint gold rule down each side that fades to nothing at its ends. The current value
+is centred in the largest type; the numbers above and below ride a cylinder —
+`y = R · sin(d · 38°)`, shrinking by `cos(d · 38°)` and fading by `0.5` per step. Only rows within
+two steps of the position are drawn, so `0` and `100` never show a neighbour outside their range.
+
+The `CPU` label sits 6 pt to the left of its window and the `RAM` label 6 pt to its right, so both
+labels stay outside and the two windows meet at the centre with a 2 pt gap. The labels are 20%
+smaller than the original nine-point size. The central value is neutral through 70, amber from 71
+to 90 and red from 91; the neighbours stay neutral and inherit the position's opacity. One
+semantic palette (`wheel_colors`) supplies every colour in both modes, as the toggle and the
+slider do, so the view never names a colour of its own.
+
+The digits take `WHEEL_FONT_RATIO` of the window height (0.44, tunable between 0.36 and 0.44);
+`snapshots/wheel-font-036-040-044.png` compares those three sizes side by side.
+
+This phase draws fixed data: `CPU_VALUE` and `RAM_VALUE` at the top of `src/wheel.rs`, each
+pointing at an entry of `DEMO_VALUES` so a different level can be previewed by hand. The block
+hangs off the centre group's left edge, so it follows the date and clock if the date ever goes.
+
+Its snapshots regenerate with:
+
+```sh
+for s in dark-0 dark-7 dark-63 dark-63-5 dark-64 dark-100; do
+  cargo run -- --window omn-bar-wheel --scene "wheel-$s" \
+    --snap "snapshots/wheel-$s.png" --size 56x45 --scale 4 --theme dark --at 1.0
+done
+cargo run -- --window omn-bar-wheel --scene wheel-light-63 \
+  --snap snapshots/wheel-light-63.png --size 56x45 --scale 4 --theme light --at 1.0
+cargo run -- --window omn-bar --snap snapshots/bar-wheels-dark.png \
+  --size 1280x33 --scale 2 --theme dark --at 1.0
 ```
 
 ## Configuration
