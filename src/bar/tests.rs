@@ -324,6 +324,9 @@ fn the_bar_starts_blank_until_the_sampler_publishes() {
 
 #[test]
 fn a_resting_bar_does_not_redraw_for_the_wheels() {
+    // 2026-12-01T00:00:30Z: half a minute away from any boundary, so the wall clock cannot tick
+    // mid-test and add a redraw the wheels did not ask for.
+    let _clock = crate::clock::freeze(1_796_083_230_000);
     let mut rt = rune::Runtime::new(
         init(),
         view,
@@ -339,6 +342,29 @@ fn a_resting_bar_does_not_redraw_for_the_wheels() {
         rt.frame(step as f64 / 60.0);
     }
     assert_eq!(rt.stats.commits, commits, "no wheel animates at rest");
+}
+
+#[test]
+fn a_minute_tick_redraws_the_clock_once() {
+    let mut clock = crate::clock::freeze(1_796_083_230_000);
+    let mut rt = rune::Runtime::new(
+        init(),
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.poll = Some(poll);
+    for step in 0..10 {
+        rt.frame(step as f64 / 60.0);
+    }
+    let commits = rt.stats.commits;
+
+    clock.set(1_796_083_290_000);
+    rt.frame(0.2);
+    assert_eq!(rt.stats.commits, commits + 1, "the new minute repaints once");
+
+    rt.frame(0.3);
+    assert_eq!(rt.stats.commits, commits + 1, "and not again");
 }
 
 #[test]

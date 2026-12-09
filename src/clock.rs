@@ -1,16 +1,53 @@
 //! The wall clock the bar draws, in the OS time zone.
 
+#[cfg(test)]
+use std::cell::Cell;
 use std::time::UNIX_EPOCH;
 
 use rune::time::LocalTime;
 
 use crate::i18n;
 
+#[cfg(test)]
+std::thread_local! {
+    /// A pinned [`epoch_ms`] for this test thread; the harness reuses threads, so a test always
+    /// takes a [`freeze`] guard and the drop restores whatever was there before.
+    static FROZEN: Cell<Option<i64>> = const { Cell::new(None) };
+}
+
 pub(crate) fn epoch_ms() -> i64 {
+    #[cfg(test)]
+    if let Some(ms) = FROZEN.with(|frozen| frozen.get()) {
+        return ms;
+    }
     rune::time::system_now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or_default()
+}
+
+/// Pins [`epoch_ms`] for this test thread until the guard drops, so a test never races a real
+/// minute change. [`Freeze::set`] moves the pin; the guard restores the previous value on drop.
+#[cfg(test)]
+pub(crate) fn freeze(ms: i64) -> Freeze {
+    Freeze(FROZEN.with(|frozen| frozen.replace(Some(ms))))
+}
+
+#[cfg(test)]
+pub(crate) struct Freeze(Option<i64>);
+
+#[cfg(test)]
+impl Freeze {
+    pub(crate) fn set(&mut self, ms: i64) {
+        FROZEN.with(|frozen| frozen.set(Some(ms)));
+    }
+}
+
+#[cfg(test)]
+impl Drop for Freeze {
+    fn drop(&mut self) {
+        FROZEN.with(|frozen| frozen.set(self.0));
+    }
 }
 
 /// The wall clock as the OS time zone reads it, kept as the strings the bar draws.
