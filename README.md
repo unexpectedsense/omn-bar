@@ -177,17 +177,21 @@ Mod+Shift+ArrowUp { spawn "omn-bar" "toggle"; }
 
 ## Control centre
 
-The switch icon right of the battery opens a small card. For now it holds a `Look & feel` toggle
-that flips locally and drives no setting; it keeps its state while the bar runs. Escape, a
-primary press outside the card, or the icon again closes it. Pressing the Wi-Fi icon while the
-card is open switches to the Wi-Fi panel in the same click, and the reverse works too. Its
-snapshots regenerate with:
+The switch icon right of the battery opens a small card. It holds a `Look & feel` switch for
+thick popup borders and a `Language` selector. The selector shows `Automatic` (follow the system
+locale) or one catalog's `<name> (<abbr>)`, and pressing it drops a row per language in `lang/`;
+opening the card rescans that folder. A choice is saved in `settings.jsonc` and applies to the
+bar and both panels at once. Escape, a primary press outside the card, or the icon again closes
+it. Pressing the Wi-Fi icon while the card is open switches to the Wi-Fi panel in the same click,
+and the reverse works too. Its snapshots regenerate with:
 
 ```sh
 for s in off on; do
   cargo run -- --window omn-bar-controls --scene "controls-$s" \
-    --snap "snapshots/controls-dark-$s.png" --size 220x116 --scale 2 --theme dark --at 1.0
+    --snap "snapshots/controls-dark-$s.png" --size 220x180 --scale 2 --theme dark --at 1.0
 done
+cargo run -- --window omn-bar-controls --scene controls-language \
+  --snap "snapshots/controls-dark-language.png" --size 220x270 --scale 2 --theme dark --at 1.0
 ```
 
 ## Sound
@@ -219,7 +223,7 @@ simply hides it; with a readable level but no listed source the list says
 `No input devices` and the slider is hidden.
 
 `Output` also lists inactive one-sink outputs of the sound cards, derived from
-`pactl -f json list cards`, as `<description> (activar)`. Choosing one calls
+`pactl -f json list cards`, as `<description> (activate)`. Choosing one calls
 `pactl set-card-profile`, waits up to five seconds for the new sink, and makes it the default; the
 inferred sink name is only a preference, and a sole new sink under another name is accepted. Zero
 or several new sinks leave the default alone and show `Couldn't identify the new output`.
@@ -238,7 +242,7 @@ once. Volume is read with `wpctl get-volume` and set with `wpctl set-volume -l 1
 amplified values such as 120% are shown as they are while the slider still stops at 100.
 
 The icon's waves follow the panel's ranges: none when muted or at zero, one up to 33, two up to
-66, three above; a missing `wpctl` leaves the three waves and `Audio no disponible` in the card.
+66, three above; a missing `wpctl` leaves the three waves and `Audio unavailable` in the card.
 Wheel away from you over the icon raises the volume by 5 and toward you lowers it (`5%+` / `5%-`),
 unmuting when raising from a muted sink; a middle click toggles mute; a left click opens or closes
 the card. A failed command shows
@@ -425,6 +429,68 @@ would be a dead control. `$HOME` expands in each argument when the command runs.
 
 The file is read at start-up; a malformed file warns and keeps the default. The default is written
 on the first run.
+
+### Settings
+
+`~/.config/omynix/apps/omn-bar/settings.jsonc`, or `$OMN_BAR_SETTINGS`. It holds the popup border
+weight and the language:
+
+```jsonc
+{
+  // Popup cards: a 2 pt border when true, the 1 pt one when false.
+  "thick_borders": true,
+  // "auto" follows the system locale; any code in lang/ selects that catalog.
+  "language": "auto"
+}
+```
+
+A missing key keeps its default, an unknown key is ignored, and a value of the wrong type warns
+and keeps the default. The switch and the selector rewrite the whole file together, so one choice
+never loses the other. Deleting the file brings back both defaults.
+
+### Languages
+
+The bar's texts live in JSONC catalogs under `~/.config/omynix/apps/omn-bar/lang/`, or the folder
+`$OMN_BAR_LANG` names. On the first run the bar writes `en.jsonc` and `es.jsonc` there from the
+copies compiled into the binary; it never overwrites a file that already exists. If the folder
+cannot be written, the built-in pair still runs and the failure is printed once on stderr.
+
+Every `*.jsonc` file in the folder is read, up to 256 KiB each. A file that is too large, is not
+valid JSONC, or has no `meta.code` is ignored with a warning; a valid file with the same code as
+an earlier one (alphabetically) is ignored with a warning too. The folder wins over the built-in
+catalogs, so a local `en.jsonc` may be edited or replaced. `format_version` is `1` for this build.
+
+```jsonc
+{
+  "meta": { "code": "pt", "name": "Português", "name_en": "Portuguese", "abbr": "PT",
+             "format_version": 1 },
+  "date": {
+    "days": ["segunda-feira", "…"], "days_short": ["seg", "…"],
+    "months": ["janeiro", "…"], "months_short": ["jan", "…"]
+  },
+  "strings": {
+    "sound.title": "Som",
+    "wifi.connect_to": "Conectar a {ssid}"
+  }
+}
+```
+
+`date` lists seven day names Monday first and twelve month names January first; the bar draws the
+short forms in upper case. `strings` maps stable English ids such as `sound.title` to the text.
+`{name}` marks a named placeholder (`{ssid}`, `{percent}`, `{capacity}`); a placeholder the catalog
+does not know is left as written. There is no plural handling: a catalog writes each message as
+one string. Missing keys fall back to the built-in English and then to the key id itself; a
+missing key is printed once.
+
+`auto` reads `LC_ALL`, `LC_MESSAGES`, `LANGUAGE`, then `LANG`, takes the first non-empty value and
+matches its language prefix (`es_AR.UTF-8` and `es` both select `es`). If nothing matches, or the
+saved code no longer has a catalog, the bar uses `en`. Changing the language in the control card,
+or editing `settings.jsonc` while the bar runs, repaints every surface with the new text at once.
+
+Drawing keeps each panel at its size: a long language name or message is cut with an ellipsis
+rather than growing the card. The rune text stack draws left-to-right scripts only, so a
+right-to-left catalog is not mirrored, and a catalog's alphabet must be covered by the installed
+fonts or the missing glyphs show as boxes.
 
 ### App names
 

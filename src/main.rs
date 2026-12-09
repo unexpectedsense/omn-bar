@@ -94,6 +94,8 @@ use rune::{
     WaylandLayer, WheelEvent, WindowBackdrop, WindowSpec, col, el, oklcha, row, text,
 };
 
+use crate::i18n::Msg;
+
 mod apps;
 mod audio;
 mod battery;
@@ -102,6 +104,7 @@ mod center;
 mod control;
 mod control_center;
 mod device_icon;
+mod i18n;
 mod items;
 mod items_json;
 mod jsonc;
@@ -147,7 +150,6 @@ const CONTROL_H: f32 = 6.03;
 const CONTROL_STACK_GAP: f32 = 1.34;
 /// Temporary text button at the start of the status row: it stands in for waybar's Bluetooth
 /// module until the bar's own Bluetooth arrives, then this button goes with it.
-const BLUETOOTH_LABEL: &str = "bluetooth";
 /// The button's small type: a step under the date label's 12 pt.
 const BLUETOOTH_FONT: TextStyle = TextStyle::new(10.0, 500.0);
 const BLUETOOTH_COMMAND: [&str; 5] = ["alacritty", "--class", "bluetui-float", "-e", "bluetuith"];
@@ -342,6 +344,9 @@ impl Bar {
         panel.update(move |state, _| {
             // The trigger is the bar-height strip at the button, so the card hangs a fixed gap
             // below the bar instead of below the shorter 24 pt button.
+            if !state.open {
+                state.refresh_languages();
+            }
             state.trigger = under_bar(rect);
             state.pass_through = vec![other, sound];
             state.toggle(width);
@@ -561,7 +566,7 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
             .cursor(Cursor::Pointer)
             .hover(t.hover)
             .role("button")
-            .label("Sound")
+            .label(i18n::t(Msg::BarSound))
             .on_layout(|s: &mut Bar, rect| s.sound_rect = rect)
             .on_press(|s: &mut Bar| s.toggle_sound())
             .on_middle_press(|s: &mut Bar, _| {
@@ -574,7 +579,12 @@ fn view(s: &Bar, cx: &mut Cx<Bar>) -> El {
                 }
                 true
             }),
-    ).child(bluetooth::view(&colors).role("image").label("Bluetooth").key("bluetooth-icon"))
+    ).child(
+        bluetooth::view(&colors)
+            .role("image")
+            .label(i18n::t(Msg::BarBluetoothAccessible))
+            .key("bluetooth-icon"),
+    )
     .child(
         network::view(&s.network.snapshot, &colors, cx.is_reduced_motion(), &t)
             .on_layout(|s: &mut Bar, rect| s.network_rect = rect)
@@ -656,8 +666,8 @@ fn control_button(colors: &palette::Colors, t: &tok::Theme, dark: bool) -> El {
         .hit()
         .cursor(Cursor::Pointer)
         .role("button")
-        .label("Control Center")
-        .help("Control Center")
+        .label(i18n::t(Msg::BarControlCenter))
+        .help(i18n::t(Msg::BarControlCenter))
         .child(
             col()
                 .gap(CONTROL_STACK_GAP)
@@ -669,6 +679,7 @@ fn control_button(colors: &palette::Colors, t: &tok::Theme, dark: bool) -> El {
 /// The temporary Bluetooth text button: small muted text, no icon. A click launches bluetuith
 /// in its floating Alacritty window, as waybar's module did.
 fn bluetooth_button(colors: &palette::Colors, t: &tok::Theme) -> El {
+    let label = i18n::t(Msg::BarBluetooth);
     row()
         .h(24.0)
         .px(5.0)
@@ -678,8 +689,8 @@ fn bluetooth_button(colors: &palette::Colors, t: &tok::Theme) -> El {
         .hit()
         .cursor(Cursor::Pointer)
         .role("button")
-        .label(BLUETOOTH_LABEL)
-        .help(BLUETOOTH_LABEL)
+        .label(label.clone())
+        .help(label.clone())
         .on_press(|_: &mut Bar| {
             launch(
                 BLUETOOTH_COMMAND
@@ -688,7 +699,7 @@ fn bluetooth_button(colors: &palette::Colors, t: &tok::Theme) -> El {
                     .collect(),
             )
         })
-        .child(text(BLUETOOTH_LABEL).font(BLUETOOTH_FONT).color(colors.variant))
+        .child(text(label).font(BLUETOOTH_FONT).color(colors.variant))
 }
 
 /// An icon that runs a program: waybar's `custom/*` blocks. `help` is the tooltip naming its
@@ -800,8 +811,13 @@ fn pill(w: &niri::Workspace, dark: bool, accent: Color) -> El {
     // the line carries no text: the name stays in the announcement and in the click, since a
     // name resolves on any output while an index only does on the focused one.
     let announcement = match &w.name {
-        Some(name) => format!("Workspace {} ({name})", w.idx),
-        None => format!("Workspace {}", w.idx),
+        Some(name) => i18n::t(Msg::BarWorkspaceNamed {
+            index: w.idx as u32,
+            name: name.clone(),
+        }),
+        None => i18n::t(Msg::BarWorkspace {
+            index: w.idx as u32,
+        }),
     };
     // Every state is the same accent blue; only how much of it shows changes, so the group reads
     // as one set. Urgent keeps its own red to stand out.
@@ -873,6 +889,18 @@ fn main() {
     let (specs, items_warnings) = items_json::load();
     let (names, names_warnings) = apps::load();
     let (borders, settings_warnings) = settings::load();
+    let language = borders.language();
+    let registry = i18n::Registry::load();
+    for warning in registry.warnings() {
+        eprintln!("omn-bar: language: {warning}");
+    }
+    let saved = language.setting();
+    let mut resolved = i18n::resolve(&registry, &saved);
+    if saved != settings::DEFAULT_LANGUAGE && registry.lang(&saved).is_none() {
+        language.set(settings::DEFAULT_LANGUAGE);
+        resolved = i18n::resolve(&registry, settings::DEFAULT_LANGUAGE);
+    }
+    i18n::install(registry, resolved);
     for warning in warnings
         .into_iter()
         .chain(items_warnings)
@@ -971,8 +999,11 @@ fn main() {
             // The control card never asks for more than what is left below the bar either.
             let control_max = control_center::MAX_H
                 .min((height - SURFACE - control_center::PANEL_GAP).max(control_center::MIN_H));
-            let mut control_state =
-                control_center::State::for_display(palette, borders.clone());
+            let mut control_state = control_center::State::for_display(
+                palette,
+                borders.clone(),
+                language.clone(),
+            );
             control_state.max_height = control_max;
             let control_handle = app.overlay(
                 OverlaySpec {
@@ -1120,6 +1151,26 @@ fn main() {
             handle.show();
             bars.push(handle);
         }
+        // A language change reaches every surface through this hook: the bar relabels its clock
+        // and repaints, and the two panels plus the control card redraw with the new text.
+        let bars_for_language = bars.clone();
+        let panels_for_language = panels.clone();
+        let controls_for_language = controls.clone();
+        let sounds_for_language = sounds.clone();
+        i18n::on_change(Arc::new(move || {
+            for bar in &bars_for_language {
+                bar.update(|state, _| state.clock.relabel());
+            }
+            for panel in &panels_for_language {
+                panel.update(|_, _| {});
+            }
+            for control in &controls_for_language {
+                control.update(|_, _| {});
+            }
+            for sound in &sounds_for_language {
+                sound.update(|_, _| {});
+            }
+        }));
         // One provider for the whole process: the battery changes every five seconds and the
         // network follows the bus, both off the frame loop. A headless snapshot, or a `--scene`
         // even outside one, keeps the state the scene set.
@@ -1189,7 +1240,7 @@ fn main() {
                 eprintln!("omn-bar: no control socket at {}: {err}", path.display());
             }
         }
-        watch_config(bars.clone(), panels, controls, sounds);
+        watch_config(bars.clone(), panels, controls, sounds, language);
         let feeds = bars;
         niri::watch(move |model| {
             for bar in &feeds {
@@ -1223,7 +1274,7 @@ fn main() {
                         scenes: CONTROL_SCENES,
                         ..AppSpec::new(
                             "omn-bar-controls",
-                            (220.0, 116.0),
+                            (220.0, 180.0),
                             controls_preview_init,
                             control_center::view,
                         )
@@ -1374,17 +1425,20 @@ fn watch_config(
     panels: Vec<OverlayHandle<network::panel::State>>,
     controls: Vec<OverlayHandle<control_center::State>>,
     sounds: Vec<OverlayHandle<sound::State>>,
+    language: settings::Language,
 ) {
     let colours = palette::path();
     let battery_path = battery::config::path();
     let network_path = network::config::path();
     let items_path = items_json::path();
     let names_path = apps::path();
+    let settings_path = settings::path();
     if colours.is_none()
         && battery_path.is_none()
         && network_path.is_none()
         && items_path.is_none()
         && names_path.is_none()
+        && settings_path.is_none()
     {
         return;
     }
@@ -1394,6 +1448,7 @@ fn watch_config(
         let mut last_network = network::config::stamp(network_path.as_deref());
         let mut last_items = palette::stamp(items_path.as_deref());
         let mut last_names = palette::stamp(names_path.as_deref());
+        let mut last_settings = palette::stamp(settings_path.as_deref());
         loop {
             std::thread::sleep(Duration::from_secs(2));
             let stamp = palette::stamp(colours.as_deref());
@@ -1420,6 +1475,20 @@ fn watch_config(
             if stamp != last_names {
                 last_names = stamp;
                 reload_names(&bars);
+            }
+            let stamp = palette::stamp(settings_path.as_deref());
+            if stamp != last_settings {
+                last_settings = stamp;
+                if let Some(saved) = settings::read_language() {
+                    language.remember(&saved);
+                    let (_, warnings) = i18n::refresh(&saved);
+                    for warning in warnings {
+                        eprintln!("omn-bar: language: {warning}");
+                    }
+                    for control in &controls {
+                        control.update(|_, _| {});
+                    }
+                }
             }
         }
     });
@@ -1636,17 +1705,19 @@ impl Clock {
         Clock {
             minute,
             time: format!("{:02}:{:02}", local.hour, local.minute),
-            weekday: WEEKDAYS[weekday_idx as usize].to_owned(),
-            month: MONTHS[local.month as usize - 1].to_owned(),
+            weekday: i18n::short_weekday(weekday_idx),
+            month: i18n::short_month(local.month as usize - 1),
             day: format!("{:02}", local.day),
         }
     }
-}
 
-const WEEKDAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
-const MONTHS: [&str; 12] = [
-    "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
-];
+    /// Re-reads the date names in the active language, keeping the same minute.
+    fn relabel(&mut self) {
+        let local = LocalTime::at(self.minute * 60_000);
+        self.weekday = i18n::short_weekday(weekday(&local));
+        self.month = i18n::short_month(local.month as usize - 1);
+    }
+}
 
 /// 0 = Sunday, from the date alone (1970-01-01 was a Thursday).
 fn weekday(local: &LocalTime) -> i64 {
@@ -2036,9 +2107,11 @@ const DEVICE_ICON_SCENES: &[(&str, fn(&mut palette::Palette))] = &[("device-icon
 
 /// The control card's headless preview; `--window omn-bar-controls` renders it.
 fn controls_preview_init() -> control_center::State {
+    let borders = settings::Borders::detached(true);
     control_center::State::for_display(
         palette::Palette::default(),
-        settings::Borders::detached(true),
+        borders.clone(),
+        borders.language(),
     )
 }
 
@@ -2050,10 +2123,15 @@ fn scene_controls_on(state: &mut control_center::State) {
     state.borders = settings::Borders::detached(true);
 }
 
+fn scene_controls_language(state: &mut control_center::State) {
+    state.language_open = true;
+}
+
 /// The control card's headless scenes; `--window omn-bar-controls --scene controls-*`.
 const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
     ("controls-off", scene_controls_off),
     ("controls-on", scene_controls_on),
+    ("controls-language", scene_controls_language),
 ];
 
 /// The sound card's headless preview; `--window omn-bar-sound` renders it over the bar's ground.
@@ -2128,7 +2206,7 @@ fn scene_sound_input_muted(state: &mut sound::State) {
     });
 }
 
-/// The two microphones the `Entrada` preview lists; the odd USB one checks the row is not
+/// The two microphones the `Input` preview lists; the odd USB one checks the row is not
 /// hard-coded to the real machine's built-in card.
 fn sound_preview_sources() -> Vec<audio::Source> {
     [
@@ -2685,7 +2763,7 @@ mod tests {
             .collect();
         let bluetooth = texts
             .iter()
-            .position(|text| text == BLUETOOTH_LABEL)
+            .position(|text| text == &i18n::t(Msg::BarBluetooth))
             .expect("the bluetooth button renders");
         assert_eq!(
             texts.get(bluetooth + 1).map(String::as_str),
@@ -2851,7 +2929,11 @@ mod tests {
 
     #[test]
     fn the_temporary_bluetooth_button_launches_bluetuith_in_a_float() {
-        assert_eq!(BLUETOOTH_LABEL, "bluetooth");
+        assert_eq!(
+            i18n::t(Msg::BarBluetooth),
+            "bluetooth",
+            "the English catalog keeps today's label"
+        );
         assert_eq!(
             BLUETOOTH_COMMAND,
             [

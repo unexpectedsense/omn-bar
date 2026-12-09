@@ -1,23 +1,26 @@
 //! The bar's own preferences: `~/.config/omynix/apps/omn-bar/settings.jsonc`, or
 //! `$OMN_BAR_SETTINGS`.
 //!
-//! For now the file holds the popup border weight, flipped from the control card's
-//! `Thick borders` switch:
+//! The file holds the popup border weight (the control card's `Thick borders` switch) and the
+//! language (`"auto"` or a catalog code):
 //!
 //! ```jsonc
 //! {
 //!   // Popup cards: a 2 pt border when true, the 1 pt one when false.
-//!   "thick_borders": true
+//!   "thick_borders": true,
+//!   // "auto" follows the system locale; any code in lang/ selects that catalog.
+//!   "language": "auto"
 //! }
 //! ```
 //!
-//! The file is read at start-up, written with the default on the first run, and rewritten by the
-//! switch. Deleting it brings back the default, thick borders. One [`Borders`] handle is shared
-//! by every display and both popup cards, so a flip shows everywhere at once without a channel.
+//! The file is read at start-up, written with the defaults on the first run, and rewritten by the
+//! switch or the selector. Deleting it brings back both defaults. One [`Borders`] handle is
+//! shared by every display and both popup cards, so a flip shows everywhere at once without a
+//! channel; [`Language`] shares the same file and the same value.
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
@@ -30,25 +33,39 @@ pub const THIN_WIDTH: f32 = 1.0;
 
 /// The value a missing, unreadable or malformed file falls back to.
 const DEFAULT_THICK: bool = true;
+/// Following the system locale is the default language setting.
+pub const DEFAULT_LANGUAGE: &str = "auto";
 
 /// The shared border preference: one value for every display and both popup cards.
 #[derive(Clone)]
 pub struct Borders {
     thick: Arc<AtomicBool>,
-    /// Where [`Borders::flip`] saves; `None` for previews and tests.
+    /// The language setting shared with [`Borders::language`].
+    language: Arc<RwLock<String>>,
+    /// Where [`Borders::flip`] and [`Language::set`] save; `None` for previews and tests.
     path: Option<PathBuf>,
 }
 
 impl Borders {
     /// A handle with no file behind it, for previews and tests.
     pub fn detached(thick: bool) -> Borders {
-        Borders::with_path(None, thick)
+        Borders::with_path(None, thick, DEFAULT_LANGUAGE)
     }
 
-    fn with_path(path: Option<PathBuf>, thick: bool) -> Borders {
+    fn with_path(path: Option<PathBuf>, thick: bool, language: &str) -> Borders {
         Borders {
             thick: Arc::new(AtomicBool::new(thick)),
+            language: Arc::new(RwLock::new(language.to_owned())),
             path,
+        }
+    }
+
+    /// The language setting, sharing this handle's saved value.
+    pub fn language(&self) -> Language {
+        Language {
+            setting: Arc::clone(&self.language),
+            thick: Arc::clone(&self.thick),
+            path: self.path.clone(),
         }
     }
 
@@ -71,11 +88,67 @@ impl Borders {
         let next = !self.thick();
         self.thick.store(next, Ordering::Relaxed);
         if let Some(path) = &self.path {
-            if let Err(err) = save_to(path, next) {
+            let language = self
+                .language
+                .read()
+                .unwrap_or_else(|err| err.into_inner())
+                .clone();
+            if let Err(err) = save_to(path, next, &language) {
                 eprintln!("omn-bar: settings: {}: {err}", path.display());
             }
         }
         next
+    }
+}
+
+/// The saved language: `"auto"` follows the locale, any other code names a catalog.
+#[derive(Clone)]
+pub struct Language {
+    setting: Arc<RwLock<String>>,
+    /// The border weight to keep when [`Language::set`] rewrites the shared file.
+    thick: Arc<AtomicBool>,
+    path: Option<PathBuf>,
+}
+
+impl Language {
+    /// A handle with no file behind it, for tests.
+    #[cfg(test)]
+    pub fn detached(setting: &str) -> Language {
+        Language {
+            setting: Arc::new(RwLock::new(setting.to_owned())),
+            thick: Arc::new(AtomicBool::new(DEFAULT_THICK)),
+            path: None,
+        }
+    }
+
+    /// The saved setting: `"auto"` or a catalog code.
+    pub fn setting(&self) -> String {
+        self.setting
+            .read()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone()
+    }
+
+    /// Saves a new setting, keeping the border weight in the same file.
+    pub fn set(&self, code: &str) {
+        *self
+            .setting
+            .write()
+            .unwrap_or_else(|err| err.into_inner()) = code.to_owned();
+        if let Some(path) = &self.path {
+            let thick = self.thick.load(Ordering::Relaxed);
+            if let Err(err) = save_to(path, thick, code) {
+                eprintln!("omn-bar: settings: {}: {err}", path.display());
+            }
+        }
+    }
+
+    /// Takes a value read from the file without writing it back, so an external edit shows.
+    pub fn remember(&self, code: &str) {
+        *self
+            .setting
+            .write()
+            .unwrap_or_else(|err| err.into_inner()) = code.to_owned();
     }
 }
 
@@ -105,9 +178,12 @@ pub fn load() -> (Borders, Vec<String>) {
         return (Borders::detached(DEFAULT_THICK), Vec::new());
     };
     match read_from(&path) {
-        Ok((thick, warnings)) => (Borders::with_path(Some(path), thick), warnings),
+        Ok((thick, language, warnings)) => {
+            (Borders::with_path(Some(path), thick, &language), warnings)
+        }
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            let borders = Borders::with_path(Some(path.clone()), DEFAULT_THICK);
+            let borders =
+                Borders::with_path(Some(path.clone()), DEFAULT_THICK, DEFAULT_LANGUAGE);
             match write_default(&path) {
                 Ok(()) => (
                     borders,
@@ -117,14 +193,19 @@ pub fn load() -> (Borders, Vec<String>) {
             }
         }
         Err(err) => (
-            Borders::with_path(Some(path), DEFAULT_THICK),
+            Borders::with_path(Some(path), DEFAULT_THICK, DEFAULT_LANGUAGE),
             vec![err.to_string()],
         ),
     }
 }
 
+/// The saved language, read without writing anything; `None` when there is no file yet.
+pub fn read_language() -> Option<String> {
+    path().and_then(|path| read_from(&path).ok().map(|(_, language, _)| language))
+}
+
 /// Reads the setting, without writing anything.
-fn read_from(path: &Path) -> std::io::Result<(bool, Vec<String>)> {
+fn read_from(path: &Path) -> std::io::Result<(bool, String, Vec<String>)> {
     let text = std::fs::read_to_string(path)
         .map_err(|err| std::io::Error::new(err.kind(), format!("{}: {err}", path.display())))?;
     from_json(&text).map_err(|why| {
@@ -135,11 +216,12 @@ fn read_from(path: &Path) -> std::io::Result<(bool, Vec<String>)> {
     })
 }
 
-/// The file's body with `thick` as the saved value, comment included so the file explains itself
-/// even after the switch rewrites it.
-fn file_text(thick: bool) -> String {
+/// The file's body with `thick` and `language` as the saved values, comments included so the
+/// file explains itself even after the switch or the selector rewrites it.
+fn file_text(thick: bool, language: &str) -> String {
+    let language = serde_json::to_string(language).unwrap_or_else(|_| "\"auto\"".to_owned());
     format!(
-        "{{\n  // Popup cards: a 2 pt border when true, the 1 pt one when false.\n  \"thick_borders\": {thick}\n}}\n"
+        "{{\n  // Popup cards: a 2 pt border when true, the 1 pt one when false.\n  \"thick_borders\": {thick},\n  // \"auto\" follows the system locale; any code in lang/ selects that catalog.\n  \"language\": {language}\n}}\n"
     )
 }
 
@@ -147,23 +229,23 @@ fn write_default(path: &Path) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, file_text(DEFAULT_THICK))
+    std::fs::write(path, file_text(DEFAULT_THICK, DEFAULT_LANGUAGE))
 }
 
-fn save_to(path: &Path, thick: bool) -> std::io::Result<()> {
+fn save_to(path: &Path, thick: bool, language: &str) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::write(path, file_text(thick))
+    std::fs::write(path, file_text(thick, language))
 }
 
 /// Every key read, unknown ones ignored so a richer settings file still loads.
-fn from_json(text: &str) -> Result<(bool, Vec<String>), String> {
+fn from_json(text: &str) -> Result<(bool, String, Vec<String>), String> {
     let normalized = jsonc::normalize(text);
     let value: Value = serde_json::from_str(&normalized)
-        .map_err(|err| format!("not valid JSON ({err}); keeping thick borders"))?;
+        .map_err(|err| format!("not valid JSON ({err}); keeping the settings"))?;
     let Some(object) = value.as_object() else {
-        return Err("not a JSON object; keeping thick borders".to_owned());
+        return Err("not a JSON object; keeping the settings".to_owned());
     };
     let mut warnings = Vec::new();
     let thick = match object.get("thick_borders") {
@@ -174,7 +256,17 @@ fn from_json(text: &str) -> Result<(bool, Vec<String>), String> {
             DEFAULT_THICK
         }
     };
-    Ok((thick, warnings))
+    let language = match object.get("language") {
+        None => DEFAULT_LANGUAGE.to_owned(),
+        Some(Value::String(code)) if !code.trim().is_empty() => code.trim().to_owned(),
+        Some(_) => {
+            warnings.push(format!(
+                "\"language\" is not a non-empty string; using \"{DEFAULT_LANGUAGE}\""
+            ));
+            DEFAULT_LANGUAGE.to_owned()
+        }
+    };
+    Ok((thick, language, warnings))
 }
 
 #[cfg(test)]
@@ -183,34 +275,42 @@ mod tests {
 
     #[test]
     fn the_first_run_file_parses_cleanly() {
-        let (thick, warnings) = from_json(&file_text(true)).expect("the default file is valid");
+        let (thick, language, warnings) =
+            from_json(&file_text(true, DEFAULT_LANGUAGE)).expect("the default file is valid");
         assert!(warnings.is_empty());
         assert!(thick);
+        assert_eq!(language, DEFAULT_LANGUAGE);
     }
 
     #[test]
     fn a_saved_false_round_trips() {
-        let (thick, warnings) = from_json(&file_text(false)).expect("a valid file");
+        let (thick, _language, warnings) =
+            from_json(&file_text(false, DEFAULT_LANGUAGE)).expect("a valid file");
         assert!(warnings.is_empty());
         assert!(!thick);
     }
 
     #[test]
     fn comments_and_trailing_commas_are_accepted() {
-        let (thick, warnings) =
+        let (thick, language, warnings) =
             from_json("{ // the cards\n  \"thick_borders\": false,\n}").expect("JSONC");
         assert!(warnings.is_empty());
         assert!(!thick);
+        assert_eq!(language, DEFAULT_LANGUAGE);
     }
 
     #[test]
     fn a_missing_key_keeps_thick_borders() {
-        assert_eq!(from_json("{}"), Ok((true, Vec::new())));
+        assert_eq!(
+            from_json("{}"),
+            Ok((true, DEFAULT_LANGUAGE.to_owned(), Vec::new()))
+        );
     }
 
     #[test]
     fn a_non_boolean_keeps_the_default_and_warns() {
-        let (thick, warnings) = from_json("{ \"thick_borders\": \"yes\" }").expect("valid JSON");
+        let (thick, _language, warnings) =
+            from_json("{ \"thick_borders\": \"yes\" }").expect("valid JSON");
         assert!(thick);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("not a boolean"), "{}", warnings[0]);
@@ -240,13 +340,79 @@ mod tests {
     #[test]
     fn flipping_a_handle_with_a_path_writes_it() {
         let path = std::env::temp_dir().join(format!("omn-bar-settings-{}.jsonc", std::process::id()));
-        std::fs::write(&path, file_text(true)).expect("a temporary file");
-        let borders = Borders::with_path(Some(path.clone()), true);
+        std::fs::write(&path, file_text(true, DEFAULT_LANGUAGE)).expect("a temporary file");
+        let borders = Borders::with_path(Some(path.clone()), true, DEFAULT_LANGUAGE);
         assert!(!borders.flip());
         let text = std::fs::read_to_string(&path).expect("the saved file");
         assert!(text.contains("\"thick_borders\": false"), "{text}");
-        assert_eq!(read_from(&path).expect("the saved file parses").0, false);
-        let _ = std::fs::remove_file(&path);
+        assert!(!read_from(&path).expect("the saved file parses").0);
+        drop(std::fs::remove_file(&path));
+    }
+
+    #[test]
+    fn the_default_language_is_auto() {
+        assert_eq!(
+            from_json("{}"),
+            Ok((true, DEFAULT_LANGUAGE.to_owned(), Vec::new()))
+        );
+    }
+
+    #[test]
+    fn a_saved_language_round_trips() {
+        let (thick, language, warnings) =
+            from_json(&file_text(true, "es")).expect("a valid file");
+        assert!(thick);
+        assert_eq!(language, "es");
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn a_non_string_language_keeps_auto_and_warns() {
+        let (_thick, language, warnings) =
+            from_json("{ \"language\": 3 }").expect("valid JSON");
+        assert_eq!(language, DEFAULT_LANGUAGE);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("language"), "{}", warnings[0]);
+    }
+
+    #[test]
+    fn flipping_borders_keeps_the_saved_language() {
+        let path = std::env::temp_dir().join(format!(
+            "omn-bar-settings-lang-flip-{}.jsonc",
+            std::process::id()
+        ));
+        std::fs::write(&path, file_text(true, "es")).expect("a temporary file");
+        let borders = Borders::with_path(Some(path.clone()), true, "es");
+        assert!(!borders.flip());
+        let (thick, language, _warnings) = read_from(&path).expect("the saved file parses");
+        assert!(!thick);
+        assert_eq!(language, "es");
+        drop(std::fs::remove_file(&path));
+    }
+
+    #[test]
+    fn changing_the_language_keeps_thick_borders() {
+        let path = std::env::temp_dir().join(format!(
+            "omn-bar-settings-lang-set-{}.jsonc",
+            std::process::id()
+        ));
+        std::fs::write(&path, file_text(false, DEFAULT_LANGUAGE)).expect("a temporary file");
+        let borders = Borders::with_path(Some(path.clone()), false, DEFAULT_LANGUAGE);
+        let language = borders.language();
+        assert_eq!(language.setting(), DEFAULT_LANGUAGE);
+        language.set("es");
+        assert_eq!(language.setting(), "es");
+        let (thick, saved, _warnings) = read_from(&path).expect("the saved file parses");
+        assert!(!thick, "the language must not reset the border weight");
+        assert_eq!(saved, "es");
+        drop(std::fs::remove_file(&path));
+    }
+
+    #[test]
+    fn a_detached_language_only_stores_the_value() {
+        let language = Language::detached(DEFAULT_LANGUAGE);
+        language.set("es");
+        assert_eq!(language.setting(), "es");
     }
 
     #[test]

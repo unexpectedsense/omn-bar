@@ -6,7 +6,7 @@
 //! }
 //! ```
 //!
-//! `settings_command` is what the card's "Configuración de sonido…" footer runs. An empty list
+//! `settings_command` is what the card's "Sound settings…" footer runs. An empty list
 //! hides the footer; a program that is not on `PATH` hides it too, since a press that cannot run
 //! anything would be a dead control. The file is read as JSONC through [`crate::jsonc::normalize`]
 //! and the first run writes it with the default.
@@ -24,7 +24,7 @@ const DEFAULT_COMMAND: [&str; 1] = ["pavucontrol"];
 
 /// The file the first run writes, with a note on the one choice.
 const FIRST_RUN: &str = r##"{
-  // The command the "Configuración de sonido…" footer runs. An empty list hides it.
+  // The command the "Sound settings…" footer runs. An empty list hides it.
   "settings_command": ["pavucontrol"]
 }
 "##;

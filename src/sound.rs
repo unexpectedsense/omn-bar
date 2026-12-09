@@ -14,6 +14,7 @@ use rune::{
 pub mod config;
 
 use crate::audio;
+use crate::i18n::{self, Msg};
 use crate::device_icon::{self, DeviceIcon};
 use crate::network::panel;
 use crate::palette;
@@ -111,8 +112,8 @@ pub struct State {
     pub input_muted: bool,
     /// Whether the input slider has the pointer down.
     pub input_dragging: bool,
-    /// A short, fixed message after a failed action; never a tool's own text.
-    pub error: Option<&'static str>,
+    /// A short message after a failed action, translated when drawn; never a tool's own text.
+    pub error: Option<Msg>,
     /// Inactive one-sink card outputs derived from the current cards and sinks.
     pub candidates: Vec<audio::ActivationProfile>,
     /// Whether the provider is switching a card profile right now; the list ignores presses.
@@ -411,15 +412,17 @@ pub fn select_profile(state: &mut State, index: usize) {
 
 /// The row label for an activation-only output, per the approved wording.
 pub fn candidate_label(profile: &audio::ActivationProfile) -> String {
-    format!("{} (activar)", profile.description)
+    i18n::t(Msg::SoundCandidate {
+        description: profile.description.clone(),
+    })
 }
 
 /// The list's section label: `Changing…` while a profile switch runs, `Output` otherwise.
-pub fn list_heading(state: &State) -> &'static str {
+pub fn list_heading(state: &State) -> String {
     if state.busy {
-        "Changing…"
+        i18n::t(Msg::SoundChanging)
     } else {
-        "Output"
+        i18n::t(Msg::SoundOutput)
     }
 }
 
@@ -443,7 +446,7 @@ pub fn open_settings(state: &mut State) -> bool {
         }
         Err(error) => {
             eprintln!("omn-bar: sound settings: {error}");
-            state.error = Some("Couldn't open Sound settings");
+            state.error = Some(Msg::AudioOpenSettings);
             false
         }
     }
@@ -513,7 +516,11 @@ fn title_row(state: &State, colors: &palette::Colors) -> El {
     let title = row()
         .h(TITLE_H)
         .items_center()
-        .child(text("Sound").font(HEADING).color(colors.heading))
+        .child(
+            text(i18n::t(Msg::SoundTitle))
+                .font(HEADING)
+                .color(colors.heading),
+        )
         .child(el().grow(1.0));
     if !title_shows_percent(state) {
         return title;
@@ -567,7 +574,11 @@ fn slider_row(
                 .hit()
                 .cursor(Cursor::Pointer)
                 .role("button")
-                .label(if state.muted { "Unmute" } else { "Mute" })
+                .label(if state.muted {
+                    i18n::t(Msg::SoundUnmute)
+                } else {
+                    i18n::t(Msg::SoundMute)
+                })
                 .on_press(|state: &mut State| {
                     state
                         .commands
@@ -622,7 +633,7 @@ fn input_section(
         .w_full()
         .gap(1.0)
         .child(
-            text("Input")
+            text(i18n::t(Msg::SoundInput))
                 .font(SECTION)
                 .color(colors.variant)
                 .px(6.0)
@@ -673,7 +684,11 @@ fn input_slider_row(
                 .hit()
                 .cursor(Cursor::Pointer)
                 .role("button")
-                .label(if muted { "Unmute input" } else { "Mute input" })
+                .label(if muted {
+                    i18n::t(Msg::SoundUnmuteInput)
+                } else {
+                    i18n::t(Msg::SoundMuteInput)
+                })
                 .on_press(|state: &mut State| {
                     state
                         .commands
@@ -747,7 +762,7 @@ fn input_list(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
         .min_h(0.0);
     if state.sources.is_empty() {
         rows = rows.child(
-            text("No input devices")
+            text(i18n::t(Msg::SoundNoInputDevices))
                 .font(type_::LABEL)
                 .color(colors.variant)
                 .px(6.0)
@@ -789,7 +804,9 @@ fn source_row(
         .hover(t.hover)
         .hit()
         .role("button")
-        .label(format!("Use {}", source.description))
+        .label(i18n::t(Msg::SoundUse {
+            device: source.description.clone(),
+        }))
         .on_press(move |state: &mut State| select_input(state, index))
         .child(device_icon::view(
             DeviceIcon::Mic,
@@ -822,7 +839,7 @@ fn outputs(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
         .scroll(ScrollSpec::default());
     if state.sinks.is_empty() && state.candidates.is_empty() {
         rows = rows.child(
-            text("No output devices")
+            text(i18n::t(Msg::SoundNoOutputDevices))
                 .font(type_::LABEL)
                 .color(colors.variant)
                 .px(6.0)
@@ -873,7 +890,9 @@ fn output_row(
         .hover(t.hover)
         .hit()
         .role("button")
-        .label(format!("Use {}", sink.description))
+        .label(i18n::t(Msg::SoundUse {
+            device: sink.description.clone(),
+        }))
         .on_press(move |state: &mut State| select_sink(state, index))
         .child(device_icon::view(
             sink.icon,
@@ -894,7 +913,7 @@ fn output_row(
         })
 }
 
-/// An inactive card output: the same row as a sink, with `(activar)` and no check.
+/// An inactive card output: the same row as a sink, with `(activate)` and no check.
 fn activation_row(
     index: usize,
     profile: &audio::ActivationProfile,
@@ -912,7 +931,7 @@ fn activation_row(
         .hover(t.hover)
         .hit()
         .role("button")
-        .label(format!("Activar {label}"))
+        .label(i18n::t(Msg::SoundActivate { label: label.clone() }))
         .on_press(move |state: &mut State| select_profile(state, index))
         .child(device_icon::view(profile.icon, colors.variant))
         .child(
@@ -936,7 +955,7 @@ fn unavailable_row(colors: &palette::Colors, t: &tok::Theme) -> El {
         .radius(8.0)
         .hover(t.hover)
         .child(
-            text("Audio unavailable")
+            text(i18n::t(Msg::SoundUnavailable))
                 .font(type_::LABEL)
                 .color(colors.variant),
         )
@@ -944,7 +963,13 @@ fn unavailable_row(colors: &palette::Colors, t: &tok::Theme) -> El {
 
 /// A failed action's short message; the tool's own text stays in the log.
 fn error_row(state: &State, colors: &palette::Colors) -> El {
-    text(state.error.unwrap_or_default())
+    text(
+        state
+            .error
+            .clone()
+            .map(i18n::t)
+            .unwrap_or_default(),
+    )
         .font(type_::LABEL)
         .color(colors.variant)
         .padding(6.0)
@@ -962,12 +987,12 @@ fn footer(colors: &palette::Colors, t: &tok::Theme) -> El {
         .hover(t.hover)
         .hit()
         .role("button")
-        .label("Sound settings")
+        .label(i18n::t(Msg::SoundSettingsAccessible))
         .on_press(|state: &mut State| {
             open_settings(state);
         })
         .child(
-            text("Sound settings…")
+            text(i18n::t(Msg::SoundSettings))
                 .font(type_::LABEL)
                 .color(colors.variant),
         )
@@ -1483,7 +1508,7 @@ mod tests {
         assert_eq!(state.candidates.len(), 1, "the analog output is offered");
         assert_eq!(
             candidate_label(&state.candidates[0]),
-            "Analog Stereo Duplex (activar)"
+            "Analog Stereo Duplex (activate)"
         );
         assert_eq!(
             state.candidates[0].profile,
@@ -1505,7 +1530,7 @@ mod tests {
         let hdmi = node_by_key(&tree, "output-0").expect("the HDMI row renders");
         assert_eq!(hdmi["name"], "Use Built-in Audio Digital Stereo (HDMI)");
         let analog = node_by_key(&tree, "profile-0").expect("the activation row renders");
-        assert_eq!(analog["name"], "Activar Analog Stereo Duplex (activar)");
+        assert_eq!(analog["name"], "Activate Analog Stereo Duplex (activate)");
     }
 
     #[test]
@@ -1519,7 +1544,7 @@ mod tests {
         assert_eq!(active_index(&state), Some(0), "the real sink keeps its check");
         assert_eq!(state.sinks.len(), 1, "no duplicate sink rows");
         assert_eq!(state.candidates.len(), 1);
-        assert_eq!(candidate_label(&state.candidates[0]), "Internal Audio (activar)");
+        assert_eq!(candidate_label(&state.candidates[0]), "Internal Audio (activate)");
         assert_eq!(
             state.candidates[0].inferred_sink,
             "alsa_output.pci-0.analog"
@@ -1537,7 +1562,7 @@ mod tests {
         ));
         assert_eq!(active_index(&state), Some(0));
         assert_eq!(state.candidates.len(), 1);
-        assert_eq!(candidate_label(&state.candidates[0]), "HDMI Audio (activar)");
+        assert_eq!(candidate_label(&state.candidates[0]), "HDMI Audio (activate)");
         assert_eq!(state.candidates[0].icon, DeviceIcon::Monitor);
     }
 
@@ -1642,7 +1667,7 @@ mod tests {
         assert!(!open_settings(&mut state));
         assert_eq!(
             state.error,
-            Some("Couldn't open Sound settings")
+            Some(Msg::AudioOpenSettings)
         );
         assert!(!state.open, "a failed launch leaves the card open");
     }

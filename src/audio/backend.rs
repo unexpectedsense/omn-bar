@@ -194,7 +194,7 @@ impl Pipewire {
                 .ok()
                 .map(|(volume, muted)| InputLevel { volume, muted }),
             Err(error) => {
-                eprintln!("omn-bar: no se pudo leer la entrada: {error}");
+                eprintln!("omn-bar: could not read the input: {error}");
                 None
             }
         }
@@ -238,7 +238,7 @@ impl Backend for Pipewire {
             None => (Vec::new(), String::new()),
         };
         // A machine with no microphone fails here, and that must not take the outputs down with
-        // it: the card hides `Entrada` when there is no level to show.
+        // it: the card hides `Input` when there is no level to show.
         let input = self.input_level();
         Ok(Status {
             volume,

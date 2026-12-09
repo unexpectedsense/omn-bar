@@ -6,6 +6,7 @@
 
 use rune::{El, LineCap, LoopSpec, Shape, canvas, el, row, tok};
 
+use crate::i18n::{self, Msg};
 use crate::palette;
 
 pub mod backend;
@@ -362,11 +363,16 @@ pub fn pose(snapshot: &Snapshot) -> Pose {
 /// The tooltip's first line.
 pub fn headline(snapshot: &Snapshot) -> String {
     match &snapshot.kind {
-        Kind::Wifi { ssid, mhz, .. } => format!("{ssid} ({} GHz)", frequency_ghz(*mhz)),
-        Kind::Ethernet { iface } => iface.clone().unwrap_or_else(|| "Ethernet".to_owned()),
-        Kind::Disconnected { wireless: true } => "Disconnected".to_owned(),
-        Kind::Disconnected { wireless: false } => "Wi-Fi off".to_owned(),
-        Kind::Unavailable => "NetworkManager unavailable".to_owned(),
+        Kind::Wifi { ssid, mhz, .. } => i18n::t(Msg::NetworkSsidFrequency {
+            ssid: ssid.clone(),
+            frequency: frequency_ghz(*mhz),
+        }),
+        Kind::Ethernet { iface } => iface
+            .clone()
+            .unwrap_or_else(|| i18n::t(Msg::NetworkEthernet)),
+        Kind::Disconnected { wireless: true } => i18n::t(Msg::NetworkDisconnected),
+        Kind::Disconnected { wireless: false } => i18n::t(Msg::NetworkWifiOff),
+        Kind::Unavailable => i18n::t(Msg::NetworkUnavailable),
     }
 }
 
@@ -538,8 +544,10 @@ pub fn fan(pose: Pose, colors: &palette::Colors, reduced_motion: bool) -> El {
 fn label(snapshot: &Snapshot) -> String {
     if let Some(attempt) = &snapshot.attempt {
         return match &attempt.ssid {
-            Some(ssid) => format!("Connecting to {ssid}"),
-            None => "Connecting".to_owned(),
+            Some(ssid) => i18n::t(Msg::NetworkConnectingTo {
+                ssid: ssid.clone(),
+            }),
+            None => i18n::t(Msg::NetworkConnecting),
         };
     }
     match &snapshot.kind {
@@ -550,15 +558,18 @@ fn label(snapshot: &Snapshot) -> String {
             ..
         } => {
             if connectivity.warning() {
-                "Wi-Fi limited".to_owned()
+                i18n::t(Msg::NetworkWifiLimited)
             } else {
-                format!("Wi-Fi {ssid}, {bars} bars")
+                i18n::t(Msg::NetworkWifiBars {
+                    ssid: ssid.clone(),
+                    bars: *bars,
+                })
             }
         }
-        Kind::Ethernet { .. } => "Ethernet".to_owned(),
-        Kind::Disconnected { wireless: true } => "Disconnected".to_owned(),
-        Kind::Disconnected { wireless: false } => "Wi-Fi off".to_owned(),
-        Kind::Unavailable => "NetworkManager unavailable".to_owned(),
+        Kind::Ethernet { .. } => i18n::t(Msg::NetworkEthernet),
+        Kind::Disconnected { wireless: true } => i18n::t(Msg::NetworkDisconnected),
+        Kind::Disconnected { wireless: false } => i18n::t(Msg::NetworkWifiOff),
+        Kind::Unavailable => i18n::t(Msg::NetworkUnavailable),
     }
 }
 

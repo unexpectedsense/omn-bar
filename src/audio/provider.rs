@@ -21,6 +21,7 @@ use crate::audio::backend::{
     activate_profile, wheel_target, ActivationError, Backend, Error as BackendError, Pipewire,
 };
 use crate::audio::{backoff, parse_subscription, Snapshot};
+use crate::i18n::Msg;
 use crate::{sound, Bar};
 /// One user action, sent from the frame thread to the provider.
 #[derive(Clone, Debug)]
@@ -196,7 +197,7 @@ impl<B: Backend> Provider<B> {
                 self.snapshot.error = None;
                 match self.backend.set_mute(None) {
                     Ok(()) => self.refresh(),
-                    Err(error) => self.fail("Couldn't mute the audio", &error),
+                    Err(error) => self.fail(Msg::AudioMute, "Couldn't mute the audio", &error),
                 }
             }
             Command::InputDragStarted => {
@@ -224,7 +225,7 @@ impl<B: Backend> Provider<B> {
                 self.snapshot.error = None;
                 match self.backend.set_input_mute(None) {
                     Ok(()) => self.refresh(),
-                    Err(error) => self.fail("Couldn't mute the input", &error),
+                    Err(error) => self.fail(Msg::AudioMuteInput, "Couldn't mute the input", &error),
                 }
             }
             Command::WheelUp => self.wheel(5.0),
@@ -233,14 +234,14 @@ impl<B: Backend> Provider<B> {
                 self.snapshot.error = None;
                 match self.backend.set_default_sink(&name) {
                     Ok(()) => self.refresh(),
-                    Err(error) => self.fail("Couldn't change the output", &error),
+                    Err(error) => self.fail(Msg::AudioChangeOutput, "Couldn't change the output", &error),
                 }
             }
             Command::SetDefaultSource(name) => {
                 self.snapshot.error = None;
                 match self.backend.set_default_source(&name) {
                     Ok(()) => self.refresh(),
-                    Err(error) => self.fail("Couldn't change the input", &error),
+                    Err(error) => self.fail(Msg::AudioChangeInput, "Couldn't change the input", &error),
                 }
             }
             Command::ActivateProfile {
@@ -264,12 +265,12 @@ impl<B: Backend> Provider<B> {
         match activate_profile(&mut self.backend, card, profile, inferred_sink) {
             Ok(_) => {}
             Err(error @ (ActivationError::NotFound | ActivationError::Ambiguous)) => {
-                eprintln!("omn-bar: no se pudo identificar la nueva salida de {profile}: {error}");
-                self.snapshot.error = Some("Couldn't identify the new output");
+                eprintln!("omn-bar: could not identify the new output for {profile}: {error}");
+                self.snapshot.error = Some(Msg::AudioIdentifyOutput);
             }
             Err(ActivationError::Command(error)) => {
-                eprintln!("omn-bar: no se pudo cambiar el perfil {profile}: {error}");
-                self.snapshot.error = Some("Couldn't change the profile");
+                eprintln!("omn-bar: could not change the profile {profile}: {error}");
+                self.snapshot.error = Some(Msg::AudioChangeProfile);
             }
         }
         self.snapshot.busy = false;
@@ -278,13 +279,13 @@ impl<B: Backend> Provider<B> {
 
     fn set_volume(&mut self, value: f32) {
         if let Err(error) = self.backend.set_volume(value) {
-            self.fail("Couldn't change the volume", &error);
+            self.fail(Msg::AudioChangeVolume, "Couldn't change the volume", &error);
         }
     }
 
     fn set_input_volume(&mut self, value: f32) {
         if let Err(error) = self.backend.set_input_volume(value) {
-            self.fail("Couldn't change the input volume", &error);
+            self.fail(Msg::AudioChangeInputVolume, "Couldn't change the input volume", &error);
         }
     }
 
@@ -292,13 +293,13 @@ impl<B: Backend> Provider<B> {
         self.snapshot.error = None;
         let target = wheel_target(self.snapshot.level.volume, delta);
         if let Err(error) = self.backend.set_volume(target) {
-            self.fail("Couldn't change the volume", &error);
+            self.fail(Msg::AudioChangeVolume, "Couldn't change the volume", &error);
             return;
         }
         if self.snapshot.level.muted
             && let Err(error) = self.backend.set_mute(Some(false))
         {
-            self.fail("Couldn't enable the audio", &error);
+            self.fail(Msg::AudioEnable, "Couldn't enable the audio", &error);
             return;
         }
         self.refresh();
@@ -353,7 +354,7 @@ impl<B: Backend> Provider<B> {
                 self.snapshot.input = status.input;
             }
             Err(error) => {
-                eprintln!("omn-bar: no se pudo leer el audio: {error}");
+                eprintln!("omn-bar: could not read the audio: {error}");
                 self.snapshot.available = false;
                 self.snapshot.level.available = false;
                 self.snapshot.sinks.clear();
@@ -362,14 +363,14 @@ impl<B: Backend> Provider<B> {
                 self.snapshot.sources.clear();
                 self.snapshot.default_source.clear();
                 self.snapshot.input = None;
-                self.snapshot.error = Some("Couldn't read the audio");
+                self.snapshot.error = Some(Msg::AudioRead);
             }
         }
         self.publish();
     }
 
-    fn fail(&mut self, message: &'static str, error: &BackendError) {
-        eprintln!("omn-bar: {message}: {error}");
+    fn fail(&mut self, message: Msg, log: &'static str, error: &BackendError) {
+        eprintln!("omn-bar: {log}: {error}");
         self.snapshot.error = Some(message);
         self.refresh();
     }
@@ -556,7 +557,7 @@ fn run_subscription(
         {
             Ok(child) => child,
             Err(error) => {
-                eprintln!("omn-bar: no se pudo lanzar pactl subscribe: {error}");
+                eprintln!("omn-bar: could not launch pactl subscribe: {error}");
                 if !wait(stop, backoff(attempt)) {
                     return;
                 }
@@ -987,7 +988,7 @@ mod tests {
         assert_eq!(provider.snapshot.default_sink, "speakers");
         assert_eq!(
             provider.snapshot.error,
-            Some("Couldn't identify the new output")
+            Some(Msg::AudioIdentifyOutput)
         );
         assert!(!provider.snapshot.busy);
     }
@@ -999,7 +1000,7 @@ mod tests {
         fake.lock().unwrap().sink_name_reads = vec![vec!["speakers".to_owned()]];
         let mut provider = provider(fake.clone());
         provider.command(activation());
-        assert_eq!(provider.snapshot.error, Some("Couldn't change the profile"));
+        assert_eq!(provider.snapshot.error, Some(Msg::AudioChangeProfile));
         assert!(!provider.snapshot.busy);
     }
 
@@ -1012,7 +1013,7 @@ mod tests {
         assert_eq!(provider.snapshot.level.volume, 42.0);
         assert_eq!(
             provider.snapshot.error,
-            Some("Couldn't change the volume")
+            Some(Msg::AudioChangeVolume)
         );
         assert!(
             !format!("{:?}", provider.snapshot.error).contains("wpctl"),
@@ -1165,7 +1166,7 @@ mod tests {
         assert_eq!(provider.snapshot.input.unwrap().volume, 42.0);
         assert_eq!(
             provider.snapshot.error,
-            Some("Couldn't change the input volume")
+            Some(Msg::AudioChangeInputVolume)
         );
         assert!(
             !format!("{:?}", provider.snapshot.error).contains("wpctl"),

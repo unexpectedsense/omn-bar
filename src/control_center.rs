@@ -5,9 +5,10 @@
 
 use rune::{
     Cx, Cursor, El, Family, Key, KeyEvent, OutsideArea, OverlayHandle, OverlayPlacement,
-    PointerButton, SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text,
+    PointerButton, SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text, tok,
 };
 
+use crate::i18n::{self, Msg};
 use crate::network::panel;
 use crate::palette;
 use crate::settings;
@@ -40,11 +41,19 @@ pub struct State {
     pub max_height: f32,
     /// The shared popup border weight the card's switch drives.
     pub borders: settings::Borders,
+    /// The saved language, shared with the rest of the bar.
+    pub language: settings::Language,
+    /// Whether the language list is dropped down.
+    pub language_open: bool,
 }
 
 impl State {
     /// A closed card for one display; the overlay handle arrives when it is created.
-    pub fn for_display(palette: palette::Palette, borders: settings::Borders) -> State {
+    pub fn for_display(
+        palette: palette::Palette,
+        borders: settings::Borders,
+        language: settings::Language,
+    ) -> State {
         State {
             palette,
             open: false,
@@ -57,6 +66,16 @@ impl State {
             card: [0.0, 0.0, PANEL_W, MAX_H],
             max_height: MAX_H,
             borders,
+            language,
+            language_open: false,
+        }
+    }
+
+    /// Re-reads the language folder when the card opens, so a new file appears without a restart.
+    pub fn refresh_languages(&mut self) {
+        let (_, warnings) = i18n::refresh(&self.language.setting());
+        for warning in warnings {
+            eprintln!("omn-bar: language: {warning}");
         }
     }
 
@@ -126,6 +145,7 @@ fn shut(state: &mut State) -> bool {
         return true;
     }
     state.open = false;
+    state.language_open = false;
     match &state.handle {
         Some(handle) => {
             handle.release_keys();
@@ -168,9 +188,122 @@ pub fn outside_press(state: &mut State, button: PointerButton, tx: &mut Tx) {
     }
 }
 
-/// The card's only control: the shared popup border weight, saved when it flips.
+/// The card's only switch: the shared popup border weight, saved when it flips.
 pub fn flip_switch(state: &mut State) {
     state.borders.flip();
+}
+
+/// The selector's rows: `Automatic` first, then one per catalog.
+fn language_rows() -> Vec<(String, String)> {
+    let mut rows = vec![(
+        settings::DEFAULT_LANGUAGE.to_owned(),
+        i18n::t(Msg::ControlLanguageAuto),
+    )];
+    rows.extend(i18n::choices().into_iter().map(|choice| {
+        (
+            choice.code,
+            format!("{} ({})", choice.name, choice.abbr),
+        )
+    }));
+    rows
+}
+
+/// What the closed selector shows: `Automatic`, or the saved catalog's name and abbreviation.
+fn current_label(state: &State) -> String {
+    let setting = state.language.setting();
+    if setting != settings::DEFAULT_LANGUAGE
+        && let Some(choice) = i18n::choices().into_iter().find(|choice| choice.code == setting)
+    {
+        return format!("{} ({})", choice.name, choice.abbr);
+    }
+    i18n::t(Msg::ControlLanguageAuto)
+}
+
+/// Opens or closes the language list.
+fn toggle_language_menu(state: &mut State) {
+    state.language_open = !state.language_open;
+}
+
+/// Saves a language choice and closes the list; the active catalog follows in `select_language`.
+fn choose_language(state: &mut State, code: &str) {
+    state.language.set(code);
+    state.language_open = false;
+}
+
+/// Applies a language choice at once: the saved setting, the active catalog and a repaint of
+/// every surface (through [`i18n::on_change`]).
+pub fn select_language(state: &mut State, code: &str) {
+    choose_language(state, code);
+    i18n::select(code);
+}
+
+/// The Language section: a section label, the value as a button, and the list while it is open.
+fn language_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
+    let current = current_label(state);
+    let mut trigger = row()
+        .w_full()
+        .h(28.0)
+        .items_center()
+        .gap(4.0)
+        .px(6.0)
+        .radius(4.0)
+        .border(1.0, colors.divider)
+        .hit()
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(format!("{}: {current}", i18n::t(Msg::ControlLanguage)))
+        .on_press(|state: &mut State| toggle_language_menu(state))
+        .child(
+            text(current)
+                .font(LABEL)
+                .color(colors.base)
+                .grow(1.0)
+                .truncate(),
+        );
+    trigger = trigger.hover(t.hover);
+    let mut section = col()
+        .w_full()
+        .gap(4.0)
+        .child(
+            text(i18n::t(Msg::ControlLanguage))
+                .font(SECTION)
+                .color(colors.variant)
+                .px(6.0)
+                .pt(4.0)
+                .pb(2.0),
+        )
+        .child(trigger);
+    if state.language_open {
+        for (code, label) in language_rows() {
+            let active = state.language.setting() == code;
+            let pressed = code.clone();
+            let shown = label.clone();
+            let mut row_el = row()
+                .w_full()
+                .h(26.0)
+                .items_center()
+                .px(6.0)
+                .radius(4.0)
+                .hit()
+                .cursor(Cursor::Pointer)
+                .role("radio")
+                .checked(active)
+                .label(label)
+                .on_press(move |state: &mut State| select_language(state, &pressed))
+                .child(
+                    text(shown)
+                        .font(LABEL)
+                        .color(if active { colors.base } else { colors.variant })
+                        .grow(1.0)
+                        .truncate(),
+                );
+            if active {
+                row_el = row_el.fill(t.control_off);
+            }
+            section = section.child(row_el);
+        }
+    }
+    section
 }
 
 /// The card: a title, one section label and the Toggle it names.
@@ -179,6 +312,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
     let colors = state.palette.colors(dark);
     let blur = cx.window_backdrop_supported(WindowBackdrop::Blur);
     let switches = toggle::toggle_colors(dark, colors.accent);
+    let t = tok::theme(dark);
     col()
         .w(PANEL_W)
         .padding(12.0)
@@ -192,7 +326,11 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
             row()
                 .h(28.0)
                 .items_center()
-                .child(text("Control Center").font(TITLE).color(colors.heading)),
+                .child(
+                    text(i18n::t(Msg::ControlTitle))
+                        .font(TITLE)
+                        .color(colors.heading),
+                ),
         )
         .child(el().w_full().h(1.0).fill(colors.divider))
         .child(
@@ -200,7 +338,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                 .w_full()
                 .gap(4.0)
                 .child(
-                    text("Look & feel")
+                    text(i18n::t(Msg::ControlLookAndFeel))
                         .font(SECTION)
                         .color(colors.variant)
                         .px(6.0)
@@ -215,7 +353,7 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                         .justify_between()
                         .px(6.0)
                         .child(
-                            text("Thick borders")
+                            text(i18n::t(Msg::ControlThickBorders))
                                 .font(LABEL)
                                 .color(colors.base),
                         )
@@ -224,12 +362,13 @@ pub fn view(state: &State, cx: &mut Cx<State>) -> El {
                                 .hit()
                                 .cursor(Cursor::Pointer)
                                 .role("switch")
-                                .label("Thick borders")
+                                .label(i18n::t(Msg::ControlThickBorders))
                                 .checked(state.borders.thick())
                                 .on_press(|state: &mut State| flip_switch(state)),
                         ),
                 ),
         )
+        .child(language_section(state, &colors, &t))
 }
 
 #[cfg(test)]
@@ -242,6 +381,7 @@ mod tests {
         let mut state = State::for_display(
             palette::Palette::default(),
             settings::Borders::detached(true),
+            settings::Language::detached(settings::DEFAULT_LANGUAGE),
         );
         state.max_height = 300.0;
         state
@@ -387,6 +527,104 @@ mod tests {
         assert!(state.open, "a secondary press leaves the card alone");
         outside_press(&mut state, PointerButton::Primary, &mut tx);
         assert!(!state.open);
+    }
+
+    #[test]
+    fn the_language_trigger_names_the_saved_catalog() {
+        let state = state();
+        assert_eq!(current_label(&state), "Automatic");
+        state.language.set("es");
+        assert_eq!(current_label(&state), "Español (ES)");
+        state.language.set("gone");
+        assert_eq!(
+            current_label(&state),
+            "Automatic",
+            "a catalog that disappeared reads as automatic"
+        );
+    }
+
+    #[test]
+    fn the_language_menu_lists_automatic_then_each_catalog() {
+        let rows = language_rows();
+        assert_eq!(rows[0], ("auto".to_owned(), "Automatic".to_owned()));
+        assert!(
+            rows.iter()
+                .any(|(code, label)| code == "en" && label == "English (EN)")
+        );
+        assert!(
+            rows.iter()
+                .any(|(code, label)| code == "es" && label == "Español (ES)")
+        );
+    }
+
+    #[test]
+    fn choosing_a_language_saves_it_and_closes_the_menu() {
+        let mut state = state();
+        state.language_open = true;
+        choose_language(&mut state, "es");
+        assert_eq!(state.language.setting(), "es");
+        assert!(!state.language_open);
+        choose_language(&mut state, settings::DEFAULT_LANGUAGE);
+        assert_eq!(state.language.setting(), settings::DEFAULT_LANGUAGE);
+    }
+
+    #[test]
+    fn the_menu_starts_closed_and_toggles() {
+        let mut state = state();
+        assert!(!state.language_open);
+        toggle_language_menu(&mut state);
+        assert!(state.language_open);
+        toggle_language_menu(&mut state);
+        assert!(!state.language_open);
+    }
+
+    #[test]
+    fn a_card_without_an_overlay_still_saves_the_choice() {
+        let mut state = state();
+        state.language = settings::Language::detached(settings::DEFAULT_LANGUAGE);
+        choose_language(&mut state, "en");
+        assert_eq!(state.language.setting(), "en");
+    }
+
+    fn accessibility_names(node: &serde_json::Value, names: &mut Vec<String>) {
+        if let Some(name) = node.get("name").and_then(serde_json::Value::as_str) {
+            names.push(name.to_owned());
+        }
+        if let Some(children) = node.get("children").and_then(serde_json::Value::as_array) {
+            for child in children {
+                accessibility_names(child, names);
+            }
+        }
+    }
+
+    #[test]
+    fn the_open_menu_lists_automatic_and_every_catalog() {
+        let mut state = state();
+        state.language_open = true;
+        let mut rt = rune::Runtime::new(
+            state,
+            view,
+            (PANEL_W, 300.0),
+            rune::Env::new(true, 1.0),
+        );
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        let mut names = Vec::new();
+        accessibility_names(&tree, &mut names);
+        for name in ["Automatic", "English (EN)", "Español (ES)"] {
+            assert!(names.iter().any(|name_| name_ == name), "{names:?}");
+        }
+    }
+
+    #[test]
+    fn closing_the_card_folds_the_language_menu_away() {
+        let mut state = state();
+        state.toggle(1280.0);
+        toggle_language_menu(&mut state);
+        assert!(state.language_open);
+        escape(&mut state);
+        assert!(!state.open);
+        assert!(!state.language_open, "a reopen starts from the closed menu");
     }
 
     #[test]

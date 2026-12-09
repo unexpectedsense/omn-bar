@@ -58,7 +58,7 @@ impl<B: Backend> Sampler<B> {
                 // read only re-establishes the baseline, so a suspend or a reboot is not counted.
                 if recovering {
                     if self.reading.cpu.is_none() {
-                        eprintln!("omn-bar: el CPU vuelve a leerse");
+                        eprintln!("omn-bar: reading the CPU again");
                     }
                     return false;
                 }
@@ -74,7 +74,7 @@ impl<B: Backend> Sampler<B> {
                 self.cpu_failures += 1;
                 if self.cpu_failures == MAX_FAILURES {
                     eprintln!(
-                        "omn-bar: no se pudo leer el CPU tras {MAX_FAILURES} intentos: {error}"
+                        "omn-bar: could not read the CPU after {MAX_FAILURES} attempts: {error}"
                     );
                     self.set_cpu(None)
                 } else {
@@ -91,7 +91,7 @@ impl<B: Backend> Sampler<B> {
                 let recovering = self.ram_failures > 0;
                 self.ram_failures = 0;
                 if recovering && self.reading.ram.is_none() {
-                    eprintln!("omn-bar: la memoria vuelve a leerse");
+                    eprintln!("omn-bar: reading the memory again");
                 }
                 self.set_ram(Some(memory_percent(memory)))
             }
@@ -99,7 +99,7 @@ impl<B: Backend> Sampler<B> {
                 self.ram_failures += 1;
                 if self.ram_failures == MAX_FAILURES {
                     eprintln!(
-                        "omn-bar: no se pudo leer la memoria tras {MAX_FAILURES} intentos: {error}"
+                        "omn-bar: could not read the memory after {MAX_FAILURES} attempts: {error}"
                     );
                     self.set_ram(None)
                 } else {

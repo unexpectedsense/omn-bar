@@ -11,6 +11,7 @@ use rune::{
     WindowBackdrop, canvas, col, el, oklch, row, text, text_input,
 };
 
+use crate::i18n::{self, Msg};
 use crate::network::{
     Current, Known, Network, Outcome, PanelData, Path, Pose, arc_points, fan, parse_dns, provider,
 };
@@ -261,9 +262,9 @@ impl State {
             // A protected row reopens the field: the saved key may have changed even when NM
             // reports a supplicant failure instead of NO_SECRETS.
             self.expanded = Some(ap.clone());
-            self.error = Some((ap, "Couldn't connect; check the password".to_owned()));
+            self.error = Some((ap, i18n::t(Msg::WifiCouldntConnectPassword)));
         } else {
-            self.error = Some((ap, "Couldn't connect".to_owned()));
+            self.error = Some((ap, i18n::t(Msg::WifiCouldntConnect)));
         }
     }
 
@@ -741,16 +742,16 @@ fn portal_box(state: &State, colors: &palette::Colors, dark: bool) -> Option<El>
                     .fill(ink.alpha(0.12))
                     .hit()
                     .role("button")
-                    .label("Open captive portal")
+                    .label(i18n::t(Msg::WifiOpenPortal))
                     .child(text("↗").font(DETAILS_BUTTON).color(ink))
                     .child(
-                        text("Open captive portal")
+                        text(i18n::t(Msg::WifiOpenPortal))
                             .font(DETAILS_BUTTON)
                             .color(ink),
                     ),
             )
             .child(
-                text("Sign in or accept the network's terms to get online.")
+                text(i18n::t(Msg::WifiPortalNote))
                     .font(DETAILS_NOTE)
                     .color(colors.variant)
                     .w_full()
@@ -761,17 +762,23 @@ fn portal_box(state: &State, colors: &palette::Colors, dark: bool) -> Option<El>
 
 fn details_grid(state: &State, colors: &palette::Colors) -> El {
     let dns = if state.data.dns.servers.is_empty() {
-        "Automatic".to_owned()
+        i18n::t(Msg::WifiAutomatic)
     } else {
         state.data.dns.servers.join(", ")
     };
     col()
         .w_full()
         .gap(4.0)
-        .child(detail_pair("Signal", "-52 dBm", "Frequency", "5 GHz", colors))
+        .child(detail_pair(
+            &i18n::t(Msg::WifiSignal),
+            "-52 dBm",
+            &i18n::t(Msg::WifiFrequency),
+            "5 GHz",
+            colors,
+        ))
         .child(detail_pair("IP", "192.168.1.34", "Gateway", "192.168.1.1", colors))
         .child(detail_pair("Ping", "12 ms", "", "", colors))
-        .child(detail_full("DNS in use", &dns, colors))
+        .child(detail_full(&i18n::t(Msg::WifiDnsInUse), &dns, colors))
 }
 
 fn detail_pair(
@@ -823,7 +830,7 @@ fn dns_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
         .w_full()
         .gap(6.0)
         .child(
-            text("DNS SERVER")
+            text(i18n::t(Msg::WifiDnsServer))
                 .font(DETAILS_SECTION)
                 .color(colors.variant)
                 .single_line()
@@ -836,7 +843,7 @@ fn dns_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
                 .child(dns_button(
                     DnsChoice::Dhcp,
                     choice,
-                    "DHCP",
+                    &i18n::t(Msg::WifiDhcp),
                     enabled,
                     colors,
                     t,
@@ -860,7 +867,7 @@ fn dns_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
                 .child(dns_button(
                     DnsChoice::Custom,
                     choice,
-                    "Custom",
+                    &i18n::t(Msg::WifiCustom),
                     enabled,
                     colors,
                     t,
@@ -889,7 +896,7 @@ fn dns_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
     }
     if !state.data.dns.editable {
         section = section.child(
-            text("This network has no saved profile")
+            text(i18n::t(Msg::WifiNoSavedProfile))
                 .font(DETAILS_NOTE)
                 .color(colors.variant.alpha(0.7))
                 .w_full()
@@ -897,7 +904,7 @@ fn dns_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
         );
     }
     section.child(
-        text("VPN active: DNS may be set by the VPN")
+        text(i18n::t(Msg::WifiVpnDns))
             .font(DETAILS_NOTE)
             .color(colors.variant.alpha(0.7))
             .w_full()
@@ -907,7 +914,7 @@ fn dns_section(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
 
 fn dns_editor(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
     let valid = parse_dns(&state.dns_custom.text).is_some() && !state.data.dns.pending;
-    let mut apply = text("Apply")
+    let mut apply = text(i18n::t(Msg::WifiApply))
         .font(DETAILS_DNS)
         .color(if valid { colors.base } else { colors.variant.alpha(0.5) })
         .h(26.0)
@@ -916,7 +923,7 @@ fn dns_editor(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
         .radius(4.0)
         .hit()
         .role("button")
-        .label("Apply");
+        .label(i18n::t(Msg::WifiApply));
     if valid {
         apply = apply
             .on_press(|state: &mut State| apply_dns(state))
@@ -945,7 +952,7 @@ fn dns_editor(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
 fn dns_button(
     choice: DnsChoice,
     selected: DnsChoice,
-    label: &'static str,
+    label: &str,
     enabled: bool,
     colors: &palette::Colors,
     t: &tok::Theme,
@@ -987,7 +994,7 @@ fn back_button(colors: &palette::Colors, t: &tok::Theme) -> El {
         .hover(t.hover)
         .hit()
         .role("button")
-        .label("Back")
+        .label(i18n::t(Msg::WifiBack))
         .on_press(|state: &mut State| go_back(state))
         .child(
             canvas(
@@ -1032,10 +1039,10 @@ fn details_ssid(data: &PanelData) -> &str {
 }
 
 /// The state line and its ink: soft green when connected, muted red at a captive portal.
-fn details_status(details: DetailsState, dark: bool) -> (&'static str, Color) {
+fn details_status(details: DetailsState, dark: bool) -> (String, Color) {
     match details {
-        DetailsState::Connected => ("CONNECTED", connected_ink(dark)),
-        DetailsState::Portal => ("SIGN-IN REQUIRED", portal_ink(dark)),
+        DetailsState::Connected => (i18n::t(Msg::WifiConnected), connected_ink(dark)),
+        DetailsState::Portal => (i18n::t(Msg::WifiSignInRequired), portal_ink(dark)),
     }
 }
 
@@ -1064,9 +1071,13 @@ fn header(
     let mut header = row()
         .h(28.0)
         .items_center()
-        .child(text("Wi-Fi").font(HEADING).color(colors.heading));
+        .child(
+            text(i18n::t(Msg::WifiTitle))
+                .font(HEADING)
+                .color(colors.heading),
+        );
     if state.data.scanning {
-        let hint = text("Scanning…")
+        let hint = text(i18n::t(Msg::WifiScanning))
             .font(type_::LABEL)
             .color(colors.variant)
             .ml(8.0);
@@ -1104,7 +1115,7 @@ fn switch(state: &State, colors: &palette::Colors, t: &tok::Theme) -> El {
         .fill(track)
         .hit()
         .role("switch")
-        .label("Wi-Fi")
+        .label(i18n::t(Msg::WifiTitle))
         .on_press(|state: &mut State| {
             if !state.data.unavailable {
                 state
@@ -1158,14 +1169,18 @@ fn current_row(
                 .hover(t.hover)
                 .hit()
                 .role("button")
-                .label("Disconnect")
+                .label(i18n::t(Msg::WifiDisconnect))
                 .on_press(move |state: &mut State| {
                     state.commands.command(provider::Command::Disconnect {
                         active: active.clone(),
                         device: device.clone(),
                     });
                 })
-                .child(text("Disconnect").font(type_::LABEL).color(colors.variant)),
+                .child(
+                    text(i18n::t(Msg::WifiDisconnect))
+                        .font(type_::LABEL)
+                        .color(colors.variant),
+                ),
         )
 }
 
@@ -1252,9 +1267,9 @@ fn list(
     // Wi-Fi off or NetworkManager gone: the saved rows would not activate, so say why instead
     // of offering them.
     let notice = if state.data.unavailable {
-        Some("NetworkManager unavailable")
+        Some(i18n::t(Msg::NetworkUnavailable))
     } else if !state.data.wireless {
-        Some("Wi-Fi off")
+        Some(i18n::t(Msg::NetworkWifiOff))
     } else {
         None
     };
@@ -1267,7 +1282,7 @@ fn list(
         );
     }
     if !sections.known.is_empty() {
-        list = list.child(section_title("Known networks", colors));
+        list = list.child(section_title(&i18n::t(Msg::WifiKnownNetworks), colors));
         for (saved, network) in &sections.known {
             list = list.child(match network {
                 Some(network) => {
@@ -1278,14 +1293,14 @@ fn list(
         }
     }
     if !sections.available.is_empty() {
-        list = list.child(section_title("Available networks", colors));
+        list = list.child(section_title(&i18n::t(Msg::WifiAvailableNetworks), colors));
         for network in &sections.available {
             list = list.child(network_row(state, network, colors, t, reduced_motion, None));
         }
     }
     if sections.known.is_empty() && sections.available.is_empty() {
         list = list.child(
-            text("No networks")
+            text(i18n::t(Msg::WifiNoNetworks))
                 .font(type_::LABEL)
                 .color(colors.variant)
                 .padding(8.0),
@@ -1338,7 +1353,9 @@ fn saved_row(
         .hover(t.hover)
         .hit()
         .role("button")
-        .label(format!("Connect to {}", saved.ssid))
+        .label(i18n::t(Msg::WifiConnectTo {
+            ssid: saved.ssid.clone(),
+        }))
         .on_press(move |state: &mut State| begin_connect_saved(state, &target))
         .child(if connecting {
             fan(Pose::Connecting, colors, reduced_motion)
@@ -1384,7 +1401,11 @@ fn forget_button(
 ) -> El {
     let confirming = state.confirm_forget.as_ref() == Some(&saved.profile);
     let target = saved.clone();
-    text(if confirming { "forget?" } else { "forget" })
+    text(if confirming {
+        i18n::t(Msg::WifiForgetConfirm)
+    } else {
+        i18n::t(Msg::WifiForget)
+    })
         .font(ACTION)
         .color(if confirming {
             colors.accent
@@ -1398,7 +1419,9 @@ fn forget_button(
         .hover(t.hover)
         .hit()
         .role("button")
-        .label(format!("Forget {}", saved.ssid))
+        .label(i18n::t(Msg::WifiForgetSsid {
+            ssid: saved.ssid.clone(),
+        }))
         .on_press(move |state: &mut State| forget_press(state, &target))
 }
 
@@ -1495,7 +1518,7 @@ fn secret_editor(
     let target = network.clone();
     let enabled = state.secret.text.chars().count() >= 8;
     let submit = target.clone();
-    let mut button = text("Connect")
+    let mut button = text(i18n::t(Msg::WifiConnect))
         .font(type_::LABEL)
         .color(if enabled { colors.base } else { colors.variant.alpha(0.5) })
         .h(24.0)
@@ -1504,7 +1527,7 @@ fn secret_editor(
         .radius(6.0)
         .hit()
         .role("button")
-        .label("Connect")
+        .label(i18n::t(Msg::WifiConnect))
         .on_press(move |state: &mut State| {
             if state.secret.text.chars().count() >= 8 {
                 let secret = state.secret.text.clone();
@@ -1530,7 +1553,7 @@ fn secret_editor(
                 .px(8.0)
                 .radius(7.0)
                 .fill(t.control_track)
-                .placeholder("Password", colors.variant.alpha(0.6))
+                .placeholder(i18n::t(Msg::WifiPassword), colors.variant.alpha(0.6))
                 .single_line()
                 .secure()
                 .autofocus()
@@ -1556,10 +1579,10 @@ fn footer(colors: &palette::Colors, t: &tok::Theme) -> El {
         .hover(t.hover)
         .hit()
         .role("button")
-        .label("Network settings…")
+        .label(i18n::t(Msg::WifiSettings))
         .on_press(|state: &mut State| open_details(state))
         .child(
-            text("Network settings…")
+            text(i18n::t(Msg::WifiSettings))
                 .font(type_::LABEL)
                 .color(colors.variant),
         )

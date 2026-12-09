@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use rune::tok;
 use rune::{Color, El, LineCap, LoopSpec, OverlayHandle, Shape, Spring, canvas, el, row};
 
+use crate::i18n::{self, Msg};
 use crate::palette;
 
 pub mod config;
@@ -425,16 +426,25 @@ pub fn view(
 
 /// The accessible label, spoken instead of the drawing.
 fn label(reading: Reading) -> String {
-    let status = match reading.status {
-        Status::Discharging => "discharging",
-        Status::Charging => "charging",
-        Status::Plugged => "plugged in",
-        Status::Full => "full",
-    };
-    format!(
-        "Battery {}%, {:.1} W, {}",
-        reading.capacity, reading.power, status
-    )
+    let power = format!("{:.1}", reading.power);
+    match reading.status {
+        Status::Discharging => i18n::t(Msg::BatteryDischarging {
+            capacity: reading.capacity as u32,
+            power,
+        }),
+        Status::Charging => i18n::t(Msg::BatteryCharging {
+            capacity: reading.capacity as u32,
+            power,
+        }),
+        Status::Plugged => i18n::t(Msg::BatteryPluggedIn {
+            capacity: reading.capacity as u32,
+            power,
+        }),
+        Status::Full => i18n::t(Msg::BatteryFull {
+            capacity: reading.capacity as u32,
+            power,
+        }),
+    }
 }
 
 #[cfg(test)]

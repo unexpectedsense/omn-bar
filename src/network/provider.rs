@@ -18,6 +18,7 @@ use zbus::message::Type;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 use zbus::MatchRule;
 
+use crate::i18n::{self, Msg};
 use crate::network::backend::{self, Backend, DnsOutcome, Progress, Tracked};
 use crate::network::{Attempt, Bandwidth, Kind, Known, Network, Outcome, PanelData, Path, Snapshot, nm};
 
@@ -579,13 +580,13 @@ impl Provider {
         match result {
             Ok(DnsOutcome::Applied) => {}
             Ok(DnsOutcome::SavedOnly) => {
-                let text = "Saved; it will apply on the next connection".to_owned();
+                let text = i18n::t(Msg::WifiDnsSaved);
                 self.panel.dns.notice = Some(text.clone());
                 self.dns_message = Some(DnsMessage::Notice(text));
             }
             Err(err) => {
                 eprintln!("omn-bar: network: dns: {}", err.0);
-                let text = "Couldn't apply the DNS".to_owned();
+                let text = i18n::t(Msg::WifiDnsFailed);
                 self.panel.dns.error = Some(text.clone());
                 self.dns_message = Some(DnsMessage::Error(text));
             }

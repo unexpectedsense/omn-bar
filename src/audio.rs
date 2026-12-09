@@ -54,7 +54,7 @@ pub struct Source {
     pub description: String,
 }
 
-/// The default source's volume and mute, read from `wpctl`. Its absence hides the whole `Entrada`
+/// The default source's volume and mute, read from `wpctl`. Its absence hides the whole `Input`
 /// section: without a readable level there is nothing to show or to slide.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InputLevel {
@@ -83,8 +83,8 @@ pub struct Snapshot {
     pub sinks: Vec<Sink>,
     pub default_sink: String,
     pub available: bool,
-    /// A short, fixed message for the card. Never a command's own text.
-    pub error: Option<&'static str>,
+    /// A short message for the card, translated when it is drawn. Never a command's own text.
+    pub error: Option<crate::i18n::Msg>,
     pub cards: Vec<Card>,
     pub busy: bool,
     pub sources: Vec<Source>,

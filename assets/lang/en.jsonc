@@ -1,0 +1,117 @@
+{
+  // meta: how this language is shown in the selector.
+  "meta": {
+    "code": "en",
+    "name": "English",
+    "name_en": "English",
+    "abbr": "EN",
+    "format_version": 1
+  },
+  // Date names, Monday first (ISO). The bar draws the short forms in upper case.
+  "date": {
+    "days": ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+    "days_short": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+    "months": ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"],
+    "months_short": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+  },
+  // Strings. Keys are stable English ids; {name} marks a named placeholder.
+  // Copy this file to add a language: change meta and translate the values.
+  "strings": {
+    // The temporary Bluetoooth text button in the status row.
+    "bar.bluetooth": "bluetooth",
+    // The volume icon's accessible label.
+    "bar.sound": "Sound",
+    // The Bluetooth icon's accessible label.
+    "bar.bluetooth_accessible": "Bluetooth",
+    // The control button's accessible label and tooltip.
+    "bar.control_center": "Control Center",
+    // A workspace's accessible label when it has no name.
+    "bar.workspace": "Workspace {index}",
+    // A workspace's accessible label with its niri name.
+    "bar.workspace_named": "Workspace {index} ({name})",
+    // Battery's accessible label, one per charge state.
+    "battery.discharging": "Battery {capacity}%, {power} W, discharging",
+    "battery.charging": "Battery {capacity}%, {power} W, charging",
+    "battery.plugged_in": "Battery {capacity}%, {power} W, plugged in",
+    "battery.full": "Battery {capacity}%, {power} W, full",
+    // The network module's tooltip headline.
+    "network.ssid_frequency": "{ssid} ({frequency} GHz)",
+    "network.ethernet": "Ethernet",
+    "network.disconnected": "Disconnected",
+    "network.wifi_off": "Wi-Fi off",
+    "network.unavailable": "NetworkManager unavailable",
+    // The network module's accessible label.
+    "network.connecting_to": "Connecting to {ssid}",
+    "network.connecting": "Connecting",
+    "network.wifi_limited": "Wi-Fi limited",
+    "network.wifi_bars": "Wi-Fi {ssid}, {bars} bars",
+    // The Wi-Fi card.
+    "wifi.scanning": "Scanning…",
+    "wifi.disconnect": "Disconnect",
+    "wifi.known_networks": "Known networks",
+    "wifi.available_networks": "Available networks",
+    "wifi.no_networks": "No networks",
+    "wifi.connect_to": "Connect to {ssid}",
+    "wifi.forget": "forget",
+    "wifi.forget_confirm": "forget?",
+    "wifi.forget_ssid": "Forget {ssid}",
+    "wifi.connect": "Connect",
+    "wifi.password": "Password",
+    "wifi.settings": "Network settings…",
+    "wifi.couldnt_connect_password": "Couldn't connect; check the password",
+    "wifi.couldnt_connect": "Couldn't connect",
+    "wifi.open_portal": "Open captive portal",
+    "wifi.portal_note": "Sign in or accept the network's terms to get online.",
+    "wifi.automatic": "Automatic",
+    "wifi.title": "Wi-Fi",
+    "wifi.dhcp": "DHCP",
+    "wifi.signal": "Signal",
+    "wifi.frequency": "Frequency",
+    "wifi.dns_in_use": "DNS in use",
+    "wifi.dns_server": "DNS SERVER",
+    "wifi.custom": "Custom",
+    "wifi.no_saved_profile": "This network has no saved profile",
+    "wifi.vpn_dns": "VPN active: DNS may be set by the VPN",
+    "wifi.apply": "Apply",
+    "wifi.back": "Back",
+    "wifi.connected": "CONNECTED",
+    "wifi.sign_in_required": "SIGN-IN REQUIRED",
+    "wifi.dns_saved": "Saved; it will apply on the next connection",
+    "wifi.dns_failed": "Couldn't apply the DNS",
+    // The sound card.
+    "sound.title": "Sound",
+    "sound.output": "Output",
+    "sound.changing": "Changing…",
+    "sound.input": "Input",
+    "sound.no_input_devices": "No input devices",
+    "sound.no_output_devices": "No output devices",
+    "sound.audio_unavailable": "Audio unavailable",
+    "sound.settings": "Sound settings…",
+    "sound.settings_accessible": "Sound settings",
+    "sound.mute": "Mute",
+    "sound.unmute": "Unmute",
+    "sound.mute_input": "Mute input",
+    "sound.unmute_input": "Unmute input",
+    "sound.use": "Use {device}",
+    "sound.activate": "Activate {label}",
+    "sound.candidate": "{description} (activate)",
+    // Short messages the sound card shows when an action fails.
+    "sound.error.open_settings": "Couldn't open Sound settings",
+    "sound.error.mute": "Couldn't mute the audio",
+    "sound.error.mute_input": "Couldn't mute the input",
+    "sound.error.change_output": "Couldn't change the output",
+    "sound.error.change_input": "Couldn't change the input",
+    "sound.error.identify_output": "Couldn't identify the new output",
+    "sound.error.change_profile": "Couldn't change the profile",
+    "sound.error.change_volume": "Couldn't change the volume",
+    "sound.error.change_input_volume": "Couldn't change the input volume",
+    "sound.error.enable": "Couldn't enable the audio",
+    "sound.error.read": "Couldn't read the audio",
+    // The control card and its language selector.
+    "control.title": "Control Center",
+    "control.look_and_feel": "Look & feel",
+    "control.thick_borders": "Thick borders",
+    "control.language": "Language",
+    "control.language_auto": "Automatic"
+  }
+}
