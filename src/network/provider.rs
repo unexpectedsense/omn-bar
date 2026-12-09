@@ -37,11 +37,9 @@ const SYSFS: &str = "/sys/class/net";
 
 /// Everything the bar and the panel ask the provider to do.
 pub enum Command {
-    Wake,
     Interest,
     PanelOpened,
     PanelClosed,
-    Scan,
     Connect {
         target: Network,
         secret: Option<String>,
@@ -67,8 +65,8 @@ pub enum Event {
         path: Path,
         changed: Vec<String>,
     },
-    AccessPointAdded(Path),
-    AccessPointRemoved(Path),
+    AccessPointAdded,
+    AccessPointRemoved,
     NamePresent(bool),
 }
 
@@ -286,13 +284,13 @@ fn watch_signals(commands: Commands, tracked: Arc<RwLock<Tracked>>) {
                     }
                 }
                 "AccessPointAdded" | "AccessPointRemoved" => {
-                    let Ok((ap,)) = message.body().deserialize::<(OwnedObjectPath,)>() else {
+                    let Ok((_ap,)) = message.body().deserialize::<(OwnedObjectPath,)>() else {
                         continue;
                     };
                     if member == "AccessPointAdded" {
-                        Event::AccessPointAdded(ap)
+                        Event::AccessPointAdded
                     } else {
-                        Event::AccessPointRemoved(ap)
+                        Event::AccessPointRemoved
                     }
                 }
                 "NewConnection" | "ConnectionRemoved" => {
@@ -650,7 +648,6 @@ impl Provider {
 
     fn command(&mut self, command: Command) {
         match command {
-            Command::Wake => {}
             Command::Interest => {
                 if self.interest.active() {
                     self.sample();
@@ -678,7 +675,6 @@ impl Provider {
                     }
                 }
             }
-            Command::Scan => self.scan(),
             Command::SetWireless(on) => {
                 if let Some(backend) = self.backend.as_mut() {
                     if let Err(err) = backend.set_wireless(on) {
@@ -838,7 +834,7 @@ impl Provider {
                     self.refresh();
                 }
             }
-            Event::AccessPointAdded(_) | Event::AccessPointRemoved(_) => {
+            Event::AccessPointAdded | Event::AccessPointRemoved => {
                 if self.panel_opens > 0 {
                     self.refresh();
                 }

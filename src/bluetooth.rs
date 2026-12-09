@@ -39,15 +39,12 @@ const SPINE: f32 = 20.0;
 /// The stroke on the grid: the point weight divided by the scale, so it lands on
 /// [`STROKE`] in points.
 const GRID_STROKE: f32 = STROKE / SCALE;
-/// The ink box's height on the grid, stroke included: the spine runs 2→22, and
-/// the round join at each end adds half the stroke beyond it.
-const GRID_INK_HEIGHT: f32 = SPINE + GRID_STROKE;
 /// The ink box's width on the grid: from the left corners (x=7) to the right
 /// vertices (x=17), plus the stroke's round joins on both sides.
 const GRID_INK_WIDTH: f32 = (17.0 - 7.0) + GRID_STROKE;
 
-/// The grid scale, measured from the real ink box: 13.4 pt of ink over
-/// [`GRID_INK_HEIGHT`] grid units, with [`STROKE`] of that being the stroke itself.
+/// The grid scale, measured from the real ink box: the spine's 20 grid units carry the 13.4 pt
+/// ink less the 1.4 pt stroke, which is not scaled.
 pub const SCALE: f32 = (SLOT_H - STROKE) / SPINE;
 /// The slot: the ink's real height, and its real width at that scale.
 pub const SLOT_W: f32 = GRID_INK_WIDTH * SCALE + SLOT_PAD;

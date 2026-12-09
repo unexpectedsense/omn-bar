@@ -12,9 +12,6 @@ pub(crate) const TIP_ROOM: f32 = 76.0;
 /// The overlay surface: the bar plus the tooltip tail.
 pub(crate) const WINDOW_H: f32 = SURFACE + TIP_ROOM;
 
-pub(crate) const CLOCK: TextStyle = TextStyle::new(12.5, 600.0)
-    .family(Family::Named("Inter"))
-    .features("'tnum' 1");
 /// The launcher's glyph (U+F108, a desktop) comes from a Nerd Font: name the families that carry
 /// it, or Rune draws its missing-glyph box with the code point. The list is tried in order and
 /// falls back to the sans slot when none is installed.

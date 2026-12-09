@@ -168,7 +168,6 @@ fn right(
     }
     let right = right
         .child(bluetooth_button(colors, t))
-        // .child(text(s.clock.time.clone()).font(CLOCK).color(colors.base))
         .child(
             el()
                 .key("status-divider")
