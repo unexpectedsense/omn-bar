@@ -409,7 +409,7 @@ pub fn view(
         .role("image")
         .label(label(reading))
         .h(HIT_H)
-        .px(4.0)
+        .px(2.0)
         .center()
         .hover(t.hover)
         .hit()
