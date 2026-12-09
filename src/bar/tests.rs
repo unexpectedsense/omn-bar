@@ -1,5 +1,7 @@
 //! Render and layout tests for the bar, read from the accessibility tree.
 
+use rune::time::LocalTime;
+
 use crate::*;
 
 #[test]
