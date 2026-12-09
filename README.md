@@ -567,6 +567,17 @@ layer-rule {
 Compositors without behind-window blur draw the tint alone, a little denser so content stays
 readable. `RUNE_SYSTEM_MATERIAL=off` forces that path.
 
+## Fonts
+
+Every text on the bar is set in Inter, looked up on the system. The static `Inter` collection
+fontconfig exposes resolves only regular, medium and bold: a request for 300 lands on regular and
+a request for 900 lands on bold, so a pair meant to read black against light comes out bold
+against regular. When a weight below 400 or above 700 matters, name the variable family first:
+`Family::Named("Inter Variable, Inter")`. The variable face carries the full `wght` axis, while
+the static family stays last as a fallback; the comma list is a CSS family list, tried in order
+before the sans slot. The empty-workspace greeting uses this so `World` draws in a real light
+against a real black `Hello`.
+
 ## Built with Rune
 
 `Cargo.toml` pins `anomalyco/rune` at

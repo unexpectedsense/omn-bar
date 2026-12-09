@@ -9,7 +9,7 @@
 //! part of the same bar. Icons keep their glyph faces through the fallback chain.
 
 use rune::text::advance;
-use rune::{El, Family, Image, SurfaceFit, TextStyle, col, el, row, text};
+use rune::{El, Family, Image, Span, SurfaceFit, TextStyle, col, el, rich, row, text};
 
 use crate::apps;
 use crate::palette;
@@ -35,12 +35,19 @@ const TIME: TextStyle = TextStyle::new(18.3, 600.0)
 /// `apps.jsonc` can ask for the italic face, and [`group`] then draws the name with it.
 const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY);
 /// The empty workspace's greeting: Inter at a size up, black and upright, so it reads as a
-/// message rather than as an app name.
-const HELLO: TextStyle = TextStyle::new(16.0, 900.0).family(Family::Named("Inter"));
+/// message rather than as an app name. The variable family comes first because the static
+/// Inter collection only resolves regular, medium and bold, clamping 900 to bold; the greeting
+/// needs a real black so the lighter half can contrast with it.
+const HELLO: TextStyle = TextStyle::new(16.0, 900.0).family(Family::Named("Inter Variable, Inter"));
 /// The empty workspace's greeting: one word, no spaces. It has no descenders, so its cap height
 /// sits half a point below the line box's centre; [`GREETING_LIFT`] raises it back to the middle.
 const GREETING: &str = "HelloWorld";
 const GREETING_LIFT: f32 = 0.5;
+/// The byte where the greeting's second half starts, set in a lighter face so the two parts
+/// still tell apart without a space between them.
+const GREETING_SPLIT: usize = 5;
+/// The lighter face for the greeting's second half.
+const GREETING_WEIGHT: f32 = 300.0;
 
 /// The pill's height, and the room each half keeps from its edge.
 pub const PILL_H: f32 = 26.0;
@@ -177,7 +184,16 @@ pub fn group(
         }
         app_half = app_half.child(drawing);
     }
-    let mut label = text(label.to_owned()).font(font).color(app_ink);
+    let mut label = match state {
+        AppState::Empty => rich(
+            GREETING,
+            vec![Span::new(GREETING_SPLIT, GREETING.len()).weight(GREETING_WEIGHT)],
+        )
+        .no_wrap_range(0..GREETING.len()),
+        AppState::Normal | AppState::Alone => text(label.to_owned()),
+    }
+    .font(font)
+    .color(app_ink);
     if state == AppState::Empty {
         label = label.offset(0.0, -GREETING_LIFT);
     }
