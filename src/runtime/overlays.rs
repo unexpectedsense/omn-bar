@@ -5,7 +5,10 @@ use rune::{
     OverlayOptions, OverlaySpec, ScreenEdge, WaylandLayer,
 };
 
-use crate::{Bar, SURFACE, audio, control_center, network, palette, settings, sound};
+use crate::{
+    Bar, SURFACE, WINDOW_H, audio, bar, control_center, items_setup, network, palette, settings,
+    sound, view,
+};
 
 use super::client;
 
@@ -180,4 +183,43 @@ pub(super) fn sound(
     let sound_installed = sound_handle.clone();
     sound_handle.update(move |state, _| state.set_handle(sound_installed.clone()));
     sound_handle
+}
+
+/// The bar itself: one overlay per display, anchored to the top edge and reserving its height.
+pub(super) fn bar(
+    app: &mut App<Bar>,
+    display: &Display,
+    setup: bar::Setup,
+) -> OverlayHandle<Bar> {
+    let width = setup.width;
+    let handle = app.overlay(
+        OverlaySpec {
+            name: "omn-bar",
+            size: (width, WINDOW_H),
+            edge: ScreenEdge::Top,
+            margin: 0.0,
+            align: Align::Start,
+            inset: 0.0,
+            interactive: true,
+            view,
+        }
+        .options(OverlayOptions {
+            display: client::target(display),
+            input: OverlayInput::Regions,
+            prewarm: true,
+            ..Default::default()
+        })
+        // Maximized windows start below the bar instead of under it.
+        .wayland_layer(WaylandLayer::Top)
+        .exclusive_zone(ExclusiveZone::Reserve(SURFACE as u32))
+        .span_edge(true)
+        // Rasterizes the configured drawings with this display's scale, before the first
+        // frame, and hands the overlay's waker to the image cache so a late decode
+        // redraws the bar.
+        .setup(items_setup)
+        .poll(bar::poll),
+        Bar::for_display(setup),
+    );
+    handle.show();
+    handle
 }

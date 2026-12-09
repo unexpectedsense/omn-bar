@@ -2,6 +2,7 @@
 
 use rune::time::LocalTime;
 
+use super::*;
 use crate::*;
 
 #[test]

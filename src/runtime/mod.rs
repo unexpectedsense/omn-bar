@@ -3,15 +3,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use rune::{
-    Align, AnyWindowSpec, App, AppSpec, ExclusiveZone, Live,
-    OverlayHandle, OverlayInput, OverlayOptions, OverlaySpec, RunOptions, ScreenEdge, WaylandLayer,
-    WindowSpec,
-};
+use rune::{AnyWindowSpec, App, AppSpec, OverlayHandle, RunOptions, WindowSpec};
 
 use crate::{
-    Bar, SURFACE, WINDOW_H, apps, audio, bar, battery, control_center, i18n, init, items, items_json,
-    items_setup, network, niri, palette, poll, settings, sound, usage, view, wheel,
+    Bar, WINDOW_H, apps, audio, bar, battery, control_center, i18n, items_json, network, niri,
+    palette, settings, sound, usage, view,
 };
 
 pub(crate) mod client;
@@ -77,9 +73,9 @@ pub(crate) fn run() {
     rune::run_windows_with(RunOptions { accessory: true }, move |displays| {
         let model = Arc::new(niri::Model::default());
         let mut app = App::new(AppSpec {
-            poll: Some(poll),
+            poll: Some(bar::poll),
             scenes: bar::previews::SCENES,
-            ..AppSpec::new("omn-bar", (1280.0, WINDOW_H), init, view)
+            ..AppSpec::new("omn-bar", (1280.0, WINDOW_H), bar::init, view)
         })
         .windowless();
         let (network_commands, provider_rx) = network::provider::channel();
@@ -123,65 +119,23 @@ pub(crate) fn run() {
                 &sound_settings,
             );
             sounds.push(sound_handle.clone());
-            let handle = app.overlay(
-                OverlaySpec {
-                    name: "omn-bar",
-                    size: (width, WINDOW_H),
-                    edge: ScreenEdge::Top,
-                    margin: 0.0,
-                    align: Align::Start,
-                    inset: 0.0,
-                    interactive: true,
-                    view,
-                }
-                .options(OverlayOptions {
-                    display: client::target(display),
-                    input: OverlayInput::Regions,
-                    prewarm: true,
-                    ..Default::default()
-                })
-                // Maximized windows start below the bar instead of under it.
-                .wayland_layer(WaylandLayer::Top)
-                .exclusive_zone(ExclusiveZone::Reserve(SURFACE as u32))
-                .span_edge(true)
-                // Rasterizes the configured drawings with this display's scale, before the first
-                // frame, and hands the overlay's waker to the image cache so a late decode
-                // redraws the bar.
-                .setup(items_setup)
-                .poll(poll),
-                Bar {
-                    model: model.clone(),
-                    output: display.name.clone(),
-                    clock: crate::Clock::now(),
-                    palette,
-                    names: names.clone(),
-                    icons: apps::Icons::default(),
-                    specs: specs.clone(),
-                    items: items::Items::default(),
-                    hovered: None,
-                    battery: battery::State::default(),
-                    battery_config: battery_config.clone(),
-                    network: network::State::default(),
-                    network_rect: [0.0; 4],
-                    network_panel: Some(panel_handle),
-                    controls_rect: [0.0; 4],
-                    controls_panel: Some(control_handle),
-                    sound_rect: [0.0; 4],
-                    sound_panel: Some(sound_handle),
-                    audio: audio::Level::default(),
-                    audio_commands: audio_commands.clone(),
-                    network_commands: network_commands.clone(),
-                    network_interest: network_interest.clone(),
-                    scale: display.scale as f32,
-                    width,
-                    waker: None,
-                    wheels: wheel::Deck::new(wheel::CPU_VALUE, wheel::RAM_VALUE),
-                    usage: usage::Reading::default(),
-                    slide: Live::new([0.0, 0.0]),
-                    fade: Live::new(1.0),
-                },
-            );
-            handle.show();
+            let setup = bar::Setup {
+                model: model.clone(),
+                output: display.name.clone(),
+                width,
+                scale: display.scale as f32,
+                palette,
+                names: names.clone(),
+                specs: specs.clone(),
+                battery_config: battery_config.clone(),
+                network_panel: Some(panel_handle),
+                controls_panel: Some(control_handle),
+                sound_panel: Some(sound_handle),
+                audio_commands: audio_commands.clone(),
+                network_commands: network_commands.clone(),
+                network_interest: network_interest.clone(),
+            };
+            let handle = overlays::bar(&mut app, display, setup);
             bars.push(handle);
         }
         // A language change reaches every surface through this hook: the bar relabels its clock
