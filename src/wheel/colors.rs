@@ -102,5 +102,9 @@ mod tests {
             );
         }
         assert!(palette_start < palette_end);
+        assert!(
+            !include_str!("view.rs").contains("ink(\"#"),
+            "the view must ask the palette for every colour"
+        );
     }
 }
