@@ -319,7 +319,9 @@ const BODY_W: f32 = 20.0;
 const BODY_H: f32 = 11.0;
 const BODY_RADIUS: f32 = 3.0;
 const BORDER: f32 = 1.15;
-const GAP: f32 = 1.6;
+/// The space between the outline and the fill. It leaves the fill a whole 6 pt tall, so at 1x
+/// both vertical gaps round to the same pixel instead of the bottom one reading wider.
+const GAP: f32 = 1.35;
 /// The terminal to the body's right.
 const NUB_W: f32 = 1.8;
 const NUB_H: f32 = 4.5;
@@ -638,6 +640,14 @@ mod tests {
         assert_eq!(tooltip(discharging), "5.0W↓ 85%");
         let charging = Reading { capacity: 42, status: Status::Charging, power: 18.4 };
         assert_eq!(tooltip(charging), "18.4W↑ 42%");
+    }
+
+    #[test]
+    fn the_fill_is_a_whole_number_of_points_tall() {
+        // At 1x a fractional height rounds the top gap to one pixel and the bottom to two, so
+        // the fill looks sunk. Keeping it whole makes both gaps round alike at every scale.
+        let height = BODY_H - 2.0 * (BORDER + GAP);
+        assert!((height - 6.0).abs() < 1e-6, "the fill is {height} pt tall");
     }
 
     #[test]
