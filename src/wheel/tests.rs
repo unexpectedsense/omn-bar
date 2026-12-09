@@ -1,0 +1,621 @@
+//! The wheel's tests: belts, geometry, colours, motion and the drawn picture.
+
+use rune::TextStyle;
+use rune::text::advance;
+
+use super::state::{
+    Direction, RAM_LABEL, WHEEL_ANIM_MS_MAX, WHEEL_ANIM_MS_MIN, WHEEL_MAX_TRAVEL, WHEEL_PAD,
+    WHEEL_ROW_MS, Wheel, rest_rows,
+};
+use super::view::{
+    RowLayout, WHEEL_FAMILY, WHEEL_FEATURES, WHEEL_WEIGHT, digit_style, drawn_rows, level_color,
+    row_layout, row_layout_with, row_opacity, shown_value, window_rect,
+};
+use super::*;
+use crate::SURFACE;
+use crate::usage::Reading;
+
+fn close(a: f32, b: f32) -> bool {
+    (a - b).abs() < 1e-4
+}
+
+#[test]
+fn the_window_keeps_the_bar_height_less_a_margin_at_each_end() {
+    assert_eq!(BAR_H, SURFACE);
+    assert_eq!(WHEEL_V_MARGIN, 1.5);
+    assert_eq!(WHEEL_H, BAR_H - 2.0 * WHEEL_V_MARGIN);
+    assert_eq!(WHEEL_H, 30.0);
+    assert_eq!(window_rect(), [0.0, 0.0, 44.0, WHEEL_H]);
+}
+
+#[test]
+fn the_vertical_metrics_scale_with_the_window_height() {
+    assert!(close(WHEEL_RADIUS / WHEEL_H, 0.54));
+    assert!(
+        (0.36..=0.44).contains(&WHEEL_FONT_RATIO),
+        "the tunable ratio stays within the tested range"
+    );
+    assert!(close(WHEEL_FONT_SIZE / WHEEL_H, WHEEL_FONT_RATIO));
+    for h in [WHEEL_H, 36.0, 50.0] {
+        let r = WHEEL_RADIUS / WHEEL_H * h;
+        let font = WHEEL_FONT_SIZE / WHEEL_H * h;
+        assert!(close(font / h, WHEEL_FONT_RATIO));
+        let near = row_layout_with(h, 1.0);
+        assert!(close(near.y, r * WHEEL_STEP_ANGLE.sin()));
+    }
+}
+
+#[test]
+fn an_integer_position_centres_its_own_row() {
+    let layout = row_layout(0.0);
+    assert_eq!(layout.y, 0.0);
+    assert_eq!(layout.scale, 1.0);
+    assert_eq!(layout.opacity, 1.0);
+}
+
+#[test]
+fn the_neighbours_mirror_each_other() {
+    let up = row_layout(-1.0);
+    let down = row_layout(1.0);
+    assert!(close(up.y, -down.y));
+    assert!(close(down.y, WHEEL_RADIUS * WHEEL_STEP_ANGLE.sin()));
+    assert!(up.y < 0.0 && down.y > 0.0, "positive y is downward");
+    assert_eq!(up.scale, down.scale);
+    assert_eq!(up.opacity, down.opacity);
+}
+
+#[test]
+fn the_row_centre_is_the_sinusoid_and_does_not_shrink_with_the_scale() {
+    let one = row_layout(1.0);
+    let expected = WHEEL_RADIUS * WHEEL_STEP_ANGLE.sin();
+    assert!(close(one.y, expected), "the centre stays on the cylinder");
+    assert!(one.scale < 1.0, "the neighbour is drawn smaller");
+    assert!(
+        !close(one.y, expected * one.scale),
+        "the centre is not the scaled offset; the transform does the shrinking"
+    );
+    let half = row_layout(0.5);
+    assert!(close(
+        half.y,
+        WHEEL_RADIUS * (0.5 * WHEEL_STEP_ANGLE).sin()
+    ));
+}
+
+#[test]
+fn scale_and_opacity_fall_with_distance() {
+    let rows: Vec<_> = (0..=3).map(|d| row_layout(d as f32)).collect();
+    for pair in rows.windows(2) {
+        assert!(pair[1].scale <= pair[0].scale);
+        assert!(pair[1].opacity <= pair[0].opacity);
+    }
+    assert!(rows[1].scale < rows[0].scale);
+    assert!(rows[1].opacity < rows[0].opacity);
+    assert_eq!(rows[3].opacity, 0.0);
+}
+
+#[test]
+fn opacity_fades_from_full_to_nothing_at_one_and_a_half_rows() {
+    assert_eq!(row_opacity(0.0), 1.0);
+    assert_eq!(row_opacity(0.5), 0.75);
+    assert_eq!(row_opacity(1.0), 0.5);
+    assert_eq!(row_opacity(1.25), 0.25);
+    assert_eq!(row_opacity(1.5), 0.0);
+    assert_eq!(row_opacity(2.0), 0.0);
+    assert_eq!(row_opacity(-0.5), row_opacity(0.5));
+}
+
+#[test]
+fn a_half_position_splits_the_two_rows() {
+    let low = row_layout(-0.5);
+    let high = row_layout(0.5);
+    assert!(close(low.y, -high.y));
+    assert!(close(high.y, WHEEL_RADIUS * (0.5 * WHEEL_STEP_ANGLE).sin()));
+    assert!(low.y < 0.0 && high.y > 0.0);
+    assert_eq!(low.scale, high.scale);
+    assert_eq!(low.opacity, high.opacity);
+    assert_eq!(low.opacity, 0.75);
+}
+
+#[test]
+fn a_hundred_fits_across_the_tunable_range() {
+    for ratio in [0.36, WHEEL_FONT_RATIO, 0.44] {
+        let style = TextStyle::new(ratio * WHEEL_H, WHEEL_WEIGHT)
+            .family(WHEEL_FAMILY)
+            .features(WHEEL_FEATURES);
+        let width = advance("100", style);
+        assert!(
+            width <= WHEEL_W - 2.0 * WHEEL_EDGE_W,
+            "\"100\" is {width} wide at ratio {ratio} in a {} pt window",
+            WHEEL_W
+        );
+    }
+}
+
+#[test]
+fn the_central_colour_changes_at_the_thresholds() {
+    let colors = wheel_colors(true);
+    assert_eq!(level_color(&colors, 0), colors.text_normal);
+    assert_eq!(level_color(&colors, 70), colors.text_normal);
+    assert_eq!(level_color(&colors, 71), colors.text_warn);
+    assert_eq!(level_color(&colors, 90), colors.text_warn);
+    assert_eq!(level_color(&colors, 91), colors.text_critical);
+    assert_eq!(level_color(&colors, 100), colors.text_critical);
+}
+
+#[test]
+fn the_fixed_meters_start_on_their_values() {
+    let cpu = WheelMeter::rest(CPU_LABEL, CPU_VALUE);
+    let ram = WheelMeter::rest(RAM_LABEL, RAM_VALUE);
+    assert_eq!(cpu.rows, rest_rows(63));
+    assert_eq!(ram.rows, rest_rows(88));
+    assert_eq!(cpu.pos, WHEEL_PAD as f32);
+    assert_eq!(ram.pos, WHEEL_PAD as f32);
+    assert_eq!(cpu.rows[WHEEL_PAD], 63);
+    assert_eq!(ram.rows[WHEEL_PAD], 88);
+}
+
+#[test]
+fn a_short_hop_keeps_every_integer_between_the_two_values() {
+    let one = belt(63, 64);
+    assert_eq!(one.rows, (60..=67).collect::<Vec<_>>());
+    assert_eq!((one.start, one.end), (3, 4));
+    assert_eq!(one.direction, Direction::Up);
+    assert_eq!(one.travel(), 1);
+
+    let five = belt(50, 55);
+    assert_eq!(five.rows, (47..=58).collect::<Vec<_>>());
+    assert_eq!((five.start, five.end), (3, 8));
+    assert_eq!(five.travel(), 5);
+    assert_eq!(five.direction, Direction::Up);
+
+    let back = belt(55, 50);
+    assert_eq!(back.rows, five.rows);
+    assert_eq!((back.start, back.end), (8, 3));
+    assert_eq!(back.travel(), 5);
+    assert_eq!(back.direction, Direction::Down);
+}
+
+#[test]
+fn the_two_worked_examples_roll_exactly_as_specified() {
+    // 75 -> 87: 76, then the fillers 79 and 83, then 86.
+    let up = belt(75, 87);
+    assert_eq!(
+        up.rows,
+        vec![72, 73, 74, 75, 76, 79, 83, 86, 87, 88, 89, 90]
+    );
+    assert_eq!((up.start, up.end), (3, 8));
+    assert_eq!(up.travel(), 5);
+    assert_eq!(up.direction, Direction::Up);
+
+    // 87 -> 23: 24, then 45 and 65, then 86.
+    let down = belt(87, 23);
+    assert_eq!(
+        down.rows,
+        vec![20, 21, 22, 23, 24, 45, 65, 86, 87, 88, 89, 90]
+    );
+    assert_eq!((down.start, down.end), (8, 3));
+    assert_eq!(down.travel(), 5);
+    assert_eq!(down.direction, Direction::Down);
+}
+
+#[test]
+fn a_six_row_jump_compresses_with_two_strict_fillers() {
+    let jump = belt(50, 56);
+    assert_eq!(
+        jump.rows,
+        vec![47, 48, 49, 50, 51, 52, 54, 55, 56, 57, 58, 59]
+    );
+    assert_eq!((jump.start, jump.end), (3, 8));
+    assert_eq!(jump.travel(), 5);
+}
+
+#[test]
+fn the_extremes_keep_the_ring_rows_on_the_belt() {
+    let up = belt(0, 100);
+    assert_eq!(
+        up.rows,
+        vec![-3, -2, -1, 0, 1, 34, 66, 99, 100, 101, 102, 103]
+    );
+    assert_eq!((up.start, up.end), (3, 8));
+    assert_eq!(up.direction, Direction::Up);
+
+    let down = belt(100, 0);
+    assert_eq!(down.rows, up.rows);
+    assert_eq!((down.start, down.end), (8, 3));
+    assert_eq!(down.direction, Direction::Down);
+    assert_eq!(down.rows.len(), WHEEL_PAD * 2 + 6);
+}
+
+#[test]
+fn the_extremes_wrap_to_the_other_end_of_the_ring() {
+    assert_eq!(shown_value(-1), 100);
+    assert_eq!(shown_value(-3), 98);
+    assert_eq!(shown_value(101), 0);
+    assert_eq!(shown_value(103), 2);
+    assert_eq!(shown_value(50), 50);
+
+    // The visible strip at each end is the three rows around the value.
+    let picture = |value| {
+        let mut rows = drawn_rows(&WheelMeter::rest(CPU_LABEL, value));
+        rows.sort_by(|a, b| a.2.y.total_cmp(&b.2.y));
+        rows.into_iter().map(|(_, value, _)| value).collect::<Vec<_>>()
+    };
+    assert_eq!(picture(0), vec![100, 0, 1]);
+    assert_eq!(picture(100), vec![99, 100, 0]);
+    assert_eq!(picture(1), vec![0, 1, 2]);
+    assert_eq!(picture(99), vec![98, 99, 100]);
+}
+
+#[test]
+fn the_ring_wraps_in_the_temporary_belts_too() {
+    // 0 -> 100 opens above 0 with 100 and closes below 100 with 0, matching both rests.
+    let up = belt(0, 100);
+    let at = |pos| {
+        let meter = WheelMeter {
+            label: CPU_LABEL,
+            value: 100,
+            rows: up.rows.clone(),
+            pos,
+            blank: false,
+        };
+        let mut rows = drawn_rows(&meter);
+        rows.sort_by(|a, b| a.2.y.total_cmp(&b.2.y));
+        rows.into_iter().map(|(_, value, _)| value).collect::<Vec<_>>()
+    };
+    assert_eq!(at(up.start as f32), vec![100, 0, 1]);
+    assert_eq!(at(up.end as f32), vec![99, 100, 0]);
+}
+
+#[test]
+fn an_unchanged_value_has_no_belt_to_roll() {
+    let same = belt(63, 63);
+    assert_eq!(same.rows, (60..=66).collect::<Vec<_>>());
+    assert_eq!(same.start, same.end);
+    assert_eq!(same.travel(), 0);
+    assert_eq!(spin_duration_ms(same.travel()), 0);
+    assert!(WheelMeter::spin(CPU_LABEL, 63, 63, 0.0) == WheelMeter::rest(CPU_LABEL, 63));
+}
+
+#[test]
+fn every_belt_is_strictly_monotonic_and_starts_and_ends_on_its_values() {
+    for from in 0..=100 {
+        for to in 0..=100 {
+            let belt = belt(from, to);
+            assert_eq!(belt.rows[belt.start], from, "{from}->{to} start");
+            assert_eq!(belt.rows[belt.end], to, "{from}->{to} end");
+            assert_eq!(
+                belt.travel(),
+                (to - from).unsigned_abs().min(WHEEL_MAX_TRAVEL as u32) as usize,
+                "{from}->{to} travel"
+            );
+            for pair in belt.rows.windows(2) {
+                assert!(
+                    pair[0] < pair[1],
+                    "{from}->{to}: {:?} is not strictly monotonic",
+                    belt.rows
+                );
+            }
+            if (to - from).unsigned_abs() as usize <= WHEEL_MAX_TRAVEL {
+                assert_eq!(belt.rows.len(), (to - from).unsigned_abs() as usize + 7);
+            } else {
+                assert_eq!(belt.rows.len(), WHEEL_PAD * 2 + 6);
+                // The fillers are strictly inside the neighbours and as even as integers go.
+                let [lo, hi] = [belt.rows[4], belt.rows[7]];
+                let [f1, f2] = [belt.rows[5], belt.rows[6]];
+                assert!(lo < f1 && f1 < f2 && f2 < hi);
+                let gaps = [f1 - lo, f2 - f1, hi - f2];
+                assert!(
+                    gaps.iter().max().unwrap() - gaps.iter().min().unwrap() <= 1,
+                    "{from}->{to}: fillers {f1}, {f2} are not evenly spaced"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_seams_stay_outside_the_window_at_both_landings() {
+    for from in 0..=100i32 {
+        for to in 0..=100i32 {
+            if from == to {
+                continue;
+            }
+            let belt = belt(from, to);
+            for (pos, label) in [
+                (belt.start as f32, "start"),
+                (belt.end as f32, "end"),
+            ] {
+                let meter = WheelMeter {
+                    label: CPU_LABEL,
+                    value: to,
+                    rows: belt.rows.clone(),
+                    pos,
+                    blank: false,
+                };
+                let values: Vec<i32> = drawn_rows(&meter).into_iter().map(|r| r.1).collect();
+                for pair in values.windows(2) {
+                    assert_eq!(
+                        pair[1],
+                        (pair[0] + 1).rem_euclid(WHEEL_VALUES),
+                        "{from}->{to} {label}: a seam shows between {} and {}",
+                        pair[0],
+                        pair[1]
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The drawn rows keyed by value, for comparing two pictures without the palette.
+fn picture(meter: &WheelMeter) -> Vec<(i32, RowLayout)> {
+    drawn_rows(meter)
+        .into_iter()
+        .map(|(_, value, layout)| (value, layout))
+        .collect()
+}
+
+#[test]
+fn the_first_and_last_frames_are_the_resting_strips_without_a_pop() {
+    for from in 0..=100i32 {
+        for to in 0..=100i32 {
+            if from == to {
+                continue;
+            }
+            let belt = belt(from, to);
+            let at_start = WheelMeter {
+                label: CPU_LABEL,
+                value: to,
+                rows: belt.rows.clone(),
+                pos: belt.start as f32,
+                blank: false,
+            };
+            assert_eq!(
+                picture(&at_start),
+                picture(&WheelMeter::rest(CPU_LABEL, from)),
+                "{from}->{to}: the first frame differs from the rest strip of {from}"
+            );
+            let at_end = WheelMeter {
+                label: CPU_LABEL,
+                value: to,
+                rows: belt.rows.clone(),
+                pos: belt.end as f32,
+                blank: false,
+            };
+            assert_eq!(
+                picture(&at_end),
+                picture(&WheelMeter::rest(CPU_LABEL, to)),
+                "{from}->{to}: the last frame differs from the rest strip of {to}"
+            );
+        }
+    }
+}
+
+/// The ink height of a digit at the wheel's fixed font size. The layout box is taller than the
+/// glyphs, so the non-overlap property measures what is actually drawn.
+fn glyph_height() -> f32 {
+    rune::text::ink("0", digit_style())
+        .expect("Inter digits rasterize in the wheel's style")
+        .bounds[3]
+}
+
+#[test]
+fn no_two_visible_rows_overlap_at_any_point_of_a_belt() {
+    let ink = glyph_height();
+    assert!(ink > 0.0, "the glyph has ink");
+    for (from, to) in [
+        (75, 76),
+        (75, 87),
+        (87, 23),
+        (0, 100),
+        (100, 0),
+        (50, 56),
+    ] {
+        let belt = belt(from, to);
+        let steps = (belt.travel() as f32 / 0.05).ceil() as usize;
+        for step in 0..=steps {
+            let pos = belt.start as f32
+                + (belt.end as f32 - belt.start as f32) * step as f32 / steps as f32;
+            let meter = WheelMeter {
+                label: CPU_LABEL,
+                value: to,
+                rows: belt.rows.clone(),
+                pos,
+                blank: false,
+            };
+            let rows = drawn_rows(&meter);
+            for pair in rows.windows(2) {
+                let (_, _, lower) = pair[0];
+                let (_, _, upper) = pair[1];
+                let lower_bottom = lower.y + ink * lower.scale / 2.0;
+                let upper_top = upper.y - ink * upper.scale / 2.0;
+                assert!(
+                    upper_top >= lower_bottom - 1e-3,
+                    "{from}->{to} at pos {pos}: rows overlap ({upper_top} < {lower_bottom})"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_spin_takes_the_row_time_within_the_minimum_and_the_cap() {
+    assert_eq!(spin_duration_ms(0), 0);
+    assert_eq!(spin_duration_ms(1), WHEEL_ANIM_MS_MIN);
+    assert_eq!(spin_duration_ms(2), WHEEL_ANIM_MS_MIN);
+    assert_eq!(spin_duration_ms(3), 330);
+    assert_eq!(spin_duration_ms(4), 440);
+    assert_eq!(spin_duration_ms(5), 550);
+    assert_eq!(spin_duration_ms(6), WHEEL_ANIM_MS_MAX);
+    assert_eq!(spin_duration_ms(90), WHEEL_ANIM_MS_MAX);
+    for rows in [3, 4, 5] {
+        assert_eq!(spin_duration_ms(rows), rows as u32 * WHEEL_ROW_MS);
+    }
+}
+
+#[test]
+fn a_long_jump_runs_for_exactly_its_five_rows() {
+    let mut wheel = Wheel::new(CPU_LABEL, 75);
+    assert!(wheel.set(87, 0.0));
+    assert_eq!(wheel.meter().value, 87);
+    assert_eq!(wheel.meter().rows, belt(75, 87).rows);
+    assert_eq!(wheel.meter().pos, 3.0);
+    assert!(wheel.is_spinning());
+    wheel.step(0.549);
+    assert!(wheel.is_spinning());
+    assert!(wheel.meter().pos > 3.0 && wheel.meter().pos < 8.0);
+    wheel.step(0.55);
+    assert!(!wheel.is_spinning());
+    assert_eq!(wheel.meter().rows, rest_rows(87));
+    assert_eq!(wheel.meter().pos, WHEEL_PAD as f32);
+    assert_eq!(wheel.meter().rows[WHEEL_PAD], 87);
+}
+
+#[test]
+fn the_target_decides_the_number_and_colour_while_the_position_moves() {
+    let mut wheel = Wheel::new(CPU_LABEL, 70);
+    assert!(wheel.set(71, 0.0));
+    assert_eq!(wheel.meter().value, 71);
+    wheel.step(0.05);
+    let meter = wheel.meter();
+    assert_eq!(meter.value, 71);
+    // 70 -> 71 is one row, so the temporary belt starts at index 3 and ends at 4.
+    assert!(meter.pos > 3.0 && meter.pos < 4.0);
+    let colors = wheel_colors(true);
+    assert_eq!(level_color(&colors, meter.value), colors.text_warn);
+}
+
+#[test]
+fn an_unchanged_target_leaves_the_wheel_at_rest() {
+    let mut wheel = Wheel::new(RAM_LABEL, 88);
+    assert_eq!(wheel.meter().value, 88);
+    assert!(!wheel.set(88, 0.0));
+    assert!(!wheel.is_spinning());
+    assert!(!wheel.step(0.0));
+    assert!(!wheel.step(1.0));
+}
+
+#[test]
+fn the_first_value_starts_without_a_spin_from_zero() {
+    let wheel = Wheel::new(RAM_LABEL, 88);
+    assert_eq!(wheel.meter().value, 88);
+    assert_eq!(wheel.meter().rows, rest_rows(88));
+    assert_eq!(wheel.meter().pos, WHEEL_PAD as f32);
+    assert!(!wheel.is_spinning());
+}
+
+#[test]
+fn only_the_last_reading_queues_and_the_hold_keeps_the_landing_visible() {
+    let mut wheel = Wheel::new(CPU_LABEL, 0);
+    assert!(wheel.set(100, 0.0), "0 -> 100 starts at once");
+    wheel.step(0.2);
+    assert!(wheel.set(20, 0.2), "a reading mid-spin is queued");
+    wheel.step(0.3);
+    assert!(wheel.set(30, 0.3), "the later reading replaces it");
+    wheel.step(0.55);
+    assert!(!wheel.is_spinning(), "the first spin lands on its own target");
+    assert_eq!(wheel.meter().value, 100);
+    // The hold started at 0.55 and lasts 1.2 s: nothing may move before 1.75.
+    wheel.step(1.749);
+    assert!(!wheel.is_spinning(), "the hold still runs");
+    assert_eq!(wheel.meter().value, 100, "the landing stays put during the hold");
+    wheel.step(1.75);
+    assert!(wheel.is_spinning(), "the queued reading starts after the hold");
+    assert_eq!(wheel.meter().value, 30, "and it is the last one, not 20");
+    wheel.step(2.31);
+    assert!(!wheel.is_spinning());
+    assert_eq!(wheel.meter().value, 30);
+    assert_eq!(wheel.meter().rows, rest_rows(30));
+}
+
+#[test]
+fn a_queued_reading_equal_to_the_landing_does_not_animate_again() {
+    let mut wheel = Wheel::new(CPU_LABEL, 0);
+    wheel.set(100, 0.0);
+    wheel.step(0.2);
+    assert!(!wheel.set(100, 0.2), "already the target");
+    wheel.step(0.55);
+    assert!(!wheel.is_spinning());
+    wheel.step(2.0);
+    assert!(!wheel.is_spinning(), "the queue had nothing new to show");
+    assert_eq!(wheel.meter().value, 100);
+}
+
+#[test]
+fn the_wait_sleeps_until_the_hold_and_wakes_for_the_queue() {
+    let mut wheel = Wheel::new(CPU_LABEL, 0);
+    assert_eq!(wheel.wait(0.0), None, "at rest there is nothing to wait for");
+    wheel.set(100, 0.0);
+    assert_eq!(wheel.wait(0.2), Some(0.0), "a spin wants every frame");
+    wheel.step(0.2);
+    wheel.set(30, 0.2);
+    wheel.step(0.55);
+    assert_eq!(wheel.wait(0.75), Some(1.0), "the hold has one second left");
+    assert_eq!(wheel.wait(1.75), Some(0.0), "the queued reading is due");
+    wheel.step(1.75);
+    wheel.step(2.31);
+    assert_eq!(wheel.wait(3.0), None, "after the second landing, rest");
+}
+
+#[test]
+fn a_deck_spins_both_wheels_and_then_rests() {
+    let mut deck = Deck::new(63, 88);
+    assert!(!deck.spinning());
+    assert!(deck.set(64, 89, 0.0));
+    assert!(deck.spinning());
+    let mut now = 0.0;
+    while deck.step(now + 1.0 / 60.0) {
+        now += 1.0 / 60.0;
+        assert!(now < 5.0);
+    }
+    assert!(!deck.spinning());
+    assert_eq!(deck.cpu.meter().rows, rest_rows(64));
+    assert_eq!(deck.ram.meter().rows, rest_rows(89));
+    assert!(!deck.step(now + 1.0));
+    assert_eq!(deck.wait(now + 1.0), None);
+}
+
+#[test]
+fn a_missing_reading_blanks_the_wheel_and_a_new_one_rests_on_it() {
+    let mut wheel = Wheel::new(CPU_LABEL, 75);
+    assert!(wheel.blank());
+    let meter = wheel.meter();
+    assert!(meter.blank);
+    assert_eq!(meter.value, 75);
+    assert!(!wheel.blank(), "already blank");
+    assert!(!wheel.step(1.0), "a blank wheel needs no frames");
+
+    assert!(wheel.set(10, 2.0));
+    let meter = wheel.meter();
+    assert!(!meter.blank);
+    assert_eq!(meter.value, 10);
+    assert_eq!(meter.rows, rest_rows(10));
+    assert_eq!(meter.pos, WHEEL_PAD as f32);
+    assert!(!wheel.step(2.1), "recovery rests at once, without a spin");
+}
+
+#[test]
+fn a_deck_takes_each_side_of_a_reading() {
+    let mut deck = Deck::new(63, 88);
+    assert!(deck.set_reading(
+        Reading {
+            cpu: None,
+            ram: Some(50),
+        },
+        0.0
+    ));
+    assert!(deck.cpu.meter().blank);
+    assert!(!deck.ram.meter().blank);
+    assert_eq!(deck.ram.meter().value, 50);
+
+    assert!(deck.set_reading(
+        Reading {
+            cpu: Some(10),
+            ram: None,
+        },
+        1.0
+    ));
+    assert!(!deck.cpu.meter().blank);
+    assert!(deck.ram.meter().blank);
+    assert_eq!(deck.cpu.meter().value, 10);
+}
