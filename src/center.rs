@@ -37,6 +37,10 @@ const APP: TextStyle = TextStyle::new(11.3, 400.0).family(FAMILY);
 /// The empty workspace's greeting: Inter at a size up, black and upright, so it reads as a
 /// message rather than as an app name.
 const HELLO: TextStyle = TextStyle::new(16.0, 900.0).family(Family::Named("Inter"));
+/// The empty workspace's greeting: one word, no spaces. It has no descenders, so its cap height
+/// sits half a point below the line box's centre; [`GREETING_LIFT`] raises it back to the middle.
+const GREETING: &str = "HelloWorld";
+const GREETING_LIFT: f32 = 0.5;
 
 /// The pill's height, and the room each half keeps from its edge.
 pub const PILL_H: f32 = 26.0;
@@ -147,7 +151,7 @@ pub fn group(
     // carrying the dash that an empty focus gives. Only a name with a matching rule can ask
     // for italic; every other name, and the greeting, stays upright.
     let (label, font) = match state {
-        AppState::Empty => ("Hello", HELLO),
+        AppState::Empty => (GREETING, HELLO),
         AppState::Normal | AppState::Alone => (
             app.text.as_str(),
             if app.italic { APP.italic() } else { APP },
@@ -173,7 +177,11 @@ pub fn group(
         }
         app_half = app_half.child(drawing);
     }
-    let app_half = app_half.child(text(label.to_owned()).font(font).color(app_ink));
+    let mut label = text(label.to_owned()).font(font).color(app_ink);
+    if state == AppState::Empty {
+        label = label.offset(0.0, -GREETING_LIFT);
+    }
+    let app_half = app_half.child(label);
     row()
         .h(PILL_H)
         .items_center()

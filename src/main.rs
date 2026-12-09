@@ -2895,6 +2895,38 @@ mod tests {
         assert_eq!(rt.stats.commits, landed, "once landed, the bar rests");
     }
 
+    /// An active workspace with no windows: the title half draws the empty-state greeting.
+    fn empty_model() -> niri::Model {
+        niri::Model {
+            workspaces: vec![niri::Workspace {
+                id: 1,
+                idx: 1,
+                name: None,
+                output: "eDP-1".to_owned(),
+                active: true,
+                focused: true,
+                urgent: false,
+            }],
+            ..niri::Model::default()
+        }
+    }
+
+    #[test]
+    fn an_empty_workspace_greets_with_helloworld() {
+        let mut rt = rune::Runtime::new(
+            init(),
+            view,
+            (1280.0, WINDOW_H),
+            rune::Env::new(true, 1.0),
+        );
+        rt.state.model = Arc::new(empty_model());
+        rt.frame(0.0);
+        let tree = rt.accessibility_json();
+        let mut names = Vec::new();
+        accessibility_names(&tree, &mut names);
+        assert!(names.iter().any(|name| name == "HelloWorld"), "{names:?}");
+    }
+
     #[test]
     fn the_bluetooth_icon_sits_immediately_before_the_wifi_fan() {
         let mut rt = rune::Runtime::new(
