@@ -12,7 +12,7 @@
 //! A reading that arrives mid-spin waits in a one-slot queue (the last one wins) and the next spin
 //! starts only after [`WHEEL_HOLD_MS`], so the value stays legible between movements. [`belt`] and
 //! [`row_layout`] are pure, so the geometry, the queue and the timing are tested without a window;
-//! [`view`] paints one wheel and [`block`] the labelled CPU/RAM pair. It owns no colour:
+//! [`view()`] paints one wheel and [`block`] the labelled CPU/RAM pair. It owns no colour:
 //! [`wheel_colors`] turns the dark or light theme into every token the view paints with.
 
 mod colors;
@@ -20,10 +20,19 @@ mod state;
 mod view;
 
 pub use colors::{WHEEL_CRITICAL_AT, WHEEL_WARN_AT, WheelColors, wheel_colors};
+// The whole list is the module's documented interface, even where only the tests name an item:
+// `crate::wheel::…` must keep resolving after the split, so the allow stays here with it.
+#[allow(unused_imports)]
 pub use state::{
-    CPU_LABEL, CPU_VALUE, Deck, RAM_VALUE, WHEEL_VALUES, WheelMeter, belt, spin_duration_ms,
+    Belt, CPU_LABEL, CPU_VALUE, Deck, Direction, RAM_LABEL, RAM_VALUE, WHEEL_ANIM_MS_MAX,
+    WHEEL_ANIM_MS_MIN, WHEEL_HOLD_MS, WHEEL_MAX_TRAVEL, WHEEL_PAD, WHEEL_ROW_MS,
+    WHEEL_SPIN_EASING, WHEEL_VALUES, Wheel, WheelMeter, belt, spin_duration_ms,
 };
-pub use view::{block, view};
+#[allow(unused_imports)]
+pub use view::{
+    RowLayout, block, level_color, row_layout, row_layout_with, row_opacity, shown_value, view,
+    window_rect,
+};
 
 use std::f32::consts::PI;
 
