@@ -7,7 +7,7 @@ use rune::{AnyWindowSpec, App, AppSpec, OverlayHandle, RunOptions, WindowSpec};
 
 use crate::{
     Bar, WINDOW_H, apps, audio, bar, battery, control_center, i18n, items_json, network, niri,
-    palette, settings, sound, usage, view,
+    palette, settings, sound, usage,
 };
 
 pub(crate) mod client;
@@ -75,7 +75,7 @@ pub(crate) fn run() {
         let mut app = App::new(AppSpec {
             poll: Some(bar::poll),
             scenes: bar::previews::SCENES,
-            ..AppSpec::new("omn-bar", (1280.0, WINDOW_H), bar::init, view)
+            ..AppSpec::new("omn-bar", (1280.0, WINDOW_H), bar::init, bar::view::view)
         })
         .windowless();
         let (network_commands, provider_rx) = network::provider::channel();

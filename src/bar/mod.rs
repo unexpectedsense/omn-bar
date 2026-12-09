@@ -12,6 +12,8 @@ use crate::{
 
 pub(crate) mod layout;
 pub(crate) mod previews;
+pub(crate) mod view;
+pub(crate) mod widgets;
 
 #[cfg(test)]
 mod tests;
@@ -19,7 +21,7 @@ mod tests;
 pub(crate) struct Bar {
     pub(crate) model: Arc<niri::Model>,
     /// The display's output name; `None` shows every workspace.
-    pub(crate) output: Option<String>,
+    output: Option<String>,
     pub(crate) clock: Clock,
     pub(crate) palette: palette::Palette,
     /// The rules that translate window ids into title names, as `apps.jsonc` describes them.
@@ -40,29 +42,29 @@ pub(crate) struct Bar {
     /// The network indicator: the last snapshot and whether its tooltip is open.
     pub(crate) network: network::State,
     /// The module's last laid-out rect, for anchoring the panel below it.
-    pub(crate) network_rect: [f32; 4],
+    network_rect: [f32; 4],
     /// This display's Wi-Fi panel overlay, shown when the module is pressed.
-    pub(crate) network_panel: Option<OverlayHandle<network::panel::State>>,
+    network_panel: Option<OverlayHandle<network::panel::State>>,
     /// The control button's last laid-out rect, for anchoring its card below it.
-    pub(crate) controls_rect: [f32; 4],
+    controls_rect: [f32; 4],
     /// This display's control centre card, shown when the button is pressed.
-    pub(crate) controls_panel: Option<OverlayHandle<control_center::State>>,
+    controls_panel: Option<OverlayHandle<control_center::State>>,
     /// The volume icon's last laid-out rect, for anchoring the sound panel below it.
-    pub(crate) sound_rect: [f32; 4],
+    sound_rect: [f32; 4],
     /// This display's sound panel overlay, shown when the volume icon is pressed.
-    pub(crate) sound_panel: Option<OverlayHandle<sound::State>>,
+    sound_panel: Option<OverlayHandle<sound::State>>,
     /// The default sink's volume and mute as last published by the audio provider.
     pub(crate) audio: audio::Level,
     /// The audio provider's inbox, shared with the sound panel.
-    pub(crate) audio_commands: audio::provider::Commands,
+    audio_commands: audio::provider::Commands,
     /// The provider inbox shared by every display and the panel.
-    pub(crate) network_commands: network::provider::Commands,
+    network_commands: network::provider::Commands,
     /// The count of observers that keep the bandwidth sample alive.
-    pub(crate) network_interest: network::provider::Interest,
+    network_interest: network::provider::Interest,
     /// This display's device pixels per point, for rasterizing the drawings.
     pub(crate) scale: f32,
     /// The bar's width in points, as the display sees it: the centre group is placed from it.
-    pub(crate) width: f32,
+    width: f32,
     /// The overlay's waker, kept so a configuration change can rasterize the new drawings
     /// without waiting for a restart.
     pub(crate) waker: Option<Waker>,
@@ -165,7 +167,7 @@ impl Bar {
     }
 
     /// Shows this display's panel under the module, or hides it if it is already open.
-    pub(crate) fn toggle_panel(&mut self) {
+    fn toggle_panel(&mut self) {
         let (Some(panel), rect, width, other, sound) = (
             self.network_panel.clone(),
             self.network_rect,
@@ -185,7 +187,7 @@ impl Bar {
     }
 
     /// Shows this display's control card under the button, or hides it if already open.
-    pub(crate) fn toggle_controls(&mut self) {
+    fn toggle_controls(&mut self) {
         let (Some(panel), rect, width, other, sound) = (
             self.controls_panel.clone(),
             self.controls_rect,
@@ -209,7 +211,7 @@ impl Bar {
     }
 
     /// Shows this display's sound panel under the volume icon, or hides it if already open.
-    pub(crate) fn toggle_sound(&mut self) {
+    fn toggle_sound(&mut self) {
         let (Some(panel), rect, width, wifi, controls) = (
             self.sound_panel.clone(),
             self.sound_rect,
@@ -273,7 +275,7 @@ impl Popup {
 
 /// A wheel movement's volume command: positive `dy` is away from the user (up), negative toward
 /// it (down). The compositor reports the raw axis sign, so the mapping lives here.
-pub(crate) fn wheel_step(dy: f32) -> Option<audio::provider::Command> {
+fn wheel_step(dy: f32) -> Option<audio::provider::Command> {
     if dy > 0.0 {
         Some(audio::provider::Command::WheelUp)
     } else if dy < 0.0 {
@@ -285,7 +287,7 @@ pub(crate) fn wheel_step(dy: f32) -> Option<audio::provider::Command> {
 
 /// The arcs the bar's volume icon draws: the same ranges as the panel, and the three-arc
 /// placeholder while the sound server could not be read.
-pub(crate) fn bar_arcs(level: audio::Level) -> usize {
+fn bar_arcs(level: audio::Level) -> usize {
     if level.available {
         sound::visible_arcs(level.volume, level.muted)
     } else {

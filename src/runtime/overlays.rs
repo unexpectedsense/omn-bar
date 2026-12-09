@@ -6,8 +6,7 @@ use rune::{
 };
 
 use crate::{
-    Bar, SURFACE, WINDOW_H, audio, bar, control_center, items_setup, network, palette, settings,
-    sound, view,
+    Bar, SURFACE, WINDOW_H, audio, bar, control_center, network, palette, settings, sound,
 };
 
 use super::client;
@@ -201,7 +200,7 @@ pub(super) fn bar(
             align: Align::Start,
             inset: 0.0,
             interactive: true,
-            view,
+            view: bar::view::view,
         }
         .options(OverlayOptions {
             display: client::target(display),
@@ -216,7 +215,7 @@ pub(super) fn bar(
         // Rasterizes the configured drawings with this display's scale, before the first
         // frame, and hands the overlay's waker to the image cache so a late decode
         // redraws the bar.
-        .setup(items_setup)
+        .setup(bar::widgets::items_setup)
         .poll(bar::poll),
         Bar::for_display(setup),
     );

@@ -2,7 +2,10 @@
 
 use rune::time::LocalTime;
 
+use super::layout::*;
+use super::view::view;
 use super::*;
+use crate::i18n::Msg;
 use crate::*;
 
 #[test]
