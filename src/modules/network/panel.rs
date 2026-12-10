@@ -12,7 +12,7 @@ use rune::{
 };
 
 use crate::i18n::{self, Msg};
-use crate::network::{
+use crate::modules::network::{
     Current, Known, Network, Outcome, PanelData, Path, Pose, arc_points, fan, parse_dns, provider,
 };
 use crate::theme::palette;
@@ -139,7 +139,7 @@ pub struct State {
     pub palette: palette::Palette,
     /// The shared popup border weight, set by the control card's switch.
     pub borders: settings::Borders,
-    pub config: crate::network::config::Config,
+    pub config: crate::modules::network::config::Config,
     pub commands: provider::Commands,
     pub interest: provider::Interest,
     pub open: bool,
@@ -173,7 +173,7 @@ impl State {
     /// A closed panel for one display; the overlay handle arrives when it is created.
     pub fn for_display(
         palette: palette::Palette,
-        config: crate::network::config::Config,
+        config: crate::modules::network::config::Config,
         commands: provider::Commands,
         interest: provider::Interest,
         _output: Option<String>,
@@ -592,7 +592,7 @@ pub fn forget_press(state: &mut State, saved: &Known) {
 /// The footer's old action: run the external advanced command. The footer now opens the
 /// details view, but this stays for a future "Advanced…" link.
 #[allow(dead_code)]
-pub fn launch(config: &crate::network::config::Config) -> bool {
+pub fn launch(config: &crate::modules::network::config::Config) -> bool {
     let Some(argv) = config.command() else {
         return false;
     };
@@ -1606,7 +1606,7 @@ fn lock(colors: &palette::Colors) -> El {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::network::config;
+    use crate::modules::network::config;
     use rune::Mods;
 
     fn state() -> State {
@@ -1620,12 +1620,12 @@ mod tests {
         )
     }
 
-    fn dns_info(automatic: bool, servers: &[&str]) -> crate::network::DnsInfo {
-        crate::network::DnsInfo {
+    fn dns_info(automatic: bool, servers: &[&str]) -> crate::modules::network::DnsInfo {
+        crate::modules::network::DnsInfo {
             servers: servers.iter().map(|server| (*server).to_owned()).collect(),
             automatic,
             editable: true,
-            ..crate::network::DnsInfo::default()
+            ..crate::modules::network::DnsInfo::default()
         }
     }
 
@@ -2445,12 +2445,12 @@ mod tests {
     #[test]
     fn custom_clears_a_stale_dns_error() {
         let mut state = state();
-        state.data.dns = crate::network::DnsInfo {
+        state.data.dns = crate::modules::network::DnsInfo {
             servers: vec!["192.168.1.1".to_owned()],
             automatic: true,
             editable: true,
             error: Some("Couldn't apply the DNS".to_owned()),
-            ..crate::network::DnsInfo::default()
+            ..crate::modules::network::DnsInfo::default()
         };
         select_dns(&mut state, DnsChoice::Custom);
         assert!(state.data.dns.error.is_none());
@@ -2462,12 +2462,12 @@ mod tests {
             let (commands, rx) = provider::channel();
             let mut state = state();
             state.commands = commands;
-            state.data.dns = crate::network::DnsInfo {
+            state.data.dns = crate::modules::network::DnsInfo {
                 servers: vec!["192.168.1.1".to_owned()],
                 automatic: true,
                 editable,
                 pending,
-                ..crate::network::DnsInfo::default()
+                ..crate::modules::network::DnsInfo::default()
             };
 
             select_dns(&mut state, DnsChoice::Cloudflare);

@@ -2,7 +2,7 @@
 
 use rune::{AnyWindowSpec, AppSpec, WindowSpec};
 
-use crate::{bar, control_center, network};
+use crate::{bar, control_center, modules::network};
 
 /// The preview windows, empty unless this is a headless snapshot run.
 pub(super) fn windows() -> Vec<AnyWindowSpec> {

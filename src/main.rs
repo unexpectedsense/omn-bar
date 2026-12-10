@@ -98,7 +98,6 @@ mod items;
 mod items_json;
 mod modules;
 mod motion;
-mod network;
 mod niri;
 mod runtime;
 mod sound;

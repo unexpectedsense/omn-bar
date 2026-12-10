@@ -6,7 +6,7 @@ use std::fmt;
 
 use zbus::zvariant::{ObjectPath, OwnedValue, Value};
 
-use crate::network::{Attempt, Known, Network, PanelData, Path, Snapshot, decode_ssid};
+use crate::modules::network::{Attempt, Known, Network, PanelData, Path, Snapshot, decode_ssid};
 
 /// The manager's well-known name and the two paths every read starts from.
 pub const NM_NAME: &str = "org.freedesktop.NetworkManager";

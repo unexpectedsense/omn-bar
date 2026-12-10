@@ -19,8 +19,8 @@ use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue};
 use zbus::MatchRule;
 
 use crate::i18n::{self, Msg};
-use crate::network::backend::{self, Backend, DnsOutcome, Progress, Tracked};
-use crate::network::{Attempt, Bandwidth, Kind, Known, Network, Outcome, PanelData, Path, Snapshot, nm};
+use crate::modules::network::backend::{self, Backend, DnsOutcome, Progress, Tracked};
+use crate::modules::network::{Attempt, Bandwidth, Kind, Known, Network, Outcome, PanelData, Path, Snapshot, nm};
 
 /// How often the interface counters are sampled while someone is looking.
 const SAMPLE: Duration = Duration::from_secs(3);
@@ -370,7 +370,7 @@ enum DnsMessage {
 
 struct Provider {
     bars: Vec<OverlayHandle<crate::Bar>>,
-    panels: Vec<OverlayHandle<crate::network::panel::State>>,
+    panels: Vec<OverlayHandle<crate::modules::network::panel::State>>,
     backend: Option<Box<dyn Backend>>,
     snapshot: Snapshot,
     panel: PanelData,
@@ -391,7 +391,7 @@ struct Provider {
 impl Provider {
     fn new(
         bars: Vec<OverlayHandle<crate::Bar>>,
-        panels: Vec<OverlayHandle<crate::network::panel::State>>,
+        panels: Vec<OverlayHandle<crate::modules::network::panel::State>>,
         tracked: Arc<RwLock<Tracked>>,
         interest: Interest,
     ) -> Provider {
@@ -936,7 +936,7 @@ impl Provider {
 /// Starts the NetworkManager provider and both signal subscriptions, once per process.
 pub fn spawn(
     bars: Vec<OverlayHandle<crate::Bar>>,
-    panels: Vec<OverlayHandle<crate::network::panel::State>>,
+    panels: Vec<OverlayHandle<crate::modules::network::panel::State>>,
     commands: Commands,
     rx: Receiver<Message>,
     interest: Interest,
@@ -978,7 +978,7 @@ pub fn spawn(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::network::Attempt;
+    use crate::modules::network::Attempt;
     use std::time::{Duration, Instant};
 
     fn path(text: &str) -> Path {

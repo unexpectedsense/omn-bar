@@ -55,7 +55,7 @@ fn scaled(points: &[[f32; 2]]) -> Vec<[f32; 2]> {
 
 fn wave_points(radius: f32) -> Vec<[f32; 2]> {
     let centre = [12.0 * VOLUME_ICON_SCALE, 12.0 * VOLUME_ICON_SCALE];
-    crate::network::arc_points(
+    crate::modules::network::arc_points(
         centre,
         radius * VOLUME_ICON_SCALE,
         WAVE_START,

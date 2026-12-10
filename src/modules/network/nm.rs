@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use zbus::blocking::{Connection, Proxy};
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, OwnedValue, Value};
 
-use crate::network::backend::{
+use crate::modules::network::backend::{
     self, Backend, DnsOutcome, Error, Progress, Settings, Tracked,
 };
-use crate::network::{
+use crate::modules::network::{
     Attempt, Connectivity, Current, DnsInfo, Kind, Known, Network, PanelData, Path, Snapshot,
     decode_ssid, dedupe_networks, is_secured, signal_bars, sort_networks,
 };

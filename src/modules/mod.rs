@@ -2,3 +2,4 @@
 
 pub(crate) mod battery;
 pub(crate) mod bluetooth;
+pub(crate) mod network;
