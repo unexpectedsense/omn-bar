@@ -7,7 +7,7 @@ use rune::OverlayHandle;
 
 use crate::{
     Bar, apps, modules::battery, control_center, i18n, items, items_json, modules::network, theme::palette, theme::settings,
-    sound,
+    modules::audio::sound,
 };
 
 pub(crate) fn watch_config(

@@ -6,7 +6,7 @@ use rune::{
 };
 
 use crate::{
-    Bar, SURFACE, WINDOW_H, audio, bar, control_center, modules::network, theme::palette, theme::settings, sound,
+    Bar, SURFACE, WINDOW_H, modules::audio, bar, control_center, modules::network, theme::palette, theme::settings, modules::audio::sound,
 };
 
 use super::client;

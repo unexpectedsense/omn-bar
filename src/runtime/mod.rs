@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use rune::{AnyWindowSpec, App, AppSpec, OverlayHandle, RunOptions, WindowSpec};
 
 use crate::{
-    Bar, WINDOW_H, apps, audio, bar, modules::battery, control_center, i18n, items_json, modules::network, niri,
-    theme::palette, theme::settings, sound, usage,
+    Bar, WINDOW_H, apps, modules::audio, bar, modules::battery, control_center, i18n, items_json, modules::network, niri,
+    theme::palette, theme::settings, modules::audio::sound, usage,
 };
 
 pub(crate) mod client;

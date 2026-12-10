@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use crate::audio::{parse_cards, parse_sinks, parse_sources, parse_volume, InputLevel, Status};
+use crate::modules::audio::{parse_cards, parse_sinks, parse_sources, parse_volume, InputLevel, Status};
 
 /// How a card profile activation can fail: the tool said no, the new sink never showed up, or
 /// more than one new sink appeared and picking one would be a guess.

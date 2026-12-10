@@ -17,12 +17,12 @@ use std::time::{Duration, Instant};
 
 use rune::OverlayHandle;
 
-use crate::audio::backend::{
+use crate::modules::audio::backend::{
     activate_profile, wheel_target, ActivationError, Backend, Error as BackendError, Pipewire,
 };
-use crate::audio::{backoff, parse_subscription, Snapshot};
+use crate::modules::audio::{backoff, parse_subscription, Snapshot};
 use crate::i18n::Msg;
-use crate::{sound, Bar};
+use crate::{modules::audio::sound, Bar};
 /// One user action, sent from the frame thread to the provider.
 #[derive(Clone, Debug)]
 pub enum Command {
@@ -624,8 +624,8 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
 
-    use crate::audio::backend::{Backend, Error};
-    use crate::audio::{Sink, Status};
+    use crate::modules::audio::backend::{Backend, Error};
+    use crate::modules::audio::{Sink, Status};
     use crate::device_icon::DeviceIcon;
 
     use super::*;
@@ -637,12 +637,12 @@ mod tests {
         sinks: Vec<Sink>,
         default_sink: String,
         fail: Option<&'static str>,
-        cards: Vec<crate::audio::Card>,
+        cards: Vec<crate::modules::audio::Card>,
         sink_name_reads: Vec<Vec<String>>,
         calls: Vec<String>,
-        sources: Vec<crate::audio::Source>,
+        sources: Vec<crate::modules::audio::Source>,
         default_source: String,
-        input: Option<crate::audio::InputLevel>,
+        input: Option<crate::modules::audio::InputLevel>,
         input_writes: Vec<f32>,
     }
 
@@ -675,14 +675,14 @@ mod tests {
             Fake {
                 sources: vec![source("internal"), source("usb")],
                 default_source: "internal".to_owned(),
-                input: Some(crate::audio::InputLevel { volume, muted }),
+                input: Some(crate::modules::audio::InputLevel { volume, muted }),
                 ..Fake::default()
             }
         }
     }
 
-    fn source(name: &str) -> crate::audio::Source {
-        crate::audio::Source {
+    fn source(name: &str) -> crate::modules::audio::Source {
+        crate::modules::audio::Source {
             index: 1,
             name: name.to_owned(),
             description: name.to_owned(),
@@ -889,8 +889,8 @@ mod tests {
         assert_eq!(fake.lock().unwrap().default_sink, "bluez");
     }
 
-    fn card() -> crate::audio::Card {
-        crate::audio::Card {
+    fn card() -> crate::modules::audio::Card {
+        crate::modules::audio::Card {
             name: "alsa_card.test".to_owned(),
             active_profile: "output:hdmi+input:mic".to_owned(),
             profiles: Vec::new(),
@@ -1069,7 +1069,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         ))
         .expect("the real pactl sink fixture");
-        crate::audio::parse_sinks(&json).expect("real sinks parse")
+        crate::modules::audio::parse_sinks(&json).expect("real sinks parse")
     }
 
     #[test]
@@ -1078,7 +1078,7 @@ mod tests {
         let mut provider = provider(fake.clone());
         assert_eq!(provider.snapshot.sinks[0].icon, DeviceIcon::Headphones);
 
-        assert!(crate::audio::parse_subscription(
+        assert!(crate::modules::audio::parse_subscription(
             "Event 'change' on sink #1325"
         ));
         fake.lock().unwrap().sinks = sink_fixture("sinks-analog-speaker-available.json");
@@ -1192,7 +1192,7 @@ mod tests {
             let mut fake = fake.lock().unwrap();
             fake.sources = vec![source("internal")];
             fake.default_source = "internal".to_owned();
-            fake.input = Some(crate::audio::InputLevel {
+            fake.input = Some(crate::modules::audio::InputLevel {
                 volume: 33.0,
                 muted: false,
             });

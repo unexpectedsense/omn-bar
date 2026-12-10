@@ -13,7 +13,7 @@ use rune::{
 
 pub mod config;
 
-use crate::audio;
+use crate::modules::audio;
 use crate::i18n::{self, Msg};
 use crate::device_icon::{self, DeviceIcon};
 use crate::theme::palette;
@@ -1003,8 +1003,8 @@ mod tests {
     use rune::{Mods, PointerButton, Tx};
 
     use super::*;
-    use crate::audio::provider::{channel, Command, Message};
-    use crate::audio::{Level, Sink, Snapshot};
+    use crate::modules::audio::provider::{channel, Command, Message};
+    use crate::modules::audio::{Level, Sink, Snapshot};
     use crate::device_icon::DeviceIcon;
 
     fn state_with(commands: audio::provider::Commands) -> State {

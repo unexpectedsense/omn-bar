@@ -8,6 +8,7 @@
 
 pub mod backend;
 pub mod provider;
+pub(crate) mod sound;
 
 use std::fmt;
 use std::time::Duration;

@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use crate::audio::backend::find_in_path;
+use crate::modules::audio::backend::find_in_path;
 use crate::theme::jsonc;
 
 /// The command the footer runs when the file does not replace it.

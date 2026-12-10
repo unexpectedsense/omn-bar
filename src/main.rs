@@ -86,7 +86,6 @@ pub(crate) use bar::layout::{SURFACE, WINDOW_H};
 pub(crate) use bar::Bar;
 
 mod apps;
-mod audio;
 mod bar;
 mod center;
 mod clock;
@@ -100,7 +99,6 @@ mod modules;
 mod motion;
 mod niri;
 mod runtime;
-mod sound;
 mod theme;
 mod ui;
 mod usage;
