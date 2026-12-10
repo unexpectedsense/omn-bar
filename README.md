@@ -34,6 +34,10 @@ Wayland, X11, GL/EGL, the Vulkan loader, fontconfig and FreeType. GPU drivers an
 from the host system. On systems where adapter detection needs help, set `VK_ICD_FILENAMES` (or
 `VK_DRIVER_FILES`) and `WGPU_BACKEND` in the bar's environment.
 
+`scripts/verify-snapshots.sh` renders every capture in `snapshots/` with the commands below, checks
+them against `snapshots/SHA256SUMS` and exits non-zero on any diff. Run it inside `nix develop`
+after a visual change.
+
 ## Run
 
 ```sh
@@ -196,6 +200,16 @@ cargo run -- --window omn-bar-controls --scene controls-language \
   --snap "snapshots/controls-dark-language.png" --size 220x270 --scale 2 --theme dark --at 1.0
 ```
 
+The switch itself has its own preview, one scene per mode; the scene picks the mode, so the
+theme flag does not change it:
+
+```sh
+for s in toggle-dark-off toggle-dark-on toggle-light-off toggle-light-on; do
+  cargo run -- --window omn-bar-toggle --scene "$s" \
+    --snap "snapshots/$s.png" --size 120x80 --scale 2 --theme dark --at 1.0
+done
+```
+
 ## Sound
 
 The speaker icon left of the Wi-Fi fan opens the sound card, and the card drives PipeWire through
@@ -271,6 +285,14 @@ cargo run -- --window omn-bar-device-icons --scene device-icons \
   --snap snapshots/device-icons-dark.png --size 112x48 --scale 4 --theme dark --at 1.0
 ```
 
+The volume icon beside the control switch is drawn by the same code, so its preview is its own
+window:
+
+```sh
+cargo run -- --window omn-bar-volume --scene volume \
+  --snap snapshots/volume-dark.png --size 120x80 --scale 4 --theme dark --at 1.0
+```
+
 ## CPU and RAM
 
 Two wheels sit in the right-hand status row, immediately left of the sound icon. Each is a 44 pt
@@ -337,7 +359,10 @@ cargo run -- --window omn-bar --snap snapshots/bar-wheels-dark.png \
   --size 1280x33 --scale 2 --theme dark --at 1.0
 ```
 
-`wheel-dark-63-5` is the halfway point of the real `63 → 64` spin.
+`wheel-dark-63-5` is the halfway point of the real `63 → 64` spin. The full-bar capture draws the
+live clock and wheels, so it is never byte-identical; it is the one snapshot left out of
+`snapshots/SHA256SUMS`, and `scripts/verify-snapshots.sh` renders it to prove the rest is fresh,
+then restores it.
 
 ## Configuration
 
