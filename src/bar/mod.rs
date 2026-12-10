@@ -6,11 +6,20 @@ use std::time::Duration;
 use rune::{Live, OverlayHandle, Tx, Waker};
 
 use crate::{
-    Clock, SURFACE, apps, modules::audio, modules::battery, control_center, epoch_ms, modules::items, modules::network, niri, theme::palette,
-    modules::audio::sound, modules::usage, modules::usage::wheel,
+    Clock, SURFACE, epoch_ms,
+    modules::audio::{self, sound},
+    modules::usage::wheel,
+    modules::{battery, items, network, usage},
+    theme::palette,
 };
 
+pub(crate) mod apps;
+pub(crate) mod center;
+pub(crate) mod clock;
+pub(crate) mod control_center;
 pub(crate) mod layout;
+pub(crate) mod motion;
+pub(crate) mod niri;
 pub(crate) mod previews;
 pub(crate) mod view;
 pub(crate) mod widgets;

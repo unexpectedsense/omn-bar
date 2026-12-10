@@ -43,7 +43,7 @@
 //! `hide` and `status`) and moves every display together. Hiding first fades and lifts the bar as
 //! one block, then unmaps each surface, which is what makes the compositor drop the reserved
 //! height; showing it again reserves the same height and brings it back the same way, drawing the
-//! current palette, items and workspaces. The fade is a quick ease-out ([`motion`]); the reserved
+//! current palette, items and workspaces. The fade is a quick ease-out ([`bar::motion`]); the reserved
 //! height returns when it ends, about a tenth of a second after the key. The binary has to be on
 //! the `PATH` the compositor gives its children:
 //!
@@ -53,26 +53,26 @@
 //!
 //! Every command prints the state it left (`shown` or `hidden`), so a script can read it; no bar
 //! listening is exit `1` with a line on stderr, and an unknown command exit `2`, so a binding
-//! that changes nothing fails visibly rather than in silence. See [`control`].
+//! that changes nothing fails visibly rather than in silence. See [`runtime::control`].
 //!
 //! Colours come from `~/.config/omynix/apps/omn-bar/colors.jsonc` (or `$OMN_BAR_COLORS`), written
 //! on the first run and followed while the bar runs: `background`, `base`, `accent`, `variant`
 //! and an optional `heading`, plus the centre pill's `clock_*` and `app_*` keys (fill, border and
 //! ink, with `_alone` and `_empty` states for the title half), each in `#rgb`, `#rrggbb` or
 //! `#rrggbbaa`, so matugen can generate them from the desktop's theme. Anything the file leaves
-//! out keeps the theme's own colour; see [`palette`].
+//! out keeps the theme's own colour; see [`theme::palette`].
 //!
 //! The title's names come from `~/.config/omynix/apps/omn-bar/apps.jsonc` (or `$OMN_BAR_APPS`):
 //! an ordered list of globs over the window's `app_id`, the first match winning, each rule
 //! optionally asking for `italic` and an `icon` from the `icons/` folder beside the file; an id
-//! with no rule is tidied into a readable name. See [`apps`].
+//! with no rule is tidied into a readable name. See [`bar::apps`].
 //!
 //! The items each region draws beyond the bar's own content come from
 //! `~/.config/omynix/apps/omn-bar/items.jsonc` (or `$OMN_BAR_ITEMS`), also written on the first
 //! run and followed while the bar runs: a `left`, `center` and `right` list of drawings, each
 //! naming a `builtin` compiled into the bar or an `svg` of your own, with the palette colour it
 //! takes (`ink`), the command a click runs (`on_click`) and an optional `tooltip`; see
-//! [`items_json`].
+//! [`modules::items::items_json`].
 //!
 //! It runs windowless, so quit it with Ctrl+C. niri resolves a workspace *index* on the focused
 //! output (a named workspace resolves anywhere), so clicking a line on the bar of an unfocused
@@ -80,21 +80,14 @@
 
 #![forbid(unsafe_code)]
 
-pub(crate) use clock::{Clock, epoch_ms};
+pub(crate) use bar::clock::{Clock, epoch_ms};
 
 pub(crate) use bar::layout::{SURFACE, WINDOW_H};
 pub(crate) use bar::Bar;
 
-mod apps;
 mod bar;
-mod center;
-mod clock;
-mod control;
-mod control_center;
 mod i18n;
 mod modules;
-mod motion;
-mod niri;
 mod runtime;
 mod theme;
 mod ui;

@@ -2,7 +2,7 @@
 
 use rune::{Display, DisplayTarget};
 
-use crate::control;
+use crate::runtime::control;
 
 /// `omn-bar <command>`: sends one command to the bar that is listening and returns the exit code —
 /// `0` when it answered, `1` when nothing was listening or there is no socket to reach, `2` for a

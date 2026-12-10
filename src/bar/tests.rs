@@ -326,7 +326,7 @@ fn the_bar_starts_blank_until_the_sampler_publishes() {
 fn a_resting_bar_does_not_redraw_for_the_wheels() {
     // 2026-12-01T00:00:30Z: half a minute away from any boundary, so the wall clock cannot tick
     // mid-test and add a redraw the wheels did not ask for.
-    let _clock = crate::clock::freeze(1_796_083_230_000);
+    let _clock = crate::bar::clock::freeze(1_796_083_230_000);
     let mut rt = rune::Runtime::new(
         init(),
         view,
@@ -346,7 +346,7 @@ fn a_resting_bar_does_not_redraw_for_the_wheels() {
 
 #[test]
 fn a_minute_tick_redraws_the_clock_once() {
-    let mut clock = crate::clock::freeze(1_796_083_230_000);
+    let mut clock = crate::bar::clock::freeze(1_796_083_230_000);
     let mut rt = rune::Runtime::new(
         init(),
         view,

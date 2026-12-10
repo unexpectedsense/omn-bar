@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rune::OverlayHandle;
 
-use crate::{Bar, control, motion, modules::usage};
+use crate::{Bar, runtime::control, bar::motion, modules::usage};
 
 /// Serves the socket at [`control::path`], or logs why it cannot.
 pub(super) fn serve(bars: Vec<OverlayHandle<Bar>>, usage_commands: usage::provider::Commands) {
