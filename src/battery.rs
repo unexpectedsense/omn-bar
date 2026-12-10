@@ -325,9 +325,14 @@ const GAP: f32 = 1.35;
 /// The terminal to the body's right.
 const NUB_W: f32 = 1.8;
 const NUB_H: f32 = 4.5;
-/// The charging bolt's bounds, and the row's hover target.
+/// How far the bolt's fill reaches past the body's top and bottom edges. The body clips its
+/// children at the outer edge, so this overhang is cut flush: the fill interrupts the border
+/// and the stroke stops there instead of painting past it.
+const BOLT_OVERHANG: f32 = 0.25;
+/// The charging bolt's bounds: the body's height plus the overhang at each end.
 const BOLT_W: f32 = 7.2;
-const BOLT_H: f32 = 8.5;
+const BOLT_H: f32 = BODY_H + 2.0 * BOLT_OVERHANG;
+/// The row's hover target.
 const HIT_H: f32 = 26.0;
 /// A spring without bounce: the fill grows and the colour shifts without overshooting.
 const SPRING: Spring = Spring::new(0.35, 0.0);
@@ -387,6 +392,9 @@ pub fn view(
         .size(BODY_W, BODY_H)
         .radius(BODY_RADIUS)
         .border(BORDER, ink)
+        // The bolt reaches past each end; clipping the body's children to its outer rounded edge
+        // cuts that overhang flush, so the fill interrupts the border and the stroke stops there.
+        .clip_rounded(BODY_RADIUS)
         .motion(motion)
         .child(interior);
     if bolt_style(reading.status) != BoltStyle::Hidden {
@@ -648,6 +656,15 @@ mod tests {
         // the fill looks sunk. Keeping it whole makes both gaps round alike at every scale.
         let height = BODY_H - 2.0 * (BORDER + GAP);
         assert!((height - 6.0).abs() < 1e-6, "the fill is {height} pt tall");
+    }
+
+    #[test]
+    fn the_bolt_overhangs_the_body_so_its_fill_cuts_the_border() {
+        // The body clips its children at the outer edge, so the bolt reaches past each end: its
+        // fill interrupts the border and the stroke is cut flush with it.
+        assert!((BOLT_H - BODY_H - 2.0 * BOLT_OVERHANG).abs() < 1e-6);
+        assert!(BOLT_OVERHANG > 0.0);
+        assert!((BOLT_H - 11.5).abs() < 1e-6, "the bolt is {BOLT_H} pt tall");
     }
 
     #[test]
