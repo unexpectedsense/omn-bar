@@ -2,14 +2,14 @@
 
 use rune::{Easing, Live};
 
-use crate::usage::Reading;
+use crate::modules::usage::Reading;
 
 /// Consecutive filler rows kept on each side of a belt's first and last real value.
 pub const WHEEL_PAD: usize = 3;
 /// The most rows one change may travel. A bigger jump compresses to exactly this many rows.
 pub const WHEEL_MAX_TRAVEL: usize = 5;
 /// The ring's length: the integers `0..=100`. A row outside that range is the other side of the
-/// dial and paints the value [`crate::wheel::shown_value`] wraps it to.
+/// dial and paints the value [`crate::modules::usage::wheel::shown_value`] wraps it to.
 pub const WHEEL_VALUES: i32 = 101;
 
 /// One row's worth of time, in milliseconds: the duration is this times the rows travelled,

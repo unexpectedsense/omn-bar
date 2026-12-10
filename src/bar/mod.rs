@@ -7,7 +7,7 @@ use rune::{Live, OverlayHandle, Tx, Waker};
 
 use crate::{
     Clock, SURFACE, apps, modules::audio, modules::battery, control_center, epoch_ms, items, modules::network, niri, theme::palette,
-    modules::audio::sound, usage, wheel,
+    modules::audio::sound, modules::usage, modules::usage::wheel,
 };
 
 pub(crate) mod layout;

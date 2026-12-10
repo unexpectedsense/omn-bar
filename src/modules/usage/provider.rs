@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use rune::OverlayHandle;
 
 use crate::Bar;
-use crate::usage::backend::{Backend, Proc};
-use crate::usage::{CpuTimes, Reading, cpu_percent, memory_percent};
+use crate::modules::usage::backend::{Backend, Proc};
+use crate::modules::usage::{CpuTimes, Reading, cpu_percent, memory_percent};
 
 /// How often the CPU counters are read: one sample per three seconds.
 pub const CPU_INTERVAL: Duration = Duration::from_millis(3_000);
@@ -261,8 +261,8 @@ mod tests {
     use std::collections::VecDeque;
 
     use super::*;
-    use crate::usage::Memory;
-    use crate::usage::backend::Error as BackendError;
+    use crate::modules::usage::Memory;
+    use crate::modules::usage::backend::Error as BackendError;
 
     fn times(user: u64, idle: u64) -> CpuTimes {
         CpuTimes {

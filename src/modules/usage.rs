@@ -9,6 +9,7 @@ use std::fmt;
 
 pub mod backend;
 pub mod provider;
+pub(crate) mod wheel;
 
 /// One sample of both meters. `None` is a meter with no trustworthy reading, which the wheel
 /// paints as `--`.
@@ -192,7 +193,7 @@ mod tests {
 
     #[test]
     fn the_real_stat_fixture_parses_the_aggregate_line() {
-        let cpu = parse_cpu(include_str!("../tests/fixtures/proc-stat")).unwrap();
+        let cpu = parse_cpu(include_str!("../../tests/fixtures/proc-stat")).unwrap();
         assert_eq!(
             cpu,
             CpuTimes {
@@ -281,7 +282,7 @@ mod tests {
     #[test]
     fn the_real_meminfo_fixture_parses_total_and_available() {
         assert_eq!(
-            parse_memory(include_str!("../tests/fixtures/proc-meminfo")).unwrap(),
+            parse_memory(include_str!("../../tests/fixtures/proc-meminfo")).unwrap(),
             Memory {
                 total_kib: 7964424,
                 available_kib: 2477988,
@@ -292,7 +293,7 @@ mod tests {
     #[test]
     fn the_real_meminfo_fixture_matches_free() {
         // `free -m` at the same moment: 7964424 KiB total, 2477988 KiB available, 69% used.
-        let memory = parse_memory(include_str!("../tests/fixtures/proc-meminfo")).unwrap();
+        let memory = parse_memory(include_str!("../../tests/fixtures/proc-meminfo")).unwrap();
         assert_eq!(memory_percent(memory), 69);
     }
 

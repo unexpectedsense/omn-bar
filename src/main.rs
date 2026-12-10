@@ -101,9 +101,7 @@ mod niri;
 mod runtime;
 mod theme;
 mod ui;
-mod usage;
 mod volume;
-mod wheel;
 
 
 fn main() {

@@ -21,7 +21,7 @@ mod view;
 
 pub use colors::{WHEEL_CRITICAL_AT, WHEEL_WARN_AT, WheelColors, wheel_colors};
 // The whole list is the module's documented interface, even where only the tests name an item:
-// `crate::wheel::…` must keep resolving after the split, so the allow stays here with it.
+// `crate::modules::usage::wheel::…` must keep resolving after the split, so the allow stays here with it.
 #[allow(unused_imports)]
 pub use state::{
     Belt, CPU_LABEL, CPU_VALUE, Deck, Direction, RAM_LABEL, RAM_VALUE, WHEEL_ANIM_MS_MAX,

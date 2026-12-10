@@ -13,7 +13,7 @@ use super::view::{
 };
 use super::*;
 use crate::SURFACE;
-use crate::usage::Reading;
+use crate::modules::usage::Reading;
 
 fn close(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-4
@@ -622,39 +622,39 @@ fn a_deck_takes_each_side_of_a_reading() {
 
 #[test]
 fn the_documented_crate_paths_resolve() {
-    // The split promises `crate::wheel::…` keeps working for every item the module docs and the
+    // The split promises `crate::modules::usage::wheel::…` keeps working for every item the module docs and the
     // bar reach. Naming them here makes a dropped re-export a test failure, not a later surprise.
-    let _ = crate::wheel::Direction::Up;
-    let _ = crate::wheel::Belt {
+    let _ = crate::modules::usage::wheel::Direction::Up;
+    let _ = crate::modules::usage::wheel::Belt {
         rows: vec![0, 1, 2],
         start: 0,
         end: 2,
-        direction: crate::wheel::Direction::Up,
+        direction: crate::modules::usage::wheel::Direction::Up,
     };
-    let _ = crate::wheel::Wheel::new(crate::wheel::CPU_LABEL, 0);
-    let _ = crate::wheel::WheelMeter::rest(crate::wheel::RAM_LABEL, 0);
-    let _ = crate::wheel::Deck::new(crate::wheel::CPU_VALUE, crate::wheel::RAM_VALUE);
-    let _ = crate::wheel::belt(0, 1);
-    let _ = crate::wheel::spin_duration_ms(1);
-    let _ = crate::wheel::RowLayout {
+    let _ = crate::modules::usage::wheel::Wheel::new(crate::modules::usage::wheel::CPU_LABEL, 0);
+    let _ = crate::modules::usage::wheel::WheelMeter::rest(crate::modules::usage::wheel::RAM_LABEL, 0);
+    let _ = crate::modules::usage::wheel::Deck::new(crate::modules::usage::wheel::CPU_VALUE, crate::modules::usage::wheel::RAM_VALUE);
+    let _ = crate::modules::usage::wheel::belt(0, 1);
+    let _ = crate::modules::usage::wheel::spin_duration_ms(1);
+    let _ = crate::modules::usage::wheel::RowLayout {
         y: 0.0,
         scale: 1.0,
         opacity: 1.0,
     };
-    let _ = crate::wheel::row_layout(0.0);
-    let _ = crate::wheel::row_layout_with(30.0, 0.0);
-    let _ = crate::wheel::row_opacity(0.0);
-    let _ = crate::wheel::shown_value(0);
-    let _ = crate::wheel::window_rect();
-    let _ = crate::wheel::level_color(&crate::wheel::wheel_colors(true), 0);
-    let _ = crate::wheel::WHEEL_PAD;
-    let _ = crate::wheel::WHEEL_MAX_TRAVEL;
-    let _ = crate::wheel::WHEEL_VALUES;
-    let _ = crate::wheel::WHEEL_ROW_MS;
-    let _ = crate::wheel::WHEEL_ANIM_MS_MIN;
-    let _ = crate::wheel::WHEEL_ANIM_MS_MAX;
-    let _ = crate::wheel::WHEEL_HOLD_MS;
-    let _ = crate::wheel::WHEEL_SPIN_EASING;
-    let _ = crate::wheel::WHEEL_WARN_AT;
-    let _ = crate::wheel::WHEEL_CRITICAL_AT;
+    let _ = crate::modules::usage::wheel::row_layout(0.0);
+    let _ = crate::modules::usage::wheel::row_layout_with(30.0, 0.0);
+    let _ = crate::modules::usage::wheel::row_opacity(0.0);
+    let _ = crate::modules::usage::wheel::shown_value(0);
+    let _ = crate::modules::usage::wheel::window_rect();
+    let _ = crate::modules::usage::wheel::level_color(&crate::modules::usage::wheel::wheel_colors(true), 0);
+    let _ = crate::modules::usage::wheel::WHEEL_PAD;
+    let _ = crate::modules::usage::wheel::WHEEL_MAX_TRAVEL;
+    let _ = crate::modules::usage::wheel::WHEEL_VALUES;
+    let _ = crate::modules::usage::wheel::WHEEL_ROW_MS;
+    let _ = crate::modules::usage::wheel::WHEEL_ANIM_MS_MIN;
+    let _ = crate::modules::usage::wheel::WHEEL_ANIM_MS_MAX;
+    let _ = crate::modules::usage::wheel::WHEEL_HOLD_MS;
+    let _ = crate::modules::usage::wheel::WHEEL_SPIN_EASING;
+    let _ = crate::modules::usage::wheel::WHEEL_WARN_AT;
+    let _ = crate::modules::usage::wheel::WHEEL_CRITICAL_AT;
 }

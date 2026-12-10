@@ -6,7 +6,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use crate::usage::{CpuTimes, Memory, parse_cpu, parse_memory};
+use crate::modules::usage::{CpuTimes, Memory, parse_cpu, parse_memory};
 
 /// The aggregate CPU counters.
 pub const STAT_PATH: &str = "/proc/stat";
