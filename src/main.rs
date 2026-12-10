@@ -88,7 +88,6 @@ pub(crate) use bar::Bar;
 mod apps;
 mod audio;
 mod bar;
-mod bluetooth;
 mod center;
 mod clock;
 mod control;
