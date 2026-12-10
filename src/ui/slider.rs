@@ -4,12 +4,12 @@
 //! the fill and the knob for a value and a width, and [`value_at`] is its inverse for a pointer
 //! position. [`view`] paints them and [`slider`] wires a drag to a callback, so the same component
 //! drives the sound panel today and a brightness control later. It owns no colour:
-//! [`slider_colors`] turns the app theme into every token, reusing [`crate::toggle::toggle_colors`]
+//! [`slider_colors`] turns the app theme into every token, reusing [`crate::ui::toggle::toggle_colors`]
 //! so the track, the fill, the "calado" and the knob are the switch's own ramps.
 
 use rune::{Color, Cursor, Drag, El, Phase, Shadow, el, row};
 
-use crate::toggle;
+use crate::ui::toggle;
 
 /// The clickable row's height: a press anywhere on the strip moves the knob, not only on the
 /// 18 pt pill.

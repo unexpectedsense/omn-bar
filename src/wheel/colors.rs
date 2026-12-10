@@ -22,7 +22,7 @@ pub struct WheelColors {
     pub label: Color,
 }
 
-/// The wheel's semantic palette. The two modes are authored here, like [`crate::toggle`]'s
+/// The wheel's semantic palette. The two modes are authored here, like [`crate::ui::toggle`]'s
 /// switch: the view never names a colour of its own.
 pub fn wheel_colors(dark: bool) -> WheelColors {
     if dark {

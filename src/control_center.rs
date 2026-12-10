@@ -11,7 +11,7 @@ use rune::{
 use crate::i18n::{self, Msg};
 use crate::theme::palette;
 use crate::theme::settings;
-use crate::toggle;
+use crate::ui::toggle;
 use crate::ui::panel;
 
 /// The card's width and its height bounds, and the gap under the bar button.

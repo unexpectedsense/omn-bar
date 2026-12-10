@@ -18,7 +18,7 @@ use crate::i18n::{self, Msg};
 use crate::device_icon::{self, DeviceIcon};
 use crate::theme::palette;
 use crate::theme::settings;
-use crate::slider;
+use crate::ui::slider;
 use crate::ui::panel;
 use crate::volume;
 
