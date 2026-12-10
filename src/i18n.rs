@@ -13,7 +13,7 @@ use std::sync::{Mutex, OnceLock, RwLock};
 
 use serde_json::Value;
 
-use crate::jsonc;
+use crate::theme::jsonc;
 
 /// The only catalog format this build understands.
 pub const FORMAT_VERSION: u32 = 1;

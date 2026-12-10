@@ -8,7 +8,7 @@
 //!
 //! `settings_command` is what the card's "Sound settings…" footer runs. An empty list
 //! hides the footer; a program that is not on `PATH` hides it too, since a press that cannot run
-//! anything would be a dead control. The file is read as JSONC through [`crate::jsonc::normalize`]
+//! anything would be a dead control. The file is read as JSONC through [`crate::theme::jsonc::normalize`]
 //! and the first run writes it with the default.
 
 use std::ffi::OsString;
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::audio::backend::find_in_path;
-use crate::jsonc;
+use crate::theme::jsonc;
 
 /// The command the footer runs when the file does not replace it.
 const DEFAULT_COMMAND: [&str; 1] = ["pavucontrol"];

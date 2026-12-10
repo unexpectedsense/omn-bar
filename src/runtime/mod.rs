@@ -7,7 +7,7 @@ use rune::{AnyWindowSpec, App, AppSpec, OverlayHandle, RunOptions, WindowSpec};
 
 use crate::{
     Bar, WINDOW_H, apps, audio, bar, battery, control_center, i18n, items_json, network, niri,
-    palette, settings, sound, usage,
+    theme::palette, theme::settings, sound, usage,
 };
 
 pub(crate) mod client;

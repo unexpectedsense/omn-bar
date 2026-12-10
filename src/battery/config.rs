@@ -16,7 +16,7 @@
 //! }
 //! ```
 //!
-//! It is read as JSONC through [`crate::jsonc::normalize`]. A missing key keeps its default, an
+//! It is read as JSONC through [`crate::theme::jsonc::normalize`]. A missing key keeps its default, an
 //! unknown token warns and keeps the default, and the first run writes the documented file.
 
 use std::ffi::OsString;
@@ -26,7 +26,7 @@ use std::time::SystemTime;
 use rune::Color;
 use serde_json::Value;
 
-use crate::{jsonc, palette};
+use crate::{theme::jsonc, theme::palette};
 
 /// The ink's alpha multiplier when the file does not set one.
 const DEFAULT_INK_ALPHA: f32 = 0.75;
@@ -343,7 +343,7 @@ pub fn contrast_warning(config: &Config, palette: &palette::Palette) -> Option<S
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::palette::Palette;
+    use crate::theme::palette::Palette;
     use rune::Color;
 
     #[test]

@@ -15,8 +15,8 @@ use crate::i18n::{self, Msg};
 use crate::network::{
     Current, Known, Network, Outcome, PanelData, Path, Pose, arc_points, fan, parse_dns, provider,
 };
-use crate::palette;
-use crate::settings;
+use crate::theme::palette;
+use crate::theme::settings;
 
 /// The card's width, its height bounds and the gap under the bar module.
 pub const PANEL_W: f32 = 270.0;

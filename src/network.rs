@@ -7,7 +7,7 @@
 use rune::{El, LineCap, LoopSpec, Shape, canvas, el, row, tok};
 
 use crate::i18n::{self, Msg};
-use crate::palette;
+use crate::theme::palette;
 
 pub mod backend;
 pub mod config;

@@ -11,7 +11,7 @@ use rune::tok;
 use rune::{Color, El, LineCap, LoopSpec, OverlayHandle, Shape, Spring, canvas, el, row};
 
 use crate::i18n::{self, Msg};
-use crate::palette;
+use crate::theme::palette;
 
 pub mod config;
 

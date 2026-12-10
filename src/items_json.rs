@@ -27,7 +27,7 @@ use std::path::PathBuf;
 use serde_json::Value;
 
 use crate::items::{self, Drawing, Spec, Specs};
-use crate::jsonc;
+use crate::theme::jsonc;
 
 /// The file the first run writes, and a test keeps it in step with [`Specs::shipped`].
 const FIRST_RUN: &str = r##"{

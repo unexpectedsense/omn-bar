@@ -2,7 +2,7 @@
 
 use rune::{El, LineCap, OutsideArea, Shape, canvas};
 
-use crate::palette;
+use crate::theme::palette;
 
 /// The check mark's three points, on the card's 8 pt box.
 const CHECK: [[f32; 2]; 3] = [[0.6, 3.8], [2.9, 6.1], [7.2, 1.2]];

@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 
-use crate::jsonc;
+use crate::theme::jsonc;
 
 /// The border a popup card draws when the switch is on, and the thinner one when it is off.
 pub const THICK_WIDTH: f32 = 2.0;

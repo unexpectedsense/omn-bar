@@ -9,8 +9,8 @@ use rune::{
 };
 
 use crate::i18n::{self, Msg};
-use crate::palette;
-use crate::settings;
+use crate::theme::palette;
+use crate::theme::settings;
 use crate::toggle;
 use crate::ui::panel;
 

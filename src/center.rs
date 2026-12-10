@@ -12,7 +12,7 @@ use rune::text::advance;
 use rune::{El, Family, Image, Span, SurfaceFit, TextStyle, col, el, rich, row, text};
 
 use crate::apps;
-use crate::palette;
+use crate::theme::palette;
 
 /// The bar's one text face: Inter.
 const FAMILY: Family = Family::Named("Inter");

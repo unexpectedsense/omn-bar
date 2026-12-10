@@ -14,7 +14,7 @@ use std::path::PathBuf;
 
 use rune::{Color, El, Image, ImageCache, Live, Spring, SurfaceFit, Waker, el};
 
-use crate::palette::Colors;
+use crate::theme::palette::Colors;
 
 /// How much the pointer grows an item, and how quickly it gets there: a short spring with no
 /// bounce, so the drawing swells under the pointer and settles at once.
@@ -253,12 +253,12 @@ mod tests {
 
     #[test]
     fn every_ink_name_resolves_to_its_palette_colour() {
-        let colors = crate::palette::Palette {
+        let colors = crate::theme::palette::Palette {
             base: Some(Color::WHITE),
             accent: Some(Color::BLACK),
             variant: Some(Color::WHITE.alpha(0.5)),
             heading: Some(Color::BLACK.alpha(0.5)),
-            ..crate::palette::Palette::default()
+            ..crate::theme::palette::Palette::default()
         }
         .colors(true);
         assert_eq!(Ink::Base.color(&colors), colors.base);

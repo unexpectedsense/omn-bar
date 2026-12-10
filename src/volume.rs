@@ -8,7 +8,7 @@
 
 use rune::{canvas, el, El, LineCap, Shape};
 
-use crate::palette;
+use crate::theme::palette;
 
 /// The ink's height in points: the Wi-Fi fan's height, and what the scale targets.
 pub const SLOT_H: f32 = 13.4;

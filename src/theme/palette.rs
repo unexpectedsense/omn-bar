@@ -56,7 +56,7 @@ use rune::tok;
 use rune::{Color, oklcha};
 use serde_json::Value;
 
-use crate::jsonc;
+use crate::theme::jsonc;
 
 /// The file the first run writes, the theme's colours as hex, with a note on where each key shows.
 const FIRST_RUN: &str = r##"{

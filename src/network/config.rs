@@ -10,7 +10,7 @@
 //! }
 //! ```
 //!
-//! It is read as JSONC through [`crate::jsonc::normalize`]. An unknown key is ignored, a bad
+//! It is read as JSONC through [`crate::theme::jsonc::normalize`]. An unknown key is ignored, a bad
 //! command shape warns and keeps the default, and the first run writes the documented file.
 
 use std::ffi::OsString;
@@ -19,7 +19,7 @@ use std::time::SystemTime;
 
 use serde_json::Value;
 
-use crate::jsonc;
+use crate::theme::jsonc;
 
 /// The command a future "Advanced…" link runs when the file does not replace it.
 const DEFAULT_COMMAND: [&str; 4] = [

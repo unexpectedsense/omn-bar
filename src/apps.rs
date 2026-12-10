@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use rune::{Image, ImageCache, Waker};
 use serde_json::Value;
 
-use crate::jsonc;
+use crate::theme::jsonc;
 
 /// The file the first run writes: the shape of the rules, with the examples left as comments.
 const FIRST_RUN: &str = r##"{
