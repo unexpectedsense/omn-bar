@@ -93,8 +93,6 @@ mod control;
 mod control_center;
 mod device_icon;
 mod i18n;
-mod items;
-mod items_json;
 mod modules;
 mod motion;
 mod niri;

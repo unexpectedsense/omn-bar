@@ -7,7 +7,7 @@ use rune::tok;
 use rune::{Color, Cursor, El, TextStyle, Waker, col, el, oklcha, row, text};
 
 use crate::i18n::Msg;
-use crate::{Bar, i18n, items, niri, theme::palette, ui::toggle};
+use crate::{Bar, i18n, modules::items, niri, theme::palette, ui::toggle};
 
 use super::layout::{
     BLUETOOTH_COMMAND, BLUETOOTH_FONT, CONTROL_H, CONTROL_STACK_GAP, CONTROL_W, ITEM_GAP,

@@ -6,7 +6,7 @@ use std::time::Duration;
 use rune::{Live, OverlayHandle, Tx, Waker};
 
 use crate::{
-    Clock, SURFACE, apps, modules::audio, modules::battery, control_center, epoch_ms, items, modules::network, niri, theme::palette,
+    Clock, SURFACE, apps, modules::audio, modules::battery, control_center, epoch_ms, modules::items, modules::network, niri, theme::palette,
     modules::audio::sound, modules::usage, modules::usage::wheel,
 };
 

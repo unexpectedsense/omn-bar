@@ -10,6 +10,8 @@
 //! spring that grows it. A palette change recolours every item with the rest of the bar, which is
 //! why the files carry a single tone.
 
+pub(crate) mod items_json;
+
 use std::path::PathBuf;
 
 use rune::{Color, El, Image, ImageCache, Live, Spring, SurfaceFit, Waker, el};
@@ -24,9 +26,9 @@ const SPRING: Spring = Spring::new(0.16, 0.0);
 /// The drawings compiled into the bar, by the name an item uses to pick one. Their licence is in
 /// `icons/LICENSE`.
 const BUILTINS: [(&str, &[u8]); 3] = [
-    ("square-terminal", include_bytes!("../icons/square-terminal.svg")),
-    ("clock-4", include_bytes!("../icons/clock-4.svg")),
-    ("calendar-days", include_bytes!("../icons/calendar-days.svg")),
+    ("square-terminal", include_bytes!("../../icons/square-terminal.svg")),
+    ("clock-4", include_bytes!("../../icons/clock-4.svg")),
+    ("calendar-days", include_bytes!("../../icons/calendar-days.svg")),
 ];
 
 /// The name of one of the compiled drawings, or `None` when nothing is called that.
