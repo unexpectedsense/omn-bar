@@ -7,9 +7,11 @@
 
 use std::fmt;
 
-pub mod backend;
-pub mod provider;
-pub(crate) mod wheel;
+pub mod service;
+pub mod view;
+
+pub(crate) use service::{backend, provider};
+pub(crate) use view::wheel;
 
 /// One sample of both meters. `None` is a meter with no trustworthy reading, which the wheel
 /// paints as `--`.
