@@ -15,12 +15,12 @@ pub mod config;
 
 use crate::modules::audio;
 use crate::i18n::{self, Msg};
-use crate::device_icon::{self, DeviceIcon};
+use crate::modules::icons::device_icon::{self, DeviceIcon};
 use crate::theme::palette;
 use crate::theme::settings;
 use crate::ui::slider;
 use crate::ui::panel;
-use crate::volume;
+use crate::modules::icons::volume;
 
 /// The card's width, its height bounds and the gap under the bar module: the Wi-Fi card's own.
 pub const PANEL_W: f32 = 270.0;
@@ -1005,7 +1005,7 @@ mod tests {
     use super::*;
     use crate::modules::audio::provider::{channel, Command, Message};
     use crate::modules::audio::{Level, Sink, Snapshot};
-    use crate::device_icon::DeviceIcon;
+    use crate::modules::icons::device_icon::DeviceIcon;
 
     fn state_with(commands: audio::provider::Commands) -> State {
         let mut state = State::for_display(

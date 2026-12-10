@@ -626,7 +626,7 @@ mod tests {
 
     use crate::modules::audio::backend::{Backend, Error};
     use crate::modules::audio::{Sink, Status};
-    use crate::device_icon::DeviceIcon;
+    use crate::modules::icons::device_icon::DeviceIcon;
 
     use super::*;
 

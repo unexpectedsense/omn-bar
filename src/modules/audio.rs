@@ -13,7 +13,7 @@ pub(crate) mod sound;
 use std::fmt;
 use std::time::Duration;
 
-use crate::device_icon::DeviceIcon;
+use crate::modules::icons::device_icon::DeviceIcon;
 
 /// What the bar's icon draws and what the card starts from: the default sink's volume, whether it
 /// is muted, and whether anything could be read at all. While `available` is false the icon keeps

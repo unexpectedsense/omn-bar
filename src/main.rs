@@ -91,7 +91,6 @@ mod center;
 mod clock;
 mod control;
 mod control_center;
-mod device_icon;
 mod i18n;
 mod modules;
 mod motion;
@@ -99,7 +98,6 @@ mod niri;
 mod runtime;
 mod theme;
 mod ui;
-mod volume;
 
 
 fn main() {

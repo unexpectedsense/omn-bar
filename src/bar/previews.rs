@@ -5,8 +5,8 @@ use rune::tok;
 use rune::{Cx, El, col, row};
 
 use crate::{
-    Bar, modules::audio, modules::battery, control_center, device_icon, modules::network, theme::palette, theme::settings, ui::slider, modules::audio::sound,
-    ui::toggle, volume, modules::usage::wheel,
+    Bar, modules::audio, modules::battery, control_center, modules::icons::device_icon, modules::network, theme::palette, theme::settings, ui::slider, modules::audio::sound,
+    ui::toggle, modules::icons::volume, modules::usage::wheel,
 };
 
 fn scene_battery_85(s: &mut Bar) {
