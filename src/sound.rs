@@ -16,10 +16,10 @@ pub mod config;
 use crate::audio;
 use crate::i18n::{self, Msg};
 use crate::device_icon::{self, DeviceIcon};
-use crate::network::panel;
 use crate::palette;
 use crate::settings;
 use crate::slider;
+use crate::ui::panel;
 use crate::volume;
 
 /// The card's width, its height bounds and the gap under the bar module: the Wi-Fi card's own.

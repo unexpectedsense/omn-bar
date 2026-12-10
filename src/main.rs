@@ -108,6 +108,7 @@ mod settings;
 mod slider;
 mod sound;
 mod toggle;
+mod ui;
 mod usage;
 mod volume;
 mod wheel;

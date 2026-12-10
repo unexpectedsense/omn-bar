@@ -32,7 +32,6 @@ const HEADING: TextStyle = TextStyle::new(13.0, 900.0).family(Family::Named("Int
 const SECTION: TextStyle = TextStyle::new(10.5, 300.0).family(Family::Named("Inter"));
 /// The small row action (`forget`): one step under the network name so it never competes.
 const ACTION: TextStyle = TextStyle::new(10.5, 400.0).family(Family::Named("Inter"));
-const CHECK: [[f32; 2]; 3] = [[0.6, 3.8], [2.9, 6.1], [7.2, 1.2]];
 
 /// The details view's title: the bar's one text face, Inter.
 const DETAILS_TITLE: TextStyle = TextStyle::new(14.0, 700.0).family(Family::Named("Inter"));
@@ -326,7 +325,7 @@ impl State {
         let mut pass_through = Vec::with_capacity(self.pass_through.len() + 1);
         pass_through.push(self.trigger);
         pass_through.extend_from_slice(&self.pass_through);
-        outside_area(self.origin, self.card, &pass_through)
+        crate::ui::panel::outside_area(self.origin, self.card, &pass_through)
     }
 }
 
@@ -340,15 +339,6 @@ pub fn placement(trigger: [f32; 4], display_width: f32) -> OverlayPlacement {
         width: PANEL_W,
         height: MIN_H,
     }
-}
-
-/// The click-through holes: the given bar rects first, then the card itself, so `holes[1]` stays
-/// the card when only the trigger is passed through.
-pub fn outside_area(origin: (f32, f32), card: [f32; 4], pass_through: &[[f32; 4]]) -> OutsideArea {
-    let mut holes = Vec::with_capacity(pass_through.len() + 1);
-    holes.extend_from_slice(pass_through);
-    holes.push([origin.0 + card[0], origin.1 + card[1], card[2], card[3]]);
-    OutsideArea { holes }
 }
 
 /// The shared close path; `false` means there was no overlay to hide.
@@ -1159,7 +1149,7 @@ fn current_row(
                 .single_line()
                 .truncate(),
         )
-        .child(check(colors))
+        .child(crate::ui::panel::check(colors))
         .child(
             row()
                 .h(22.0)
@@ -1588,13 +1578,6 @@ fn footer(colors: &palette::Colors, t: &tok::Theme) -> El {
         )
 }
 
-pub fn check(colors: &palette::Colors) -> El {
-    canvas(
-        Shape::new().stroke_with(CHECK.to_vec(), false, 1.6, LineCap::Round, colors.accent),
-    )
-    .size(8.0, 8.0)
-}
-
 fn lock(colors: &palette::Colors) -> El {
     el()
         .size(9.0, 10.0)
@@ -1975,18 +1958,6 @@ mod tests {
                 height: MIN_H
             }
         );
-    }
-
-    #[test]
-    fn outside_area_leaves_the_trigger_and_card_clickable() {
-        let area = outside_area(
-            (100.0, 39.0),
-            [0.0, 0.0, 320.0, 240.0],
-            &[[120.0, 0.0, 20.0, 33.0]],
-        );
-        assert_eq!(area.holes.len(), 2);
-        assert_eq!(area.holes[0], [120.0, 0.0, 20.0, 33.0]);
-        assert_eq!(area.holes[1], [100.0, 39.0, 320.0, 240.0]);
     }
 
     #[test]
