@@ -5,7 +5,7 @@ use rune::tok;
 use rune::{Cx, El, col, row};
 
 use crate::{
-    Bar, audio, battery, control_center, device_icon, network, theme::palette, theme::settings, ui::slider, sound,
+    Bar, audio, modules::battery, control_center, device_icon, network, theme::palette, theme::settings, ui::slider, sound,
     ui::toggle, volume, wheel,
 };
 

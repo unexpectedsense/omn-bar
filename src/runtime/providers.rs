@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use rune::OverlayHandle;
 
-use crate::{Bar, audio, battery, network, sound, usage};
+use crate::{Bar, audio, modules::battery, network, sound, usage};
 
 /// Starts one provider for the whole process: the battery changes every five seconds and the
 /// network follows the bus, both off the frame loop.

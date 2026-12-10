@@ -7,7 +7,7 @@ use rune::{
 
 use crate::i18n::Msg;
 use crate::{
-    Bar, audio, battery, bluetooth, center, i18n, motion, network, theme::palette, volume, wheel,
+    Bar, audio, modules::battery, bluetooth, center, i18n, motion, network, theme::palette, volume, wheel,
 };
 
 use super::layout::{EDGE_X, ICON_FIRST, ICON_WALKER, ITEM_INSET, SURFACE, WS_ROOM_L, WS_ROOM_R};
