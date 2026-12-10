@@ -1,13 +1,15 @@
-# omn-bar
+# omn-shell
 
-A frosted top bar for the [niri](https://github.com/YaLTeR/niri) compositor, built with
-[Rune](https://github.com/anomalyco/rune).
+A desktop shell for [niri](https://github.com/YaLTeR/niri), built with
+[Rune](https://github.com/anomalyco/rune). Today it holds one component, `omn-bar`.
 
-One `wlr-layer-shell` surface per display, anchored to the top edge and full width, reserving its
-height so maximized windows and tiled columns start below it instead of underneath. It draws the
-workspaces, the focused window's title, a clock, two inset CPU and RAM wheels, the Wi-Fi fan
-and the battery, plus whatever items `items.jsonc` adds, with a translucent tint over compositor
-blur where the compositor offers it.
+## omn-bar
+
+A frosted top bar for niri: one `wlr-layer-shell` surface per display, anchored to the top edge
+and full width, reserving its height so maximized windows and tiled columns start below it
+instead of underneath. It draws the workspaces, the focused window's title, a clock, two inset
+CPU and RAM wheels, the Wi-Fi fan and the battery, plus whatever items `items.jsonc` adds, with a
+translucent tint over compositor blur where the compositor offers it.
 
 ## Requirements
 

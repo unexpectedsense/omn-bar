@@ -1,5 +1,5 @@
 {
-  description = "omn-bar, a frosted Wayland bar built with Rune";
+  description = "omn-shell, a desktop shell for niri built with Rune";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
