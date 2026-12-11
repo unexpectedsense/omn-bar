@@ -5,10 +5,10 @@ use rune::tok;
 use rune::{Cx, El, col, row};
 
 use crate::{
-    Bar, modules::audio, modules::battery, bar::control_center, modules::icons::device_icon, modules::network, theme::palette, theme::settings, ui::slider,
-    ui::toggle, modules::icons::volume_icon, modules::usage::wheel,
+    Bar, modules::battery, bar::control_center, modules::icons::device_icon, modules::network,
+    theme::palette, theme::settings, ui::slider, ui::toggle, modules::icons::volume_icon,
+    modules::usage::wheel,
 };
-use crate::modules::audio::panel::{DEFAULT_VOLUME, State as SoundState, view as sound_view};
 
 fn scene_battery_85(s: &mut Bar) {
     battery::previews::scene_85(&mut s.battery);
@@ -195,115 +195,6 @@ pub(crate) const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
     ("controls-off", scene_controls_off),
     ("controls-on", scene_controls_on),
     ("controls-language", scene_controls_language),
-];
-
-/// The sound card's headless preview; `--window omn-bar-sound` renders it over the bar's ground.
-pub(crate) fn sound_preview_init() -> SoundState {
-    let mut state = SoundState::for_display(
-        palette::Palette::default(),
-        settings::Borders::detached(true),
-        audio::provider::Commands::detached(),
-        Some(vec!["pavucontrol".to_owned()]),
-    );
-    state.available = true;
-    state.sinks = sound_preview_sinks();
-    state.default_sink = "alsa_output.pci".to_owned();
-    state.sources = sound_preview_sources();
-    state.default_source = "alsa_input.pci".to_owned();
-    state.input = Some(audio::InputLevel {
-        volume: 62.0,
-        muted: false,
-    });
-    state.input_volume = 62.0;
-    state.input_muted = false;
-    state
-}
-
-/// The three outputs the Phase 1 card drew, now as the server would report them.
-fn sound_preview_sinks() -> Vec<audio::Sink> {
-    [
-        (
-            "alsa_output.pci",
-            "Built-in Speakers",
-            device_icon::DeviceIcon::Speaker,
-        ),
-        (
-            "bluez_output",
-            "Bluetooth Headphones",
-            device_icon::DeviceIcon::Headphones,
-        ),
-        (
-            "alsa_output.pci.hdmi-stereo",
-            "HDMI / DisplayPort",
-            device_icon::DeviceIcon::Monitor,
-        ),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, (name, description, icon))| audio::Sink {
-        index: index as u32,
-        name: name.to_owned(),
-        description: description.to_owned(),
-        icon,
-    })
-    .collect()
-}
-
-fn scene_sound(state: &mut SoundState) {
-    state.volume = DEFAULT_VOLUME;
-    state.muted = false;
-}
-
-fn scene_sound_muted(state: &mut SoundState) {
-    state.volume = DEFAULT_VOLUME;
-    state.muted = true;
-}
-
-/// The input's muted snapshot: the slashed glyph, the dimmed fill and the same level, so the
-/// two states can be compared side by side.
-fn scene_sound_input_muted(state: &mut SoundState) {
-    state.input_muted = true;
-    state.input = Some(audio::InputLevel {
-        volume: state.input_volume,
-        muted: true,
-    });
-}
-
-/// The two microphones the `Input` preview lists; the odd USB one checks the row is not
-/// hard-coded to the real machine's built-in card.
-fn sound_preview_sources() -> Vec<audio::Source> {
-    [
-        ("alsa_input.pci", "Internal Microphone"),
-        ("alsa_input.usb", "USB Microphone"),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, (name, description))| audio::Source {
-        index: (index + 1) as u32,
-        name: name.to_owned(),
-        description: description.to_owned(),
-    })
-    .collect()
-}
-
-pub(crate) fn sound_preview(state: &SoundState, cx: &mut Cx<SoundState>) -> El {
-    let dark = cx.system_dark();
-    let bg = if dark { "#0b1620" } else { "#f2f2f4" };
-    col()
-        .w_full()
-        .h_full()
-        .items_center()
-        .justify_center()
-        .padding(16.0)
-        .fill(rune::color::hex(bg).expect("a six-digit colour literal"))
-        .child(sound_view(state, cx))
-}
-
-/// The sound card's headless scenes; `--window omn-bar-sound --scene panel-sound*`.
-pub(crate) const SOUND_SCENES: &[(&str, fn(&mut SoundState))] = &[
-    ("panel-sound", scene_sound),
-    ("panel-sound-muted", scene_sound_muted),
-    ("panel-sound-input-muted", scene_sound_input_muted),
 ];
 
 /// The slider's headless preview: one value on the bar's ground, for the geometry snapshots.

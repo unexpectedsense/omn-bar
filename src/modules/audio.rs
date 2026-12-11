@@ -9,6 +9,7 @@
 pub mod backend;
 pub mod config;
 pub(crate) mod panel;
+pub(crate) mod previews;
 pub mod provider;
 
 use std::fmt;
