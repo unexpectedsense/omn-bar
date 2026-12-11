@@ -6,11 +6,21 @@ license = "MIT"
 default-run = "omn-bar"
 
 [dependencies]
+rune.workspace = true
+serde_json.workspace = true
+zbus.workspace = true
+
+# The workspace root, for now without members: the package above is its implicit member.
+# `crates/*` arrives with the move in the next commit.
+[workspace]
+resolver = "3"
+
+[workspace.dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 serde_json = "1"
 zbus = "5"
 
-# Cargo does not inherit [patch.crates-io] from dependencies; keep these on the same URL and rev as `rune`.
+# Cargo reads `[patch]` only from the workspace root: keep these on the same URL and rev as `rune`.
 [patch.crates-io]
 wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 naga = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
@@ -21,13 +31,13 @@ accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e
 accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "efdfd97e11b2c22120014f495cb4ef3c198f9719" }
 
-# Rune's shared lints, inlined because this crate is not a workspace member.
-[lints.rust]
+# Rune's shared lints, inherited by every member.
+[workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
 unsafe_code = "deny"
 
-[lints.clippy]
+[workspace.lints.clippy]
 await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
 dbg_macro = "deny"
@@ -38,3 +48,6 @@ let_underscore_must_use = "deny"
 todo = "warn"
 undocumented_unsafe_blocks = "deny"
 unwrap_used = "warn"
+
+[lints]
+workspace = true
