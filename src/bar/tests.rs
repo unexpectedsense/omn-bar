@@ -7,6 +7,7 @@ use super::view::view;
 use super::*;
 use crate::i18n::Msg;
 use crate::*;
+use crate::modules::audio::panel::{PANEL_GAP, placement, visible_arcs};
 
 #[test]
 fn a_wheel_away_from_the_user_raises_the_volume_and_toward_it_lowers() {
@@ -42,7 +43,7 @@ fn the_icon_follows_the_same_ranges_as_the_panel() {
                 muted: false,
                 available: true
             }),
-            sound::visible_arcs(volume, false),
+            visible_arcs(volume, false),
             "volume {volume}"
         );
     }
@@ -66,16 +67,16 @@ fn every_card_hangs_the_same_gap_below_the_bar() {
     let placed = [
         network::panel::placement(strip, 1920.0),
         control_center::placement(strip, 1920.0),
-        sound::placement(strip, 1920.0),
+        placement(strip, 1920.0),
     ]
     .map(|p| match p {
         rune::OverlayPlacement::Rect { x, y, width, .. } => (x.round(), y.round(), (x + width).round()),
         _ => panic!("the cards open as rects"),
     });
     for (_x, y, right) in placed {
-        assert_eq!(y, (SURFACE + sound::PANEL_GAP).round(), "same gap");
+        assert_eq!(y, (SURFACE + PANEL_GAP).round(), "same gap");
         assert_eq!(right, placed[0].2, "same right inset");
-        assert_eq!(right, (1920.0 - sound::PANEL_GAP).round());
+        assert_eq!(right, (1920.0 - PANEL_GAP).round());
     }
 }
 

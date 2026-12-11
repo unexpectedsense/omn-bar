@@ -6,7 +6,12 @@ use rune::{
 };
 
 use crate::{
-    Bar, SURFACE, WINDOW_H, modules::audio, bar, bar::control_center, modules::network, theme::palette, theme::settings, modules::audio::sound,
+    Bar, SURFACE, WINDOW_H, modules::audio, bar, bar::control_center, modules::network, theme::palette, theme::settings,
+};
+
+use crate::modules::audio::panel::{
+    MAX_SCREEN_FRACTION, MIN_H, PANEL_GAP, PANEL_W, State as SoundState,
+    on_key as sound_on_key, outside_press as sound_outside_press, view as sound_view,
 };
 
 
@@ -141,12 +146,12 @@ pub(super) fn sound(
     borders: &settings::Borders,
     audio_commands: &audio::provider::Commands,
     settings_command: &Option<Vec<String>>,
-) -> OverlayHandle<sound::State> {
+) -> OverlayHandle<SoundState> {
     // The sound card never asks for more than what is left below the bar either, nor more
     // than the share of the display its body can fill before it scrolls.
-    let sound_max = (height * sound::MAX_SCREEN_FRACTION)
-        .min((height - SURFACE - sound::PANEL_GAP).max(sound::MIN_H));
-    let mut sound_state = sound::State::for_display(
+    let sound_max = (height * MAX_SCREEN_FRACTION)
+        .min((height - SURFACE - PANEL_GAP).max(MIN_H));
+    let mut sound_state = SoundState::for_display(
         palette,
         borders.clone(),
         audio_commands.clone(),
@@ -156,13 +161,13 @@ pub(super) fn sound(
     let sound_handle = app.overlay(
         OverlaySpec {
             name: "omn-bar-sound",
-            size: (sound::PANEL_W, sound::MIN_H),
+            size: (PANEL_W, MIN_H),
             edge: ScreenEdge::Top,
             margin: 0.0,
             align: Align::Start,
             inset: 0.0,
             interactive: true,
-            view: sound::view,
+            view: sound_view,
         }
         .options(OverlayOptions {
             display: target(display),
@@ -172,8 +177,8 @@ pub(super) fn sound(
             ..Default::default()
         })
         .sizing(ContentSizing::FitHeight)
-        .min_size((sound::PANEL_W, sound::MIN_H))
-        .max_size((sound::PANEL_W, sound_max))
+        .min_size((PANEL_W, MIN_H))
+        .max_size((PANEL_W, sound_max))
         .wayland_layer(WaylandLayer::Overlay)
         .exclusive_zone(ExclusiveZone::Ignore)
         .outside(
@@ -181,9 +186,9 @@ pub(super) fn sound(
                 Some(name) => format!("omn-bar-sound-{name}"),
                 None => "omn-bar-sound".to_owned(),
             },
-            sound::outside_press,
+            sound_outside_press,
         )
-        .on_key(sound::on_key),
+        .on_key(sound_on_key),
         sound_state,
     );
     let sound_installed = sound_handle.clone();

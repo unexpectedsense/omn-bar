@@ -7,7 +7,10 @@ use rune::{Live, OverlayHandle, Tx, Waker};
 
 use crate::{
     Clock, SURFACE, epoch_ms, desktop::{apps, niri},
-    modules::audio::{self, sound},
+    modules::audio::{
+        self,
+        panel::{State as SoundState, close, visible_arcs},
+    },
     modules::usage::wheel,
     modules::{battery, items, network, usage},
     theme::palette,
@@ -59,7 +62,7 @@ pub(crate) struct Bar {
     /// The volume icon's last laid-out rect, for anchoring the sound panel below it.
     sound_rect: [f32; 4],
     /// This display's sound panel overlay, shown when the volume icon is pressed.
-    sound_panel: Option<OverlayHandle<sound::State>>,
+    sound_panel: Option<OverlayHandle<SoundState>>,
     /// The default sink's volume and mute as last published by the audio provider.
     pub(crate) audio: audio::Level,
     /// The audio provider's inbox, shared with the sound panel.
@@ -97,7 +100,7 @@ pub(crate) struct Setup {
     pub(crate) battery_config: battery::config::Config,
     pub(crate) network_panel: Option<OverlayHandle<network::panel::State>>,
     pub(crate) controls_panel: Option<OverlayHandle<control_center::State>>,
-    pub(crate) sound_panel: Option<OverlayHandle<sound::State>>,
+    pub(crate) sound_panel: Option<OverlayHandle<SoundState>>,
     pub(crate) audio_commands: audio::provider::Commands,
     pub(crate) network_commands: network::provider::Commands,
     pub(crate) network_interest: network::provider::Interest,
@@ -156,7 +159,7 @@ impl Bar {
     /// Hides this display's sound panel if it is open.
     fn close_sound(&mut self) {
         if let Some(panel) = &self.sound_panel {
-            panel.update(sound::close);
+            panel.update(close);
         }
     }
 
@@ -296,7 +299,7 @@ fn wheel_step(dy: f32) -> Option<audio::provider::Command> {
 /// placeholder while the sound server could not be read.
 fn bar_arcs(level: audio::Level) -> usize {
     if level.available {
-        sound::visible_arcs(level.volume, level.muted)
+        visible_arcs(level.volume, level.muted)
     } else {
         3
     }

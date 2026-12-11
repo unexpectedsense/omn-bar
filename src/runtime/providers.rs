@@ -5,7 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use rune::OverlayHandle;
 
-use crate::{Bar, modules::audio, modules::battery, modules::network, modules::audio::sound, modules::usage};
+use crate::{Bar, modules::audio, modules::battery, modules::network, modules::usage};
+use crate::modules::audio::panel::State as SoundState;
 
 /// Starts one provider for the whole process: the battery changes every five seconds and the
 /// network follows the bus, both off the frame loop.
@@ -13,7 +14,7 @@ use crate::{Bar, modules::audio, modules::battery, modules::network, modules::au
 pub(super) fn start(
     bars: &[OverlayHandle<Bar>],
     panels: &[OverlayHandle<network::panel::State>],
-    sounds: &[OverlayHandle<sound::State>],
+    sounds: &[OverlayHandle<SoundState>],
     network_commands: &network::provider::Commands,
     provider_rx: Receiver<network::provider::Message>,
     interest: &network::provider::Interest,

@@ -11,15 +11,13 @@ use rune::{
     PointerButton, ScrollSpec, SystemMaterial, TextStyle, Tx, WindowBackdrop, col, el, row, text,
 };
 
-pub mod config;
-
 use crate::modules::audio;
 use crate::i18n::{self, Msg};
 use crate::modules::icons::device_icon::{self, DeviceIcon};
 use crate::theme::palette;
 use crate::theme::settings;
 use crate::ui::slider;
-use crate::ui::panel;
+use crate::ui::panel::{check, outside_area};
 use crate::modules::icons::volume;
 
 /// The card's width, its height bounds and the gap under the bar module: the Wi-Fi card's own.
@@ -212,7 +210,7 @@ impl State {
         let mut pass_through = Vec::with_capacity(self.pass_through.len() + 1);
         pass_through.push(self.trigger);
         pass_through.extend_from_slice(&self.pass_through);
-        panel::outside_area(self.origin, self.card, &pass_through)
+        outside_area(self.origin, self.card, &pass_through)
     }
 }
 
@@ -821,7 +819,7 @@ fn source_row(
                 .truncate(),
         )
         .child(if active {
-            panel::check(colors)
+            check(colors)
         } else {
             el().size(8.0, 8.0)
         })
@@ -907,7 +905,7 @@ fn output_row(
                 .truncate(),
         )
         .child(if active {
-            panel::check(colors)
+            check(colors)
         } else {
             el().size(8.0, 8.0)
         })

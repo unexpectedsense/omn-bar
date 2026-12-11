@@ -7,8 +7,9 @@ use rune::{AnyWindowSpec, App, AppSpec, OverlayHandle, RunOptions, WindowSpec};
 
 use crate::{
     Bar, WINDOW_H, desktop::apps, modules::audio, bar, modules::battery, bar::control_center, i18n, modules::items::items_json, modules::network, desktop::niri,
-    theme::palette, theme::settings, modules::audio::sound, modules::usage,
+    theme::palette, theme::settings, modules::usage,
 };
+use crate::modules::audio::panel::State as SoundState;
 
 pub(crate) mod config_watch;
 mod headless;
@@ -23,7 +24,7 @@ pub(crate) fn run() {
     let (palette, warnings) = palette::load();
     let (battery_config, battery_warnings) = battery::config::load();
     let (network_config, network_warnings) = network::config::load();
-    let (sound_config, sound_warnings) = sound::config::load();
+    let (sound_config, sound_warnings) = audio::config::load();
     let battery_contrast = battery::config::contrast_warning(&battery_config, &palette);
     let (specs, items_warnings) = items_json::load();
     let (names, names_warnings) = apps::load();
@@ -83,7 +84,7 @@ pub(crate) fn run() {
         let mut bars: Vec<OverlayHandle<Bar>> = Vec::new();
         let mut panels: Vec<OverlayHandle<network::panel::State>> = Vec::new();
         let mut controls: Vec<OverlayHandle<control_center::State>> = Vec::new();
-        let mut sounds: Vec<OverlayHandle<sound::State>> = Vec::new();
+        let mut sounds: Vec<OverlayHandle<SoundState>> = Vec::new();
         for display in displays {
             let width = (display.size.0 as f32 / display.scale.max(0.1) as f32).max(64.0);
             let height = (display.size.1 as f32 / display.scale.max(0.1) as f32).max(64.0);

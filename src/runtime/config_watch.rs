@@ -7,14 +7,14 @@ use rune::OverlayHandle;
 
 use crate::{
     Bar, desktop::apps, modules::battery, bar::control_center, i18n, modules::items, modules::items::items_json, modules::network, theme::palette, theme::settings,
-    modules::audio::sound,
 };
+use crate::modules::audio::panel::State as SoundState;
 
 pub(crate) fn watch_config(
     bars: Vec<OverlayHandle<Bar>>,
     panels: Vec<OverlayHandle<network::panel::State>>,
     controls: Vec<OverlayHandle<control_center::State>>,
-    sounds: Vec<OverlayHandle<sound::State>>,
+    sounds: Vec<OverlayHandle<SoundState>>,
     language: settings::Language,
 ) {
     let colours = palette::path();
@@ -89,7 +89,7 @@ fn reload_colours(
     bars: &[OverlayHandle<Bar>],
     panels: &[OverlayHandle<network::panel::State>],
     controls: &[OverlayHandle<control_center::State>],
-    sounds: &[OverlayHandle<sound::State>],
+    sounds: &[OverlayHandle<SoundState>],
 ) {
     match palette::read() {
         Ok((next, warnings)) => {

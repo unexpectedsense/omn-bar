@@ -5,9 +5,10 @@ use rune::tok;
 use rune::{Cx, El, col, row};
 
 use crate::{
-    Bar, modules::audio, modules::battery, bar::control_center, modules::icons::device_icon, modules::network, theme::palette, theme::settings, ui::slider, modules::audio::sound,
+    Bar, modules::audio, modules::battery, bar::control_center, modules::icons::device_icon, modules::network, theme::palette, theme::settings, ui::slider,
     ui::toggle, modules::icons::volume, modules::usage::wheel,
 };
+use crate::modules::audio::panel::{DEFAULT_VOLUME, State as SoundState, view as sound_view};
 
 fn scene_battery_85(s: &mut Bar) {
     s.battery.reading = Some(battery::Reading {
@@ -412,8 +413,8 @@ pub(crate) const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
 ];
 
 /// The sound card's headless preview; `--window omn-bar-sound` renders it over the bar's ground.
-pub(crate) fn sound_preview_init() -> sound::State {
-    let mut state = sound::State::for_display(
+pub(crate) fn sound_preview_init() -> SoundState {
+    let mut state = SoundState::for_display(
         palette::Palette::default(),
         settings::Borders::detached(true),
         audio::provider::Commands::detached(),
@@ -463,19 +464,19 @@ fn sound_preview_sinks() -> Vec<audio::Sink> {
     .collect()
 }
 
-fn scene_sound(state: &mut sound::State) {
-    state.volume = sound::DEFAULT_VOLUME;
+fn scene_sound(state: &mut SoundState) {
+    state.volume = DEFAULT_VOLUME;
     state.muted = false;
 }
 
-fn scene_sound_muted(state: &mut sound::State) {
-    state.volume = sound::DEFAULT_VOLUME;
+fn scene_sound_muted(state: &mut SoundState) {
+    state.volume = DEFAULT_VOLUME;
     state.muted = true;
 }
 
 /// The input's muted snapshot: the slashed glyph, the dimmed fill and the same level, so the
 /// two states can be compared side by side.
-fn scene_sound_input_muted(state: &mut sound::State) {
+fn scene_sound_input_muted(state: &mut SoundState) {
     state.input_muted = true;
     state.input = Some(audio::InputLevel {
         volume: state.input_volume,
@@ -500,7 +501,7 @@ fn sound_preview_sources() -> Vec<audio::Source> {
     .collect()
 }
 
-pub(crate) fn sound_preview(state: &sound::State, cx: &mut Cx<sound::State>) -> El {
+pub(crate) fn sound_preview(state: &SoundState, cx: &mut Cx<SoundState>) -> El {
     let dark = cx.system_dark();
     let bg = if dark { "#0b1620" } else { "#f2f2f4" };
     col()
@@ -510,11 +511,11 @@ pub(crate) fn sound_preview(state: &sound::State, cx: &mut Cx<sound::State>) -> 
         .justify_center()
         .padding(16.0)
         .fill(rune::color::hex(bg).expect("a six-digit colour literal"))
-        .child(sound::view(state, cx))
+        .child(sound_view(state, cx))
 }
 
 /// The sound card's headless scenes; `--window omn-bar-sound --scene panel-sound*`.
-pub(crate) const SOUND_SCENES: &[(&str, fn(&mut sound::State))] = &[
+pub(crate) const SOUND_SCENES: &[(&str, fn(&mut SoundState))] = &[
     ("panel-sound", scene_sound),
     ("panel-sound-muted", scene_sound_muted),
     ("panel-sound-input-muted", scene_sound_input_muted),

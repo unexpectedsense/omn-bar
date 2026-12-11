@@ -22,7 +22,7 @@ use crate::modules::audio::backend::{
 };
 use crate::modules::audio::{backoff, parse_subscription, Snapshot};
 use crate::i18n::Msg;
-use crate::{modules::audio::sound, Bar};
+use crate::{modules::audio::panel, Bar};
 /// One user action, sent from the frame thread to the provider.
 #[derive(Clone, Debug)]
 pub enum Command {
@@ -97,7 +97,7 @@ impl Handle {
 /// Spawns the one provider for the whole process.
 pub fn spawn(
     bars: Vec<OverlayHandle<Bar>>,
-    panels: Vec<OverlayHandle<sound::State>>,
+    panels: Vec<OverlayHandle<panel::State>>,
     commands: Commands,
     rx: Receiver<Message>,
 ) -> Handle {
@@ -131,7 +131,7 @@ pub fn spawn(
 /// The state the provider owns and publishes.
 struct Provider<B: Backend> {
     bars: Vec<OverlayHandle<Bar>>,
-    panels: Vec<OverlayHandle<sound::State>>,
+    panels: Vec<OverlayHandle<panel::State>>,
     backend: B,
     snapshot: Snapshot,
     dragging: bool,
@@ -391,7 +391,7 @@ impl<B: Backend> Provider<B> {
         }
         for panel in &self.panels {
             let snapshot = self.snapshot.clone();
-            panel.update(move |state: &mut sound::State, _| state.apply(snapshot));
+            panel.update(move |state: &mut panel::State, _| state.apply(snapshot));
         }
     }
 }

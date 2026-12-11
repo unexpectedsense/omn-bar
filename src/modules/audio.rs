@@ -7,8 +7,9 @@
 //! the provider in [`provider`] owns the thread.
 
 pub mod backend;
+pub mod config;
+pub(crate) mod panel;
 pub mod provider;
-pub(crate) mod sound;
 
 use std::fmt;
 use std::time::Duration;
