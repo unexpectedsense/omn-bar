@@ -11,51 +11,27 @@ use crate::{
 use crate::modules::audio::panel::{DEFAULT_VOLUME, State as SoundState, view as sound_view};
 
 fn scene_battery_85(s: &mut Bar) {
-    s.battery.reading = Some(battery::Reading {
-        capacity: 85,
-        status: battery::Status::Discharging,
-        power: 6.2,
-    });
+    battery::previews::scene_85(&mut s.battery);
 }
 
 fn scene_battery_15(s: &mut Bar) {
-    s.battery.reading = Some(battery::Reading {
-        capacity: 15,
-        status: battery::Status::Discharging,
-        power: 5.4,
-    });
+    battery::previews::scene_15(&mut s.battery);
 }
 
 fn scene_battery_5(s: &mut Bar) {
-    s.battery.reading = Some(battery::Reading {
-        capacity: 5,
-        status: battery::Status::Discharging,
-        power: 4.8,
-    });
+    battery::previews::scene_5(&mut s.battery);
 }
 
 fn scene_battery_charging(s: &mut Bar) {
-    s.battery.reading = Some(battery::Reading {
-        capacity: 42,
-        status: battery::Status::Charging,
-        power: 18.4,
-    });
+    battery::previews::scene_charging(&mut s.battery);
 }
 
 fn scene_battery_plugged(s: &mut Bar) {
-    s.battery.reading = Some(battery::Reading {
-        capacity: 80,
-        status: battery::Status::Plugged,
-        power: 0.0,
-    });
+    battery::previews::scene_plugged(&mut s.battery);
 }
 
 fn scene_battery_full(s: &mut Bar) {
-    s.battery.reading = Some(battery::Reading {
-        capacity: 100,
-        status: battery::Status::Full,
-        power: 0.0,
-    });
+    battery::previews::scene_full(&mut s.battery);
 }
 
 fn network_wifi(bars: u8, connectivity: network::Connectivity) -> network::Kind {

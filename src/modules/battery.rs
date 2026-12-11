@@ -14,6 +14,7 @@ use crate::i18n::{self, Msg};
 use crate::theme::palette;
 
 pub mod config;
+pub(crate) mod previews;
 
 /// What the battery reports it is doing.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
