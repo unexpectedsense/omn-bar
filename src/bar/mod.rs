@@ -307,10 +307,16 @@ fn bar_arcs(level: audio::Level) -> usize {
 
 pub(crate) fn poll(s: &mut Bar, now: f64, tx: &mut Tx) -> bool {
     let ms = epoch_ms();
-    let minute = ms.div_euclid(60_000);
-    let mut changed = minute != s.clock.minute;
-    if changed {
-        s.clock = Clock::at(minute);
+    let mut changed = false;
+    // A scene's clock is a fixed value: re-reading the minute would race the capture, so a
+    // pinned clock neither moves nor asks for a redraw. The live bar keeps following the wall
+    // clock.
+    if !s.clock.pinned {
+        let minute = ms.div_euclid(60_000);
+        changed = minute != s.clock.minute;
+        if changed {
+            s.clock = Clock::at(minute);
+        }
     }
     // A reading that arrives mid-spin is queued and starts after the hold; `Deck::wait` asks for
     // the frame that starts it, so a settled wheel still does not redraw.

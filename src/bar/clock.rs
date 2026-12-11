@@ -52,6 +52,9 @@ impl Drop for Freeze {
 
 /// The wall clock as the OS time zone reads it, kept as the strings the bar draws.
 pub(crate) struct Clock {
+    /// Whether a scene fixed these strings, rather than a reading of the wall clock. [`crate::bar::poll`]
+    /// leaves a pinned clock alone, so a capture never races a real minute.
+    pub(crate) pinned: bool,
     pub(crate) minute: i64,
     /// `11:41`, in the right region and in the centre pill.
     pub(crate) time: String,
@@ -75,6 +78,7 @@ impl Clock {
     pub(crate) fn from(minute: i64, local: LocalTime) -> Clock {
         let weekday_idx = weekday(&local);
         Clock {
+            pinned: false,
             minute,
             time: format!("{:02}:{:02}", local.hour, local.minute),
             weekday: i18n::short_weekday(weekday_idx),
@@ -108,6 +112,17 @@ pub(crate) fn weekday(local: &LocalTime) -> i64 {
 mod tests {
     use super::*;
     use rune::time::LocalTime;
+
+    #[test]
+    fn production_constructors_do_not_pin_the_clock() {
+        let ms = 1_796_118_060_000;
+        assert!(!Clock::now().pinned, "the wall clock is never pinned");
+        assert!(!Clock::at(29_935_301).pinned, "a real minute is never pinned");
+        assert!(
+            !Clock::from(29_935_301, LocalTime::at_offset(ms, 7_200)).pinned,
+            "a formatted real minute is never pinned"
+        );
+    }
 
     #[test]
     fn the_clock_reads_the_zone_offset_it_is_given() {

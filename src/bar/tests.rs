@@ -369,6 +369,49 @@ fn a_minute_tick_redraws_the_clock_once() {
 }
 
 #[test]
+fn a_pinned_clock_survives_the_poll_without_asking_for_a_redraw() {
+    // The scene's clock is a fixed value; the wall clock moves past it in every frame.
+    let mut wall = crate::bar::clock::freeze(1_796_083_230_000);
+    let mut bar = init();
+    bar.clock = Clock {
+        pinned: true,
+        minute: 29_935_301,
+        time: "11:41".to_owned(),
+        weekday: "TUE".to_owned(),
+        month: "DEC".to_owned(),
+        day: "01".to_owned(),
+    };
+    let mut rt = rune::Runtime::new(
+        bar,
+        view,
+        (1280.0, WINDOW_H),
+        rune::Env::new(true, 1.0),
+    );
+    rt.poll = Some(poll);
+    for step in 0..5 {
+        rt.frame(step as f64 / 60.0);
+    }
+    let commits = rt.stats.commits;
+
+    for (index, ms) in [1_796_083_230_000, 1_796_083_290_000, 1_706_000_000_000]
+        .into_iter()
+        .enumerate()
+    {
+        wall.set(ms);
+        rt.frame(0.2 + index as f64 / 60.0);
+        assert_eq!(rt.state.clock.minute, 29_935_301, "pinned at {ms}");
+        assert_eq!(rt.state.clock.time, "11:41", "pinned at {ms}");
+        assert_eq!(rt.state.clock.weekday, "TUE", "pinned at {ms}");
+        assert_eq!(rt.state.clock.month, "DEC", "pinned at {ms}");
+        assert_eq!(rt.state.clock.day, "01", "pinned at {ms}");
+        assert_eq!(
+            rt.stats.commits, commits,
+            "the pinned clock asks for no redraw at {ms}"
+        );
+    }
+}
+
+#[test]
 fn the_rows_keep_their_places_while_the_belt_moves() {
     for (from, to) in [(99, 7), (24, 99), (75, 87), (63, 64)] {
         let mut bar = init();
