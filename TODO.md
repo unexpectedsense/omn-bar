@@ -14,6 +14,12 @@ Done:
 
 ## Remaining
 
+- **Clean shutdown on SIGINT/SIGTERM.** `omn-bar` does not exit when it receives `SIGINT` or
+  `SIGTERM`; today it is stopped with `SIGKILL`. Investigate the signal path and make the bar
+  close its windows and provider threads and exit with a clean status.
+- **An orphan `omn-bar.sock` after `SIGKILL`.** Confirm that a stale socket left behind by a
+  killed process never blocks the next start-up (bind, unlink or retry as needed), so a crash
+  cannot leave the bar unable to start again.
 - **Preview code in release builds.** `bar::previews`, `runtime::headless` and every module's
   preview scenes are compiled into the release binary; only the window registry is gated at
   runtime by `rune::is_headless()`. Evaluate compiling them behind a Cargo feature or only in

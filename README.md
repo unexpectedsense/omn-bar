@@ -606,6 +606,28 @@ the static family stays last as a fallback; the comma list is a CSS family list,
 before the sans slot. The empty-workspace greeting uses this so `World` draws in a real light
 against a real black `Hello`.
 
+## Architecture
+
+`omn-shell` is one crate; `omn-bar` is its only component today. The code is arranged in layers,
+and a file may import its own layer or anything below it:
+
+```text
+runtime ──▶ bar ──▶ modules ──▶ ui, desktop ──▶ theme, i18n
+```
+
+- `runtime` starts the process, the providers, the config watcher and the control socket;
+- `bar` is the bar's state, layout, regions and popups;
+- `modules` holds each feature's model, parsers, backends, providers, panels and previews;
+- `ui` and `desktop` are component-neutral widgets and the compositor/app integration;
+- `theme` and `i18n` are the base: the palette, the JSONC reader and the language tables.
+
+`tests/architecture.rs` checks every `crate::`/`super::` path in `src/`, resolves reexports, and
+fails on a new upward import. A short allowlist records the couplings that exist today — mostly
+providers holding the overlays they update, and the wheel reading the bar height — each with the
+change that removes it. The full rule, the allowlist and the known debt (the CPU/RAM wheel is not
+yet generic, `network`/`audio`/`battery`/`bluetooth` still mix service and view code, and three
+files are over a thousand lines) are in [`docs/architecture.md`](docs/architecture.md).
+
 ## Built with Rune
 
 `Cargo.toml` pins `anomalyco/rune` at
