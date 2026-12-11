@@ -53,7 +53,7 @@
 //!
 //! Every command prints the state it left (`shown` or `hidden`), so a script can read it; no bar
 //! listening is exit `1` with a line on stderr, and an unknown command exit `2`, so a binding
-//! that changes nothing fails visibly rather than in silence. See [`runtime::control`].
+//! that changes nothing fails visibly rather than in silence. See [`runtime::ipc::protocol`].
 //!
 //! Colours come from `~/.config/omynix/apps/omn-bar/colors.jsonc` (or `$OMN_BAR_COLORS`), written
 //! on the first run and followed while the bar runs: `background`, `base`, `accent`, `variant`

@@ -10,18 +10,15 @@ use crate::{
     theme::palette, theme::settings, modules::audio::sound, modules::usage,
 };
 
-pub(crate) mod client;
 pub(crate) mod config_watch;
-
-pub(crate) mod control;
 mod headless;
+pub(crate) mod ipc;
 mod overlays;
 mod providers;
-mod socket;
 
 pub(crate) fn run() {
     if let Some(command) = std::env::args().nth(1).filter(|arg| !arg.starts_with('-')) {
-        std::process::exit(client::client_mode(&command));
+        std::process::exit(ipc::client::client_mode(&command));
     }
     let (palette, warnings) = palette::load();
     let (battery_config, battery_warnings) = battery::config::load();
@@ -160,7 +157,7 @@ pub(crate) fn run() {
             }
         }));
         // A headless snapshot, or a `--scene` even outside one, keeps the state the scene set.
-        if client::starts_providers(rune::is_headless(), std::env::args()) {
+        if headless::starts_providers(rune::is_headless(), std::env::args()) {
             providers::start(
                 &bars,
                 &panels,
@@ -176,7 +173,7 @@ pub(crate) fn run() {
                 &usage_slot,
             );
         }
-        socket::serve(bars.clone(), usage_commands.clone());
+        ipc::server::serve(bars.clone(), usage_commands.clone());
         config_watch::watch_config(bars.clone(), panels, controls, sounds, language);
         let feeds = bars;
         niri::watch(move |model| {

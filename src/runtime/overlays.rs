@@ -1,15 +1,22 @@
 //! The Wi-Fi, control and sound overlays, one of each per display.
 
 use rune::{
-    Align, App, ContentSizing, Display, ExclusiveZone, KeyPolicy, OverlayHandle, OverlayInput,
-    OverlayOptions, OverlaySpec, ScreenEdge, WaylandLayer,
+    Align, App, ContentSizing, Display, DisplayTarget, ExclusiveZone, KeyPolicy, OverlayHandle,
+    OverlayInput, OverlayOptions, OverlaySpec, ScreenEdge, WaylandLayer,
 };
 
 use crate::{
     Bar, SURFACE, WINDOW_H, modules::audio, bar, bar::control_center, modules::network, theme::palette, theme::settings, modules::audio::sound,
 };
 
-use super::client;
+
+/// Maps a display to the target Rune places an overlay on: its id, or the primary output.
+fn target(display: &Display) -> DisplayTarget {
+    match &display.id {
+        Some(id) => DisplayTarget::Id(id.clone()),
+        None => DisplayTarget::Primary,
+    }
+}
 
 /// This display's Wi-Fi panel, anchored below its icon and never taller than the display allows.
 pub(super) fn wifi(
@@ -46,7 +53,7 @@ pub(super) fn wifi(
             view: network::panel::view,
         }
         .options(OverlayOptions {
-            display: client::target(display),
+            display: target(display),
             input: OverlayInput::All,
             keys: KeyPolicy::OnDemand,
             prewarm: true,
@@ -99,7 +106,7 @@ pub(super) fn controls(
             view: control_center::view,
         }
         .options(OverlayOptions {
-            display: client::target(display),
+            display: target(display),
             input: OverlayInput::All,
             keys: KeyPolicy::OnDemand,
             prewarm: true,
@@ -158,7 +165,7 @@ pub(super) fn sound(
             view: sound::view,
         }
         .options(OverlayOptions {
-            display: client::target(display),
+            display: target(display),
             input: OverlayInput::All,
             keys: KeyPolicy::OnDemand,
             prewarm: true,
@@ -203,7 +210,7 @@ pub(super) fn bar(
             view: bar::view::view,
         }
         .options(OverlayOptions {
-            display: client::target(display),
+            display: target(display),
             input: OverlayInput::Regions,
             prewarm: true,
             ..Default::default()

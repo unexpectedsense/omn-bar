@@ -134,3 +134,26 @@ pub(super) fn windows() -> Vec<AnyWindowSpec> {
     );
     windows
 }
+
+/// Whether this process owns the battery and network providers. A headless snapshot, or a
+/// `--scene` that pins the state even without one, must keep the scene it was given.
+pub(crate) fn starts_providers(headless: bool, args: impl IntoIterator<Item = String>) -> bool {
+    !headless && !args.into_iter().any(|arg| arg == "--scene")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::starts_providers;
+
+    #[test]
+    fn a_scene_keeps_its_own_state() {
+        let no_args = || std::iter::empty::<String>();
+        assert!(starts_providers(false, no_args()));
+        assert!(!starts_providers(true, no_args()));
+        assert!(!starts_providers(false, ["--scene".to_owned()]));
+        assert!(!starts_providers(
+            false,
+            ["--scene".to_owned(), "battery-85".to_owned()]
+        ));
+    }
+}
