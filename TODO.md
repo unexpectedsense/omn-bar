@@ -42,6 +42,10 @@ Done:
   and on KDE.
 - **Two bars.** A second surface reserving the top edge stacks below the first, which is why the
   bar appears under waybar while waybar still runs.
+- **Development-build consumption.** Measure the bar built from this checkout (the debug binary
+  and the `nix develop` build) the same way the packaged one was: average CPU over 10 s plus the
+  length and period of its CPU/RAM sampling bursts, and compare them with the packaged bar's
+  12.7 % of one core in 0.6–0.8 s bursts every ~3 s. Do not investigate yet.
 
 ## Later: GPU wheel
 
