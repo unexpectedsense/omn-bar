@@ -157,8 +157,10 @@ pub(crate) fn run() {
                 sound.update(|_, _| {});
             }
         }));
-        // A headless snapshot, or a `--scene` even outside one, keeps the state the scene set.
-        if headless::starts_providers(rune::is_headless(), std::env::args()) {
+        // A headless snapshot, or a `--scene` even outside one, keeps the state the scene set:
+        // neither the providers nor the compositor watcher may touch it.
+        let background = headless::starts_providers(rune::is_headless(), std::env::args());
+        if background {
             providers::start(
                 &bars,
                 &panels,
@@ -176,13 +178,15 @@ pub(crate) fn run() {
         }
         ipc::server::serve(bars.clone(), usage_commands.clone());
         config_watch::watch_config(bars.clone(), panels, controls, sounds, language);
-        let feeds = bars;
-        niri::watch(move |model| {
-            for bar in &feeds {
-                let model = model.clone();
-                bar.update(move |s, _| s.model = model.clone());
-            }
-        });
+        if background {
+            let feeds = bars;
+            niri::watch(move |model| {
+                for bar in &feeds {
+                    let model = model.clone();
+                    bar.update(move |s, _| s.model = model.clone());
+                }
+            });
+        }
         let mut windows: Vec<AnyWindowSpec> = vec![WindowSpec::from_app("omn-bar", app).into()];
         windows.extend(headless::windows());
         windows

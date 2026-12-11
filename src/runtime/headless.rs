@@ -156,4 +156,16 @@ mod tests {
             ["--scene".to_owned(), "battery-85".to_owned()]
         ));
     }
+
+    #[test]
+    fn a_scene_starts_no_compositor_watcher() {
+        // `run` gates the niri watcher on the same predicate as the providers, so the real
+        // workspaces never reach a bar whose state a scene pinned.
+        let no_args = || std::iter::empty::<String>();
+        assert!(!starts_providers(
+            false,
+            ["--scene".to_owned(), "bar-dark".to_owned()]
+        ));
+        assert!(!starts_providers(true, no_args()));
+    }
 }
