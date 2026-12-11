@@ -2,7 +2,9 @@
 //! the tables below, and `--window <name>` picks the view the state is drawn with.
 
 use crate::{
-    Bar, modules::battery, bar::control_center, modules::network, theme::palette, theme::settings,
+    Bar, Clock, modules::battery, bar::control_center, modules::network,
+    modules::usage::Reading as UsageReading, modules::usage::wheel, theme::palette,
+    theme::settings,
 };
 
 fn scene_battery_85(s: &mut Bar) {
@@ -65,6 +67,27 @@ fn scene_network_unavailable(s: &mut Bar) {
     network::previews::scene_wifi_unavailable(&mut s.network);
 }
 
+/// The whole bar with every live value pinned: a fixed date and time, and resting CPU and RAM
+/// wheels. The clock strings are literals rather than [`Clock::from`] so the capture reads no
+/// time zone and no catalog, and the wheels skip the sampler.
+fn scene_bar_dark(s: &mut Bar) {
+    s.clock = Clock {
+        // The scene's own fixed value: `poll` must not replace it with the wall clock.
+        pinned: true,
+        // 2026-12-01T09:41:00Z, the minute the date and time strings describe.
+        minute: 29_935_301,
+        time: "11:41".to_owned(),
+        weekday: "TUE".to_owned(),
+        month: "DEC".to_owned(),
+        day: "01".to_owned(),
+    };
+    s.wheels = wheel::Deck::new(63, 88);
+    s.usage = UsageReading {
+        cpu: Some(63),
+        ram: Some(88),
+    };
+}
+
 /// The control card's headless preview; `--window omn-bar-controls` renders it.
 pub(crate) fn controls_preview_init() -> control_center::State {
     let borders = settings::Borders::detached(true);
@@ -98,6 +121,7 @@ pub(crate) const CONTROL_SCENES: &[(&str, fn(&mut control_center::State))] = &[
 /// module alone.
 #[allow(clippy::type_complexity)]
 pub(crate) const SCENES: &[(&str, fn(&mut Bar))] = &[
+    ("bar-dark", scene_bar_dark),
     ("battery-85", scene_battery_85),
     ("battery-15", scene_battery_15),
     ("battery-5", scene_battery_5),

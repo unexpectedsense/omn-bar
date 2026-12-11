@@ -14,6 +14,10 @@ Done:
 
 ## Remaining
 
+- **Preview code in release builds.** `bar::previews`, `runtime::headless` and every module's
+  preview scenes are compiled into the release binary; only the window registry is gated at
+  runtime by `rune::is_headless()`. Evaluate compiling them behind a Cargo feature or only in
+  development builds, so a release drops the demo state and the standalone preview views.
 - **Rune pin.** `Cargo.toml` pins `efdfd97e11b2c22120014f495cb4ef3c198f9719` because
   `8fd139591` on `anomalyco/rune` does not compile: *shape gradients* added a second `Gradient`
   re-export to `crates/rune-core/src/lib.rs`. Bump `rune` and the eight `[patch.crates-io]` entries

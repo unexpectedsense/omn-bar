@@ -12,11 +12,6 @@
 #
 #     toggle-*   --window omn-bar-toggle --size 120x80 --scale 2 --theme dark
 #     volume     --window omn-bar-volume --size 120x80 --scale 4 --theme dark
-#
-# `snapshots/bar-wheels-dark.png` is deliberately absent from SHA256SUMS: it
-# draws live state (the clock and the CPU/RAM wheels), so it never reproduces.
-# The script still renders it to prove that nothing else is stale, then restores
-# the committed copy, as the wheel plan requires.
 
 set -uo pipefail
 
@@ -84,7 +79,7 @@ for s in dark-0 dark-7 dark-63 dark-63-5 dark-64 dark-100; do
 done
 run "$BIN" --window omn-bar-wheel --scene wheel-light-63 \
   --snap "$SNAPSHOTS/wheel-light-63.png" --size 56x45 --scale 4 --theme light --at 1.0
-run "$BIN" --window omn-bar --snap "$SNAPSHOTS/bar-wheels-dark.png" \
+run "$BIN" --window omn-bar --scene bar-dark --snap "$SNAPSHOTS/bar-dark.png" \
   --size 1280x33 --scale 2 --theme dark --at 1.0
 
 # The toggle and the volume icon: the groups README leaves out.
@@ -95,9 +90,6 @@ done
 run "$BIN" --window omn-bar-volume --scene volume --snap "$SNAPSHOTS/volume-dark.png" \
   --size 120x80 --scale 4 --theme dark --at 1.0
 
-# The live-state capture is the one permitted diff: restore it, then judge.
-git checkout -- "$SNAPSHOTS/bar-wheels-dark.png"
-
 if sha256sum -c --quiet "$SNAPSHOTS/SHA256SUMS"; then
   echo "snapshots: all identical"
 else
@@ -106,7 +98,7 @@ else
 fi
 
 # A stray capture, or one the list forgot, is a diff too.
-stray=$(git status --porcelain -- "$SNAPSHOTS" | grep -v 'bar-wheels-dark' || true)
+stray=$(git status --porcelain -- "$SNAPSHOTS" || true)
 if [ -n "$stray" ]; then
   echo "snapshots: unexpected changes:" >&2
   echo "$stray" >&2

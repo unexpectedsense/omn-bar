@@ -341,7 +341,8 @@ Five consecutive failed reads paint `--` on that wheel alone; a good read clears
 after one the next CPU read re-establishes the baseline. Hiding the bar stops the reads and
 forgets that baseline, so the paused interval never reaches the next share. The wheel preview
 (`omn-bar-wheel`) starts on `CPU_VALUE` and `RAM_VALUE`; the live bar starts on `--` and fills
-each wheel as its first reading arrives. A full-bar snapshot has no sampler, so it keeps `--`.
+each wheel as its first reading arrives. The `bar-dark` scene pins both wheels at 63 and 88, so
+the full-bar capture needs no sampler and reproduces byte for byte.
 
 The block sits between the status divider and the sound icon, with the `bluetooth` button to its
 left and the volume, Bluetooth, network, battery and control switch to its right.
@@ -355,14 +356,14 @@ for s in dark-0 dark-7 dark-63 dark-63-5 dark-64 dark-100; do
 done
 cargo run -- --window omn-bar-wheel --scene wheel-light-63 \
   --snap snapshots/wheel-light-63.png --size 56x45 --scale 4 --theme light --at 1.0
-cargo run -- --window omn-bar --snap snapshots/bar-wheels-dark.png \
+cargo run -- --window omn-bar --scene bar-dark --snap snapshots/bar-dark.png \
   --size 1280x33 --scale 2 --theme dark --at 1.0
 ```
 
-`wheel-dark-63-5` is the halfway point of the real `63 → 64` spin. The full-bar capture draws the
-live clock and wheels, so it is never byte-identical; it is the one snapshot left out of
-`snapshots/SHA256SUMS`, and `scripts/verify-snapshots.sh` renders it to prove the rest is fresh,
-then restores it.
+`wheel-dark-63-5` is the halfway point of the real `63 → 64` spin. `bar-dark` is the whole bar with
+every live value pinned: the clock stays at `TUE DEC 01 11:41` as literal English strings, and the
+CPU and RAM wheels rest at 63 and 88. It reads no clock, time zone, language or sampler, so it is
+byte-identical across runs and is checked by `snapshots/SHA256SUMS` like the other captures.
 
 ## Configuration
 
