@@ -4,5 +4,6 @@
 //! centre and a few cards reuse, and [`slider`] is the track they share.
 
 pub(crate) mod panel;
+pub(crate) mod previews;
 pub(crate) mod slider;
 pub(crate) mod toggle;

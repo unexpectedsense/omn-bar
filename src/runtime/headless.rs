@@ -2,7 +2,7 @@
 
 use rune::{AnyWindowSpec, AppSpec, WindowSpec};
 
-use crate::{bar, bar::control_center, modules::{audio, icons, network, usage}};
+use crate::{bar, bar::control_center, modules::{audio, icons, network, usage}, ui};
 
 /// The preview windows, empty unless this is a headless snapshot run.
 pub(super) fn windows() -> Vec<AnyWindowSpec> {
@@ -16,12 +16,12 @@ pub(super) fn windows() -> Vec<AnyWindowSpec> {
         WindowSpec::new(
             "omn-bar-toggle",
             AppSpec {
-                scenes: bar::previews::TOGGLE_SCENES,
+                scenes: ui::previews::TOGGLE_SCENES,
                 ..AppSpec::new(
                     "omn-bar-toggle",
                     (120.0, 80.0),
-                    bar::previews::toggle_preview_init,
-                    bar::previews::toggle_preview,
+                    ui::previews::toggle_preview_init,
+                    ui::previews::toggle_preview,
                 )
             },
         )
@@ -91,12 +91,12 @@ pub(super) fn windows() -> Vec<AnyWindowSpec> {
         WindowSpec::new(
             "omn-bar-slider",
             AppSpec {
-                scenes: bar::previews::SLIDER_SCENES,
+                scenes: ui::previews::SLIDER_SCENES,
                 ..AppSpec::new(
                     "omn-bar-slider",
                     (272.0, 60.0),
-                    bar::previews::slider_preview_init,
-                    bar::previews::slider_preview,
+                    ui::previews::slider_preview_init,
+                    ui::previews::slider_preview,
                 )
             },
         )
