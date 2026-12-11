@@ -2,11 +2,11 @@
 //! the tables below, and `--window <name>` picks the view the state is drawn with.
 
 use rune::tok;
-use rune::{Cx, El, col, row};
+use rune::{Cx, El, col};
 
 use crate::{
-    Bar, modules::battery, bar::control_center, modules::icons::device_icon, modules::network,
-    theme::palette, theme::settings, ui::slider, ui::toggle, modules::icons::volume_icon,
+    Bar, modules::battery, bar::control_center, modules::network,
+    theme::palette, theme::settings, ui::slider, ui::toggle,
 };
 
 fn scene_battery_85(s: &mut Bar) {
@@ -122,50 +122,6 @@ pub(crate) const TOGGLE_SCENES: &[(&str, fn(&mut TogglePreview))] = &[
     ("toggle-light-off", scene_toggle_light_off),
     ("toggle-light-on", scene_toggle_light_on),
 ];
-
-/// The volume icon's headless preview; `--window omn-bar-volume` renders it enlarged.
-pub(crate) fn volume_preview_init() -> palette::Palette {
-    palette::Palette::default()
-}
-
-pub(crate) fn volume_preview(state: &palette::Palette, _cx: &mut Cx<palette::Palette>) -> El {
-    let colors = state.colors(true);
-    col()
-        .w_full()
-        .h_full()
-        .items_center()
-        .justify_center()
-        .fill(rune::color::hex("#0b1620").unwrap())
-        .child(volume_icon::view(&colors, volume_icon::ARCS))
-}
-
-/// The volume icon's headless scenes; `--window omn-bar-volume --scene volume` renders one.
-pub(crate) const VOLUME_SCENES: &[(&str, fn(&mut palette::Palette))] = &[("volume", |_| {})];
-
-/// The device glyphs' headless preview: all three on the bar's ground, enlarged by `--scale`;
-/// `--window omn-bar-device-icons` renders it.
-pub(crate) fn device_icons_preview(state: &palette::Palette, _cx: &mut Cx<palette::Palette>) -> El {
-    let colors = state.colors(true);
-    col()
-        .w_full()
-        .h_full()
-        .items_center()
-        .justify_center()
-        .fill(rune::color::hex("#0b1620").unwrap())
-        .child(
-            row()
-                .gap(16.0)
-                .items_center()
-                .child(device_icon::view(device_icon::DeviceIcon::Speaker, colors.base))
-                .child(device_icon::view(
-                    device_icon::DeviceIcon::Headphones,
-                    colors.base,
-                ))
-                .child(device_icon::view(device_icon::DeviceIcon::Monitor, colors.base)),
-        )
-}
-
-pub(crate) const DEVICE_ICON_SCENES: &[(&str, fn(&mut palette::Palette))] = &[("device-icons", |_| {})];
 
 /// The control card's headless preview; `--window omn-bar-controls` renders it.
 pub(crate) fn controls_preview_init() -> control_center::State {
