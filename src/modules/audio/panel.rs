@@ -18,7 +18,7 @@ use crate::theme::palette;
 use crate::theme::settings;
 use crate::ui::slider;
 use crate::ui::panel::{check, outside_area};
-use crate::modules::icons::volume;
+use crate::modules::icons::volume_icon;
 
 /// The card's width, its height bounds and the gap under the bar module: the Wi-Fi card's own.
 pub const PANEL_W: f32 = 270.0;
@@ -582,7 +582,7 @@ fn slider_row(
                         .commands
                         .command(audio::provider::Command::ToggleMute);
                 })
-                .child(volume::view(colors, arcs)),
+                .child(volume_icon::view(colors, arcs)),
         )
         .child(slider::slider(
             "slider",

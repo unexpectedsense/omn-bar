@@ -6,7 +6,7 @@ use rune::{Cx, El, col, row};
 
 use crate::{
     Bar, modules::audio, modules::battery, bar::control_center, modules::icons::device_icon, modules::network, theme::palette, theme::settings, ui::slider,
-    ui::toggle, modules::icons::volume, modules::usage::wheel,
+    ui::toggle, modules::icons::volume_icon, modules::usage::wheel,
 };
 use crate::modules::audio::panel::{DEFAULT_VOLUME, State as SoundState, view as sound_view};
 
@@ -352,7 +352,7 @@ pub(crate) fn volume_preview(state: &palette::Palette, _cx: &mut Cx<palette::Pal
         .items_center()
         .justify_center()
         .fill(rune::color::hex("#0b1620").unwrap())
-        .child(volume::view(&colors, volume::ARCS))
+        .child(volume_icon::view(&colors, volume_icon::ARCS))
 }
 
 /// The volume icon's headless scenes; `--window omn-bar-volume --scene volume` renders one.

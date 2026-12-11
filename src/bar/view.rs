@@ -7,7 +7,7 @@ use rune::{
 
 use crate::i18n::Msg;
 use crate::{
-    Bar, modules::audio, modules::battery, modules::bluetooth, bar::center_group, i18n, bar::motion, modules::network, theme::palette, modules::icons::volume, modules::usage::wheel,
+    Bar, modules::audio, modules::battery, modules::bluetooth, bar::center_group, i18n, bar::motion, modules::network, theme::palette, modules::icons::volume_icon, modules::usage::wheel,
 };
 
 use super::layout::{EDGE_X, ICON_FIRST, ICON_WALKER, ITEM_INSET, SURFACE, WS_ROOM_L, WS_ROOM_R};
@@ -177,7 +177,7 @@ fn right(
         )
         .child(wheels);
     let right = right.child(
-        volume::view(colors, bar_arcs(s.audio))
+        volume_icon::view(colors, bar_arcs(s.audio))
             .key("sound")
             .ml(4.0)
             .mr(2.4)
