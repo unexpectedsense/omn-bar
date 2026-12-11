@@ -72,7 +72,7 @@
 //! run and followed while the bar runs: a `left`, `center` and `right` list of drawings, each
 //! naming a `builtin` compiled into the bar or an `svg` of your own, with the palette colour it
 //! takes (`ink`), the command a click runs (`on_click`) and an optional `tooltip`; see
-//! [`modules::items::items_json`].
+//! [`modules::items::config`].
 //!
 //! It runs windowless, so quit it with Ctrl+C. niri resolves a workspace *index* on the focused
 //! output (a named workspace resolves anywhere), so clicking a line on the bar of an unfocused

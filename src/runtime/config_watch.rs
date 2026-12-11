@@ -6,7 +6,7 @@ use std::time::Duration;
 use rune::OverlayHandle;
 
 use crate::{
-    Bar, desktop::apps, modules::battery, bar::control_center, i18n, modules::items, modules::items::items_json, modules::network, theme::palette, theme::settings,
+    Bar, desktop::apps, modules::battery, bar::control_center, i18n, modules::items, modules::network, theme::palette, theme::settings,
 };
 use crate::modules::audio::panel::State as SoundState;
 
@@ -20,7 +20,7 @@ pub(crate) fn watch_config(
     let colours = palette::path();
     let battery_path = battery::config::path();
     let network_path = network::config::path();
-    let items_path = items_json::path();
+    let items_path = items::config::path();
     let names_path = apps::path();
     let settings_path = settings::path();
     if colours.is_none()
@@ -221,7 +221,7 @@ fn reload_names(bars: &[OverlayHandle<Bar>]) {
 
 /// Re-rasterizes every bar's items from the file, or the shipped ones when the file is gone.
 fn reload_items(bars: &[OverlayHandle<Bar>]) {
-    let specs = match items_json::read() {
+    let specs = match items::config::read() {
         Ok((specs, warnings)) => {
             for warning in warnings {
                 eprintln!("omn-bar: {warning}");

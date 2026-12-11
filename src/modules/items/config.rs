@@ -26,7 +26,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::modules::items::{self, Drawing, Spec, Specs};
+use super::drawing::{Drawing, Ink, Spec, Specs, builtin};
 use crate::theme::jsonc;
 
 /// The file the first run writes, and a test keeps it in step with [`Specs::shipped`].
@@ -156,7 +156,7 @@ fn item(value: &Value, key: &str, index: usize) -> Result<Spec, String> {
             let Some(name) = name.as_str() else {
                 return Err(format!("`{key}[{index}]`: `builtin` is not a string; skipped"));
             };
-            match items::builtin(name) {
+            match builtin(name) {
                 Some(svg) => Drawing::Builtin(svg),
                 None => {
                     return Err(format!(
@@ -212,8 +212,8 @@ fn item(value: &Value, key: &str, index: usize) -> Result<Spec, String> {
         }
     };
     let ink = match object.get("ink") {
-        None | Some(Value::Null) => items::Ink::Base,
-        Some(Value::String(name)) => match items::Ink::from_name(name) {
+        None | Some(Value::Null) => Ink::Base,
+        Some(Value::String(name)) => match Ink::from_name(name) {
             Some(ink) => ink,
             None => {
                 return Err(format!(
@@ -356,8 +356,8 @@ mod tests {
         )
         .expect("valid JSONC");
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(specs.left[0].ink, items::Ink::Accent);
-        assert_eq!(specs.right[0].ink, items::Ink::Heading);
+        assert_eq!(specs.left[0].ink, Ink::Accent);
+        assert_eq!(specs.right[0].ink, Ink::Heading);
     }
 
     #[test]
@@ -365,7 +365,7 @@ mod tests {
         let (specs, warnings) =
             from_jsonc(r##"{ "left": [ { "builtin": "clock-4" } ] }"##).expect("valid JSONC");
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(specs.left[0].ink, items::Ink::Base);
+        assert_eq!(specs.left[0].ink, Ink::Base);
     }
 
     #[test]

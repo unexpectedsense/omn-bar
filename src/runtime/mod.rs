@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use rune::{AnyWindowSpec, App, AppSpec, OverlayHandle, RunOptions, WindowSpec};
 
 use crate::{
-    Bar, WINDOW_H, desktop::apps, modules::audio, bar, modules::battery, bar::control_center, i18n, modules::items::items_json, modules::network, desktop::niri,
+    Bar, WINDOW_H, desktop::apps, modules::audio, bar, modules::battery, bar::control_center, i18n, modules::items, modules::network, desktop::niri,
     theme::palette, theme::settings, modules::usage,
 };
 use crate::modules::audio::panel::State as SoundState;
@@ -26,7 +26,7 @@ pub(crate) fn run() {
     let (network_config, network_warnings) = network::config::load();
     let (sound_config, sound_warnings) = audio::config::load();
     let battery_contrast = battery::config::contrast_warning(&battery_config, &palette);
-    let (specs, items_warnings) = items_json::load();
+    let (specs, items_warnings) = items::config::load();
     let (names, names_warnings) = apps::load();
     let (borders, settings_warnings) = settings::load();
     let language = borders.language();
