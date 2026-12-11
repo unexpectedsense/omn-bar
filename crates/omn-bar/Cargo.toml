@@ -1,0 +1,14 @@
+[package]
+name = "omn-bar"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+default-run = "omn-bar"
+
+[dependencies]
+rune.workspace = true
+serde_json.workspace = true
+zbus.workspace = true
+
+[lints]
+workspace = true

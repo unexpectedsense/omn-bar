@@ -67,6 +67,7 @@
         pname = "omn-bar";
         version = "0.0.1";
         src = source;
+        buildAndTestSubdir = "crates/omn-bar";
         cargoLock = {
           lockFile = ./Cargo.lock;
           outputHashes = pkgs.lib.genAttrs gitPackages (_: "sha256-F86bnJwt58kJ3zkZCeUklQ+HViWcRTekFuFjdOF+pN4=");

@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
-# Regenerate every snapshot and compare it with `snapshots/SHA256SUMS`.
+# Regenerate every snapshot and compare it with
+# `crates/omn-bar/snapshots/SHA256SUMS`.
 #
 # Run it inside the development shell, because the binary needs the Wayland,
-# GL/EGL and fontconfig libraries:
+# GL/EGL and fontconfig libraries. The script finds the repository root, so it
+# works from the root and from inside `crates/omn-bar`:
 #
 #     nix develop
 #     scripts/verify-snapshots.sh
+#     cd crates/omn-bar && ../../scripts/verify-snapshots.sh
 #
 # Every command below mirrors README.md. The groups README does not document are
 # spelled out here:
@@ -18,10 +21,10 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 
 BIN=./target/debug/omn-bar
-SNAPSHOTS=snapshots
+SNAPSHOTS=crates/omn-bar/snapshots
 fail=0
 
-cargo build --quiet || exit 1
+cargo build --quiet -p omn-bar || exit 1
 
 run() {
   "$@" >/dev/null 2>&1 || {

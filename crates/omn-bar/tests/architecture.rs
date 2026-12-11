@@ -641,6 +641,11 @@ fn collect_files(root: &Path) -> Vec<PathBuf> {
             }
         }
     }
+    assert!(
+        !out.is_empty(),
+        "no Rust sources under {}; the layer check would pass by accident",
+        root.display()
+    );
     out.sort();
     out
 }
@@ -1349,4 +1354,12 @@ fn a_clean_tree_has_no_violations() {
     );
     let violations = scan(&root);
     assert!(violations.is_empty(), "{violations:#?}");
+}
+
+#[test]
+#[should_panic(expected = "no Rust sources")]
+fn an_empty_tree_fails_loudly() {
+    // A wrong `CARGO_MANIFEST_DIR` must not turn the layer check into a no-op.
+    let root = fixture("empty", &[("README.md", "no sources here\n")]);
+    let _ = scan(&root);
 }

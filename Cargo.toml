@@ -1,18 +1,5 @@
-[package]
-name = "omn-bar"
-version = "0.0.1"
-edition = "2024"
-license = "MIT"
-default-run = "omn-bar"
-
-[dependencies]
-rune.workspace = true
-serde_json.workspace = true
-zbus.workspace = true
-
-# The workspace root, for now without members: the package above is its implicit member.
-# `crates/*` arrives with the move in the next commit.
 [workspace]
+members = ["crates/*"]
 resolver = "3"
 
 [workspace.dependencies]
@@ -48,6 +35,3 @@ let_underscore_must_use = "deny"
 todo = "warn"
 undocumented_unsafe_blocks = "deny"
 unwrap_used = "warn"
-
-[lints]
-workspace = true
