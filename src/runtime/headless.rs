@@ -2,7 +2,7 @@
 
 use rune::{AnyWindowSpec, AppSpec, WindowSpec};
 
-use crate::{bar, bar::control_center, modules::{audio, network}};
+use crate::{bar, bar::control_center, modules::{audio, network, usage}};
 
 /// The preview windows, empty unless this is a headless snapshot run.
 pub(super) fn windows() -> Vec<AnyWindowSpec> {
@@ -121,12 +121,12 @@ pub(super) fn windows() -> Vec<AnyWindowSpec> {
         WindowSpec::new(
             "omn-bar-wheel",
             AppSpec {
-                scenes: bar::previews::WHEEL_SCENES,
+                scenes: usage::previews::WHEEL_SCENES,
                 ..AppSpec::new(
                     "omn-bar-wheel",
                     (56.0, 45.0),
-                    bar::previews::wheel_preview_init,
-                    bar::previews::wheel_preview,
+                    usage::previews::wheel_preview_init,
+                    usage::previews::wheel_preview,
                 )
             },
         )

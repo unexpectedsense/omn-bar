@@ -9,6 +9,7 @@ use std::fmt;
 
 pub mod service;
 pub mod view;
+pub(crate) mod previews;
 
 pub(crate) use service::{backend, provider};
 pub(crate) use view::wheel;
