@@ -11,7 +11,7 @@
 use rune::text::advance;
 use rune::{El, Family, Image, Span, SurfaceFit, TextStyle, col, el, rich, row, text};
 
-use crate::bar::apps;
+use crate::desktop::apps;
 use crate::theme::palette;
 
 /// The bar's one text face: Inter.

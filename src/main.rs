@@ -65,7 +65,7 @@
 //! The title's names come from `~/.config/omynix/apps/omn-bar/apps.jsonc` (or `$OMN_BAR_APPS`):
 //! an ordered list of globs over the window's `app_id`, the first match winning, each rule
 //! optionally asking for `italic` and an `icon` from the `icons/` folder beside the file; an id
-//! with no rule is tidied into a readable name. See [`bar::apps`].
+//! with no rule is tidied into a readable name. See [`desktop::apps`].
 //!
 //! The items each region draws beyond the bar's own content come from
 //! `~/.config/omynix/apps/omn-bar/items.jsonc` (or `$OMN_BAR_ITEMS`), also written on the first
@@ -86,6 +86,7 @@ pub(crate) use bar::layout::{SURFACE, WINDOW_H};
 pub(crate) use bar::Bar;
 
 mod bar;
+mod desktop;
 mod i18n;
 mod modules;
 mod runtime;

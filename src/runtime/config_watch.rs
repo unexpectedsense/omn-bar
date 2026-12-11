@@ -6,7 +6,7 @@ use std::time::Duration;
 use rune::OverlayHandle;
 
 use crate::{
-    Bar, bar::apps, modules::battery, bar::control_center, i18n, modules::items, modules::items::items_json, modules::network, theme::palette, theme::settings,
+    Bar, desktop::apps, modules::battery, bar::control_center, i18n, modules::items, modules::items::items_json, modules::network, theme::palette, theme::settings,
     modules::audio::sound,
 };
 

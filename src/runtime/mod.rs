@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use rune::{AnyWindowSpec, App, AppSpec, OverlayHandle, RunOptions, WindowSpec};
 
 use crate::{
-    Bar, WINDOW_H, bar::apps, modules::audio, bar, modules::battery, bar::control_center, i18n, modules::items::items_json, modules::network, bar::niri,
+    Bar, WINDOW_H, desktop::apps, modules::audio, bar, modules::battery, bar::control_center, i18n, modules::items::items_json, modules::network, desktop::niri,
     theme::palette, theme::settings, modules::audio::sound, modules::usage,
 };
 
