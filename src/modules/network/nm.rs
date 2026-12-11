@@ -1,4 +1,4 @@
-//! NetworkManager's blocking D-Bus backend.
+//! NetworkManager D-Bus backend: the blocking connection, its proxies and the calls it makes.
 
 use std::collections::HashMap;
 
