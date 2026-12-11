@@ -22,7 +22,8 @@ translucent tint over compositor blur where the compositor offers it.
 
 ```sh
 nix develop          # runtime libraries and the pinned toolchain
-cargo build --release
+cargo build -p omn-bar --release
+cargo test --workspace
 
 # or the package directly
 nix build .#omn-bar
@@ -34,14 +35,15 @@ Wayland, X11, GL/EGL, the Vulkan loader, fontconfig and FreeType. GPU drivers an
 from the host system. On systems where adapter detection needs help, set `VK_ICD_FILENAMES` (or
 `VK_DRIVER_FILES`) and `WGPU_BACKEND` in the bar's environment.
 
-`scripts/verify-snapshots.sh` renders every capture in `snapshots/` with the commands below, checks
-them against `snapshots/SHA256SUMS` and exits non-zero on any diff. Run it inside `nix develop`
-after a visual change.
+`scripts/verify-snapshots.sh` renders every capture in `crates/omn-bar/snapshots/` with the
+commands below, checks them against `crates/omn-bar/snapshots/SHA256SUMS` and exits non-zero on
+any diff. Run it inside `nix develop` after a visual change; it finds the repository root, so it
+works from the root and from `crates/omn-bar`.
 
 ## Run
 
 ```sh
-target/release/omn-bar          # or ./result/bin/omn-bar after nix build
+cargo run -p omn-bar            # or target/release/omn-bar, or ./result/bin/omn-bar
 ```
 
 It runs windowless: there is no window to close, so `Ctrl+C` stops it. With `LD_LIBRARY_PATH`
@@ -77,15 +79,15 @@ refresh an open tooltip.
 The colours and the blink live in
 [`battery.jsonc`](#battery-signals), beside `colors.jsonc`.
 
-The module's snapshots live in `snapshots/`, and these regenerate them:
+The module's snapshots live in `crates/omn-bar/snapshots/`, and these regenerate them:
 
 ```sh
 for s in 85 charging plugged full; do
-  cargo run -- --scene "battery-$s" --snap "snapshots/battery-$s.png" \
+  cargo run -p omn-bar -- --scene "battery-$s" --snap "crates/omn-bar/snapshots/battery-$s.png" \
     --crop battery --scale 2 --at 0.5
 done
 for s in 15 5; do
-  cargo run -- --scene "battery-$s" --snap "snapshots/battery-$s.png" \
+  cargo run -p omn-bar -- --scene "battery-$s" --snap "crates/omn-bar/snapshots/battery-$s.png" \
     --crop battery --scale 2 --at 2.0
 done
 ```
@@ -134,16 +136,17 @@ Everything is NetworkManager over D-Bus through `zbus`: the bar follows `State`,
 plus both settings and access-point lists, without polling. When NetworkManager is stopped the
 indicator dims and the panel says it is unavailable; starting it again recovers.
 
-The indicator and panel snapshots live in `snapshots/`, and these regenerate them:
+The indicator and panel snapshots live in `crates/omn-bar/snapshots/`, and these regenerate them:
 
 ```sh
 for s in 3 2 1 0 connecting off ethernet limited unavailable; do
-  cargo run -- --scene "network-$s" --snap "snapshots/network-$s.png" \
+  cargo run -p omn-bar -- --scene "network-$s" --snap "crates/omn-bar/snapshots/network-$s.png" \
     --crop network --scale 2 --at 1.0
 done
 for s in list secret connecting error scanning details details-portal details-custom; do
-  cargo run -- --window omn-bar-panel --scene "panel-$s" --snap "snapshots/panel-$s.png" \
-    --size 270x540 --scale 2 --at 1.0
+  cargo run -p omn-bar -- --window omn-bar-panel --scene "panel-$s" \
+    --snap "crates/omn-bar/snapshots/panel-$s.png" --size 270x540 \
+    --scale 2 --at 1.0
 done
 ```
 
@@ -193,11 +196,13 @@ and the reverse works too. Its snapshots regenerate with:
 
 ```sh
 for s in off on; do
-  cargo run -- --window omn-bar-controls --scene "controls-$s" \
-    --snap "snapshots/controls-dark-$s.png" --size 220x180 --scale 2 --theme dark --at 1.0
+  cargo run -p omn-bar -- --window omn-bar-controls --scene "controls-$s" \
+    --snap "crates/omn-bar/snapshots/controls-dark-$s.png" --size 220x180 \
+    --scale 2 --theme dark --at 1.0
 done
-cargo run -- --window omn-bar-controls --scene controls-language \
-  --snap "snapshots/controls-dark-language.png" --size 220x270 --scale 2 --theme dark --at 1.0
+cargo run -p omn-bar -- --window omn-bar-controls --scene controls-language \
+  --snap "crates/omn-bar/snapshots/controls-dark-language.png" --size 220x270 \
+  --scale 2 --theme dark --at 1.0
 ```
 
 The switch itself has its own preview, one scene per mode; the scene picks the mode, so the
@@ -205,8 +210,8 @@ theme flag does not change it:
 
 ```sh
 for s in toggle-dark-off toggle-dark-on toggle-light-off toggle-light-on; do
-  cargo run -- --window omn-bar-toggle --scene "$s" \
-    --snap "snapshots/$s.png" --size 120x80 --scale 2 --theme dark --at 1.0
+  cargo run -p omn-bar -- --window omn-bar-toggle --scene "$s" \
+    --snap "crates/omn-bar/snapshots/$s.png" --size 120x80 --scale 2 --theme dark --at 1.0
 done
 ```
 
@@ -272,25 +277,28 @@ Its snapshots regenerate with:
 
 ```sh
 for s in "" "-muted" "-input-muted"; do
-  cargo run -- --window omn-bar-sound --scene "panel-sound$s" \
-    --snap "snapshots/panel-sound-dark$s.png" --size 320x360 --scale 2 --theme dark --at 1.0
+  cargo run -p omn-bar -- --window omn-bar-sound --scene "panel-sound$s" \
+    --snap "crates/omn-bar/snapshots/panel-sound-dark$s.png" --size 320x360 \
+    --scale 2 --theme dark --at 1.0
 done
 for t in dark light; do
   for s in 0 18 65 100; do
-    cargo run -- --window omn-bar-slider --scene "slider-$s" \
-      --snap "snapshots/slider-$t-$s.png" --size 272x60 --scale 2 --theme "$t" --at 1.0
+    cargo run -p omn-bar -- --window omn-bar-slider --scene "slider-$s" \
+      --snap "crates/omn-bar/snapshots/slider-$t-$s.png" --size 272x60 \
+      --scale 2 --theme "$t" --at 1.0
   done
 done
-cargo run -- --window omn-bar-device-icons --scene device-icons \
-  --snap snapshots/device-icons-dark.png --size 112x48 --scale 4 --theme dark --at 1.0
+cargo run -p omn-bar -- --window omn-bar-device-icons --scene device-icons \
+  --snap crates/omn-bar/snapshots/device-icons-dark.png --size 112x48 \
+  --scale 4 --theme dark --at 1.0
 ```
 
 The volume icon beside the control switch is drawn by the same code, so its preview is its own
 window:
 
 ```sh
-cargo run -- --window omn-bar-volume --scene volume \
-  --snap snapshots/volume-dark.png --size 120x80 --scale 4 --theme dark --at 1.0
+cargo run -p omn-bar -- --window omn-bar-volume --scene volume \
+  --snap crates/omn-bar/snapshots/volume-dark.png --size 120x80 --scale 4 --theme dark --at 1.0
 ```
 
 ## CPU and RAM
@@ -351,19 +359,20 @@ Its snapshots regenerate with:
 
 ```sh
 for s in dark-0 dark-7 dark-63 dark-63-5 dark-64 dark-100; do
-  cargo run -- --window omn-bar-wheel --scene "wheel-$s" \
-    --snap "snapshots/wheel-$s.png" --size 56x45 --scale 4 --theme dark --at 1.0
+  cargo run -p omn-bar -- --window omn-bar-wheel --scene "wheel-$s" \
+    --snap "crates/omn-bar/snapshots/wheel-$s.png" --size 56x45 --scale 4 --theme dark --at 1.0
 done
-cargo run -- --window omn-bar-wheel --scene wheel-light-63 \
-  --snap snapshots/wheel-light-63.png --size 56x45 --scale 4 --theme light --at 1.0
-cargo run -- --window omn-bar --scene bar-dark --snap snapshots/bar-dark.png \
-  --size 1280x33 --scale 2 --theme dark --at 1.0
+cargo run -p omn-bar -- --window omn-bar-wheel --scene wheel-light-63 \
+  --snap crates/omn-bar/snapshots/wheel-light-63.png --size 56x45 --scale 4 --theme light --at 1.0
+cargo run -p omn-bar -- --window omn-bar --scene bar-dark \
+  --snap crates/omn-bar/snapshots/bar-dark.png --size 1280x33 --scale 2 --theme dark --at 1.0
 ```
 
 `wheel-dark-63-5` is the halfway point of the real `63 → 64` spin. `bar-dark` is the whole bar with
 every live value pinned: the clock stays at `TUE DEC 01 11:41` as literal English strings, and the
 CPU and RAM wheels rest at 63 and 88. It reads no clock, time zone, language or sampler, so it is
-byte-identical across runs and is checked by `snapshots/SHA256SUMS` like the other captures.
+byte-identical across runs and is checked by `crates/omn-bar/snapshots/SHA256SUMS` like the other
+captures.
 
 ## Configuration
 
@@ -608,8 +617,10 @@ against a real black `Hello`.
 
 ## Architecture
 
-`omn-shell` is one crate; `omn-bar` is its only component today. The code is arranged in layers,
-and a file may import its own layer or anything below it:
+`omn-shell` is a Cargo workspace with one member, `crates/omn-bar`; `omn-bar` is its only
+component today. The root manifest holds the shared dependencies, one `[patch]` table and the
+shared lints. The code is arranged in layers, and a file may import its own layer or anything
+below it:
 
 ```text
 runtime ──▶ bar ──▶ modules ──▶ ui, desktop ──▶ theme, i18n
@@ -621,22 +632,23 @@ runtime ──▶ bar ──▶ modules ──▶ ui, desktop ──▶ theme, i
 - `ui` and `desktop` are component-neutral widgets and the compositor/app integration;
 - `theme` and `i18n` are the base: the palette, the JSONC reader and the language tables.
 
-`tests/architecture.rs` checks every `crate::`/`super::` path in `src/`, resolves reexports, and
-fails on a new upward import. A short allowlist records the couplings that exist today — mostly
-providers holding the overlays they update, and the wheel reading the bar height — each with the
-change that removes it. The full rule, the allowlist and the known debt (the CPU/RAM wheel is not
-yet generic, `network`/`audio`/`battery`/`bluetooth` still mix service and view code, and three
-files are over a thousand lines) are in [`docs/architecture.md`](docs/architecture.md).
+`crates/omn-bar/tests/architecture.rs` checks every `crate::`/`super::` path under
+`crates/omn-bar/src/`, resolves reexports, and fails on a new upward import. A short allowlist
+records the couplings that exist today — mostly providers holding the overlays they update, and
+the wheel reading the bar height — each with the change that removes it. The full rule, the
+allowlist and the known debt (the CPU/RAM wheel is not yet generic,
+`network`/`audio`/`battery`/`bluetooth` still mix service and view code, and three files are over a
+thousand lines) are in [`docs/architecture.md`](docs/architecture.md).
 
 ## Built with Rune
 
-`Cargo.toml` pins `anomalyco/rune` at
-`efdfd97e11b2c22120014f495cb4ef3c198f9719`. Cargo does not inherit `[patch.crates-io]` from a
-dependency, so the eight patched crates sit in this crate's manifest at the same rev; bump them
-together. `8fd139591` on `dev` does not compile (a duplicate `Gradient` re-export in `rune-core`),
-which is why the pin stops one commit short of it.
+The root `Cargo.toml` pins `anomalyco/rune` at
+`efdfd97e11b2c22120014f495cb4ef3c198f9719` in `[workspace.dependencies]`. Cargo does not inherit
+`[patch.crates-io]` from a dependency, so the eight patched crates sit in that same manifest at
+the same rev; bump them together. `8fd139591` on `dev` does not compile (a duplicate `Gradient`
+re-export in `rune-core`), which is why the pin stops one commit short of it.
 
 ## Licence
 
-MIT for the crate. The three icons in `icons/` are Lucide drawings under the ISC licence; see
-`icons/LICENSE`.
+MIT for the crate. The three icons in `crates/omn-bar/icons/` are Lucide drawings under the ISC
+licence; see `crates/omn-bar/icons/LICENSE`.

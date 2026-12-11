@@ -1,8 +1,29 @@
 # Architecture
 
-`omn-shell` is a single binary today: `omn-bar`. Everything lives in `src/`, one crate, no
-workspace. The layout is meant to keep a second component (a dock, a launcher, a panel) cheap to
-add later, so the layers say what each file is allowed to know.
+`omn-shell` is a Cargo workspace with one member today: `crates/omn-bar`, the bar. The root
+manifest holds the shared dependencies, the single `[patch]` table and the shared lints; the
+member holds the code. The layout is meant to keep a second component (a dock, a launcher, a
+panel) cheap to add later, so the layers say what each file is allowed to know.
+
+## On disk
+
+```text
+.
+├── Cargo.toml                  # [workspace]: members, shared deps, [patch], lints
+├── Cargo.lock
+├── crates/omn-bar/
+│   ├── Cargo.toml              # the member
+│   ├── src/
+│   ├── assets/lang/
+│   ├── icons/
+│   ├── tests/                  # architecture.rs + fixtures/
+│   └── snapshots/
+├── design/                     # dated design notes
+├── docs/                       # this file and the plans
+├── scripts/                    # repo-level scripts (snapshot verification)
+├── flake.nix, flake.lock
+└── README.md, AGENTS.md, TODO.md
+```
 
 ## Layers
 
@@ -16,18 +37,18 @@ may import each other).
 
 | Layer | Directories | Holds |
 | --- | --- | --- |
-| Runtime | `src/runtime/`, `src/main.rs` | Process start, window registry, providers, config watching, IPC |
-| Bar | `src/bar/` | The bar's state, layout, regions, widgets, tooltip/drawing of the frame |
-| Modules | `src/modules/` | Feature models, parsers, backends, providers, panels, previews |
-| Components | `src/ui/`, `src/desktop/` | Reusable widgets, compositor IPC, app launching/icons |
-| Base | `src/theme/`, `src/i18n.rs` | Palette, JSONC reader, settings, language tables |
+| Runtime | `crates/omn-bar/src/runtime/`, `crates/omn-bar/src/main.rs` | Process start, window registry, providers, config watching, IPC |
+| Bar | `crates/omn-bar/src/bar/` | The bar's state, layout, regions, widgets, tooltip/drawing of the frame |
+| Modules | `crates/omn-bar/src/modules/` | Feature models, parsers, backends, providers, panels, previews |
+| Components | `crates/omn-bar/src/ui/`, `crates/omn-bar/src/desktop/` | Reusable widgets, compositor IPC, app launching/icons |
+| Base | `crates/omn-bar/src/theme/`, `crates/omn-bar/src/i18n.rs` | Palette, JSONC reader, settings, language tables |
 
 `modules` may import `ui` and `desktop`; the reverse is not allowed. `desktop` may import
 `theme`; `theme` never imports `desktop`.
 
 ## The rule is checked
 
-`tests/architecture.rs` scans every `src/**/*.rs` file:
+`crates/omn-bar/tests/architecture.rs` scans every `crates/omn-bar/src/**/*.rs` file:
 
 - every `crate::` and `super::` path, inside and outside `use` statements;
 - grouped and multi-line uses (`use crate::{a::b, c::d}`), globs, and paths written in a type or
@@ -38,46 +59,53 @@ may import each other).
 - `#[cfg(test)]` code, because a test-only import still couples the layers (a deliberate
   cross-layer test goes in the allowlist).
 
+The scanner starts at `CARGO_MANIFEST_DIR`, never at the working directory, and fails loudly if
+it finds no Rust sources: a wrong root cannot turn the check into a no-op.
+
 Failing with a violation prints file, line, rule and path, for example:
 
 ```text
 src/ui/mod.rs:1: ui may not import bar: crate::bar::Bar
 ```
 
-The test also runs against small fixture trees: a cross-layer `use`, a grouped use with a clean
-sibling, a bare path in a function body, a violation inside `#[cfg(test)]`, a root reexport, a
-module facade reexport, and a clean tree that must stay silent.
+The report is crate-relative. The test also runs against small fixture trees: a cross-layer `use`,
+a grouped use with a clean sibling, a bare path in a function body, a violation inside
+`#[cfg(test)]`, a root reexport, a module facade reexport, an empty tree that must panic, and a
+clean tree that must stay silent.
 
 ## Allowlist
 
-`EXCEPTIONS` in `tests/architecture.rs` is the only place a cross-layer import is tolerated. Each
-entry names the file, the exact path text, the number of occurrences, why it exists, and what
-removes it. The list can only shrink; an entry that no longer matches fails as **stale**, and a
-new violation fails the test.
+`EXCEPTIONS` in `crates/omn-bar/tests/architecture.rs` is the only place a cross-layer import is
+tolerated. Each entry names the file, the exact path text, the number of occurrences, why it
+exists, and what removes it. The list can only shrink; an entry that no longer matches fails as
+**stale**, and a new violation fails the test.
+
+The paths in `EXCEPTIONS` start at the crate root (`src/...`); the table below adds the crate
+prefix for orientation.
 
 | File | Path | Count | Why |
 | --- | --- | --- | --- |
-| `src/modules/audio/provider.rs` | `crate::Bar` | 1 | The audio provider pushes its snapshot straight into the bars it was started with |
-| `src/modules/battery.rs` | `crate::Bar` | 1 | The battery reader updates every bar overlay directly |
-| `src/modules/network/provider.rs` | `crate::Bar` | 3 | The network provider owns the bar and panel overlays it refreshes |
-| `src/modules/usage/service/provider.rs` | `rune::OverlayHandle` | 1 | The CPU/RAM sampler holds overlay handles to publish a reading |
-| `src/modules/usage/service/provider.rs` | `crate::Bar` | 1 | The sampler calls `update_if` on every bar it holds |
-| `src/modules/usage/view/wheel/mod.rs` | `crate::SURFACE` | 1 | The wheel derives its height from the bar's surface |
-| `src/modules/usage/view/wheel/tests.rs` | `crate::SURFACE` | 1 | The wheel test asserts its height equals the bar surface |
+| `crates/omn-bar/src/modules/audio/provider.rs` | `crate::Bar` | 1 | The audio provider pushes its snapshot straight into the bars it was started with |
+| `crates/omn-bar/src/modules/battery.rs` | `crate::Bar` | 1 | The battery reader updates every bar overlay directly |
+| `crates/omn-bar/src/modules/network/provider.rs` | `crate::Bar` | 3 | The network provider owns the bar and panel overlays it refreshes |
+| `crates/omn-bar/src/modules/usage/service/provider.rs` | `rune::OverlayHandle` | 1 | The CPU/RAM sampler holds overlay handles to publish a reading |
+| `crates/omn-bar/src/modules/usage/service/provider.rs` | `crate::Bar` | 1 | The sampler calls `update_if` on every bar it holds |
+| `crates/omn-bar/src/modules/usage/view/wheel/mod.rs` | `crate::SURFACE` | 1 | The wheel derives its height from the bar's surface |
+| `crates/omn-bar/src/modules/usage/view/wheel/tests.rs` | `crate::SURFACE` | 1 | The wheel test asserts its height equals the bar surface |
 
 Seven entries, nine occurrences. The provider entries all share one fix: publish messages on the
 provider channel and let the bar (and panel) apply them. The wheel entries share another: pass the
 height in, or move the shared layout constant below the bar.
 
-The per-module `previews.rs` files and the adapters in `bar/previews.rs` are not exceptions: they
-are written as their own layer.
+The per-module `previews.rs` files and the adapters in `crates/omn-bar/src/bar/previews.rs` are
+not exceptions: they are written as their own layer.
 
 ## Known debt
 
 ### The generic wheel
 
-`modules/usage/view/wheel` is still the CPU/RAM wheel, not a reusable meter. Five things block a
-second metric (a GPU wheel, for example):
+`crates/omn-bar/src/modules/usage/view/wheel` is still the CPU/RAM wheel, not a reusable meter.
+Five things block a second metric (a GPU wheel, for example):
 
 1. The ring is integer percent only: `WHEEL_VALUES = 101`, `i32` rows, a clamp in `Wheel::set` and
    `debug_assert` bounds in `belt`.
@@ -94,12 +122,14 @@ second view.
 
 ### Missing service/view split
 
-`modules/usage` is the only feature split into `service/` (backend, provider, pure arithmetic)
-and `view/` (wheel). The others are still mixed:
+`crates/omn-bar/src/modules/usage` is the only feature split into `service/` (backend, provider,
+pure arithmetic) and `view/` (wheel). The others are still mixed:
 
-- `modules/network` and `modules/audio` keep `panel.rs` and `provider.rs` side by side;
-- `modules/battery` keeps the sysfs reader and its drawing in one `battery.rs`;
-- `modules/bluetooth` is a single small file where state and drawing still sit together.
+- `crates/omn-bar/src/modules/network` and `crates/omn-bar/src/modules/audio` keep `panel.rs` and
+  `provider.rs` side by side;
+- `crates/omn-bar/src/modules/battery` keeps the sysfs reader and its drawing in one `battery.rs`;
+- `crates/omn-bar/src/modules/bluetooth.rs` is a single small file where state and drawing still
+  sit together.
 
 The next split should follow `usage`: pure data and system calls in `service/`, drawing in
 `view/`. That split is also what removes the provider entries from the allowlist.
@@ -108,12 +138,12 @@ The next split should follow `usage`: pure data and system calls in `service/`, 
 
 | File | Lines |
 | --- | --- |
-| `src/modules/network/panel.rs` | 2541 |
-| `src/modules/audio/panel.rs` | 1672 |
-| `src/modules/network/provider.rs` | 1453 |
+| `crates/omn-bar/src/modules/network/panel.rs` | 2541 |
+| `crates/omn-bar/src/modules/audio/panel.rs` | 1672 |
+| `crates/omn-bar/src/modules/network/provider.rs` | 1453 |
 
-`src/modules/audio/provider.rs` (1207) is next in line. Cut them along the seams they already have
-(tabs/sections, backend commands, reconnect logic), not by arbitrary line counts.
+`crates/omn-bar/src/modules/audio/provider.rs` (1207) is next in line. Cut them along the seams
+they already have (tabs/sections, backend commands, reconnect logic), not by arbitrary line counts.
 
 ## Sharing with a second component
 
@@ -128,6 +158,9 @@ a shared crate:
 What does **not** share as-is: `bar` (its state is the bar's composition and popups) and
 `runtime` (process start, sockets, config watching). `modules` is mixed: the parsers and backends
 are already portable, the providers carry the overlay coupling in the allowlist.
+
+The workspace is the seam for that move: a shared crate becomes another member under `crates/`,
+and the root manifest already owns the dependencies, the Rune pin and the patches.
 
 ## Where does X go?
 
