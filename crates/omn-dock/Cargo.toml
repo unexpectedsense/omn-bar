@@ -1,0 +1,12 @@
+[package]
+name = "omn-dock"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+default-run = "omn-dock"
+
+[dependencies]
+rune.workspace = true
+
+[lints]
+workspace = true

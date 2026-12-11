@@ -2143,6 +2143,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "omn-dock"
+version = "0.0.1"
+dependencies = [
+ "rune",
+]
+
+[[package]]
 name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
