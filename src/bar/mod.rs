@@ -13,7 +13,7 @@ use crate::{
     theme::palette,
 };
 
-pub(crate) mod center;
+pub(crate) mod center_group;
 pub(crate) mod clock;
 pub(crate) mod control_center;
 pub(crate) mod layout;

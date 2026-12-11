@@ -7,7 +7,7 @@ use rune::{
 
 use crate::i18n::Msg;
 use crate::{
-    Bar, modules::audio, modules::battery, modules::bluetooth, bar::center, i18n, bar::motion, modules::network, theme::palette, modules::icons::volume, modules::usage::wheel,
+    Bar, modules::audio, modules::battery, modules::bluetooth, bar::center_group, i18n, bar::motion, modules::network, theme::palette, modules::icons::volume, modules::usage::wheel,
 };
 
 use super::layout::{EDGE_X, ICON_FIRST, ICON_WALKER, ITEM_INSET, SURFACE, WS_ROOM_L, WS_ROOM_R};
@@ -107,13 +107,13 @@ fn centre(s: &Bar, colors: &palette::Colors, t: &tok::Theme) -> (El, El) {
         .and_then(|w| w.workspace_id)
         .is_some_and(|workspace| s.model.windows_in(workspace) == 1);
     let state = if empty {
-        center::AppState::Empty
+        center_group::AppState::Empty
     } else if alone {
-        center::AppState::Alone
+        center_group::AppState::Alone
     } else {
-        center::AppState::Normal
+        center_group::AppState::Normal
     };
-    let divider = center::divider_left(
+    let divider = center_group::divider_left(
         &s.clock.month,
         &s.clock.weekday,
         &s.clock.day,
@@ -121,7 +121,7 @@ fn centre(s: &Bar, colors: &palette::Colors, t: &tok::Theme) -> (El, El) {
     );
     // The date and pill stay pinned over the centre row.
     let group_left = s.width / 2.0 - divider;
-    let group = center::group(
+    let group = center_group::group(
         &s.clock.month,
         &s.clock.weekday,
         &s.clock.day,
@@ -131,7 +131,7 @@ fn centre(s: &Bar, colors: &palette::Colors, t: &tok::Theme) -> (El, El) {
         state,
         colors,
     )
-    .absolute(group_left, (SURFACE - center::PILL_H) / 2.0);
+    .absolute(group_left, (SURFACE - center_group::PILL_H) / 2.0);
     let mut center = row()
         .grow(1.0)
         .h_full()
