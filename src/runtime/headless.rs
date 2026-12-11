@@ -46,11 +46,11 @@ pub(super) fn windows() -> Vec<AnyWindowSpec> {
         WindowSpec::new(
             "omn-bar-panel",
             AppSpec {
-                scenes: bar::previews::PANEL_SCENES,
+                scenes: network::previews::PANEL_SCENES,
                 ..AppSpec::new(
                     "omn-bar-panel",
                     (320.0, 540.0),
-                    bar::previews::panel_init,
+                    network::previews::panel_init,
                     network::panel::view,
                 )
             },

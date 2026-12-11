@@ -34,231 +34,40 @@ fn scene_battery_full(s: &mut Bar) {
     battery::previews::scene_full(&mut s.battery);
 }
 
-fn network_wifi(bars: u8, connectivity: network::Connectivity) -> network::Kind {
-    network::Kind::Wifi {
-        ssid: "AGUIBAL-5.8Ghz".to_owned(),
-        iface: "wlo1".to_owned(),
-        mhz: 5180,
-        bars,
-        secured: true,
-        connectivity,
-    }
-}
-
 fn scene_network_3(s: &mut Bar) {
-    s.network.snapshot.kind = network_wifi(3, network::Connectivity::Full);
+    network::previews::scene_wifi_3(&mut s.network);
 }
 
 fn scene_network_2(s: &mut Bar) {
-    s.network.snapshot.kind = network_wifi(2, network::Connectivity::Full);
+    network::previews::scene_wifi_2(&mut s.network);
 }
 
 fn scene_network_1(s: &mut Bar) {
-    s.network.snapshot.kind = network_wifi(1, network::Connectivity::Full);
+    network::previews::scene_wifi_1(&mut s.network);
 }
 
 fn scene_network_0(s: &mut Bar) {
-    s.network.snapshot.kind = network_wifi(0, network::Connectivity::Full);
+    network::previews::scene_wifi_0(&mut s.network);
 }
 
 fn scene_network_connecting(s: &mut Bar) {
-    s.network.snapshot.kind = network_wifi(2, network::Connectivity::Full);
-    s.network.snapshot.attempt = Some(network::Attempt {
-        active: network::Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/1")
-            .expect("a valid object path"),
-        ssid: Some("AGUIBAL-5.8Ghz".to_owned()),
-        mhz: Some(5180),
-        bars: Some(2),
-        secured: true,
-        created: None,
-    });
+    network::previews::scene_wifi_connecting(&mut s.network);
 }
 
 fn scene_network_off(s: &mut Bar) {
-    s.network.snapshot.kind = network::Kind::Disconnected { wireless: false };
+    network::previews::scene_wifi_off(&mut s.network);
 }
 
 fn scene_network_ethernet(s: &mut Bar) {
-    s.network.snapshot.kind = network::Kind::Ethernet {
-        iface: Some("enp1s0".to_owned()),
-    };
+    network::previews::scene_wifi_ethernet(&mut s.network);
 }
 
 fn scene_network_limited(s: &mut Bar) {
-    s.network.snapshot.kind = network_wifi(3, network::Connectivity::Limited);
+    network::previews::scene_wifi_limited(&mut s.network);
 }
 
 fn scene_network_unavailable(s: &mut Bar) {
-    s.network.snapshot.kind = network::Kind::Unavailable;
-}
-
-/// A demo access point path for the headless panel scenes.
-fn ap(n: u8) -> network::Path {
-    network::Path::try_from(format!("/org/freedesktop/NetworkManager/AccessPoint/{n}").as_str())
-        .expect("a literal object path")
-}
-
-/// What the headless panel draws before a scene changes it: the connected network and three
-/// others, one of them locked.
-fn panel_demo() -> network::PanelData {
-    let current = network::Network {
-        ssid: "AGUIBAL-5.8Ghz".to_owned(),
-        ap: ap(1),
-        strength: 51,
-        bars: 2,
-        mhz: 5260,
-        secured: true,
-        profile: Some(
-            network::Path::try_from("/org/freedesktop/NetworkManager/Settings/2")
-                .expect("a literal object path"),
-        ),
-    };
-    network::PanelData {
-        networks: vec![
-            current.clone(),
-            network::Network {
-                ssid: "Casa".to_owned(),
-                ap: ap(2),
-                strength: 88,
-                bars: 3,
-                mhz: 2437,
-                secured: true,
-                profile: Some(
-                    network::Path::try_from("/org/freedesktop/NetworkManager/Settings/3")
-                        .expect("a literal object path"),
-                ),
-            },
-            network::Network {
-                ssid: "Cafe-Guest".to_owned(),
-                ap: ap(3),
-                strength: 60,
-                bars: 2,
-                mhz: 5180,
-                secured: true,
-                profile: None,
-            },
-            network::Network {
-                ssid: "Plaza".to_owned(),
-                ap: ap(4),
-                strength: 30,
-                bars: 1,
-                mhz: 2412,
-                secured: false,
-                profile: None,
-            },
-        ],
-        known: vec![
-            network::Known {
-                ssid: current.ssid.clone(),
-                profile: network::Path::try_from("/org/freedesktop/NetworkManager/Settings/2")
-                    .expect("a literal object path"),
-                secured: true,
-            },
-            network::Known {
-                ssid: "Casa".to_owned(),
-                profile: network::Path::try_from("/org/freedesktop/NetworkManager/Settings/3")
-                    .expect("a literal object path"),
-                secured: true,
-            },
-            network::Known {
-                ssid: "Oficina".to_owned(),
-                profile: network::Path::try_from("/org/freedesktop/NetworkManager/Settings/4")
-                    .expect("a literal object path"),
-                secured: true,
-            },
-        ],
-        current: Some(network::Current {
-            ssid: current.ssid.clone(),
-            mhz: current.mhz,
-            bars: current.bars,
-            secured: current.secured,
-            active: network::Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/2")
-                .expect("a literal object path"),
-            device: network::Path::try_from("/org/freedesktop/NetworkManager/Devices/3")
-                .expect("a literal object path"),
-        }),
-        dns: network::DnsInfo {
-            servers: vec!["192.168.1.1".to_owned()],
-            automatic: true,
-            editable: true,
-            ..network::DnsInfo::default()
-        },
-        scanning: false,
-        unavailable: false,
-        wireless: true,
-        attempt: None,
-        outcome: None,
-    }
-}
-
-/// The panel's demo state for `--window omn-bar-panel`; the live bar never creates it.
-pub(crate) fn panel_init() -> network::panel::State {
-    let mut state = network::panel::State::for_display(
-        palette::Palette::default(),
-        network::config::Config::default(),
-        network::provider::Commands::detached(),
-        network::provider::Interest::default(),
-        None,
-        settings::Borders::detached(true),
-    );
-    state.data = panel_demo();
-    state
-}
-
-fn scene_panel_list(state: &mut network::panel::State) {
-    state.data = panel_demo();
-}
-
-fn scene_panel_secret(state: &mut network::panel::State) {
-    state.data = panel_demo();
-    state.expanded = Some(ap(3));
-    state.secret = rune::TextEdit::new("hunter2!");
-}
-
-fn scene_panel_connecting(state: &mut network::panel::State) {
-    state.data = panel_demo();
-    state.data.attempt = Some(network::Attempt {
-        active: network::Path::try_from("/org/freedesktop/NetworkManager/ActiveConnection/9")
-            .expect("a literal object path"),
-        ssid: Some("Cafe-Guest".to_owned()),
-        mhz: Some(5180),
-        bars: Some(2),
-        secured: true,
-        created: None,
-    });
-}
-
-fn scene_panel_error(state: &mut network::panel::State) {
-    state.data = panel_demo();
-    state.error = Some((
-        ap(3),
-        "Couldn't connect; check the password".to_owned(),
-    ));
-}
-
-fn scene_panel_scanning(state: &mut network::panel::State) {
-    state.data = panel_demo();
-    state.data.scanning = true;
-}
-
-fn scene_panel_details(state: &mut network::panel::State) {
-    state.data = panel_demo();
-    state.view = network::panel::PanelView::Details;
-    state.details = network::panel::DetailsState::Connected;
-}
-
-fn scene_panel_details_portal(state: &mut network::panel::State) {
-    state.data = panel_demo();
-    state.view = network::panel::PanelView::Details;
-    state.details = network::panel::DetailsState::Portal;
-}
-
-fn scene_panel_details_custom(state: &mut network::panel::State) {
-    state.data = panel_demo();
-    state.view = network::panel::PanelView::Details;
-    state.details = network::panel::DetailsState::Connected;
-    state.dns_editing = true;
-    state.dns_custom = rune::TextEdit::new("1.1.1.1, 1.0.0.1");
+    network::previews::scene_wifi_unavailable(&mut s.network);
 }
 
 /// The toggle's headless preview, one state per scene; `--window omn-bar-toggle` renders it.
@@ -636,18 +445,6 @@ pub(crate) const WHEEL_SCENES: &[(&str, fn(&mut WheelPreview))] = &[
     ("wheel-dark-64", scene_wheel_dark_64),
     ("wheel-dark-100", scene_wheel_dark_100),
     ("wheel-light-63", scene_wheel_light_63),
-];
-
-/// The panel's headless scenes; `--window omn-bar-panel --scene panel-*` renders one.
-pub(crate) const PANEL_SCENES: &[(&str, fn(&mut network::panel::State))] = &[
-    ("panel-list", scene_panel_list),
-    ("panel-secret", scene_panel_secret),
-    ("panel-connecting", scene_panel_connecting),
-    ("panel-error", scene_panel_error),
-    ("panel-scanning", scene_panel_scanning),
-    ("panel-details", scene_panel_details),
-    ("panel-details-portal", scene_panel_details_portal),
-    ("panel-details-custom", scene_panel_details_custom),
 ];
 
 /// The headless states `--scene battery-*` and `--scene network-*` render; `--crop` keeps one

@@ -13,6 +13,7 @@ pub mod backend;
 pub mod config;
 pub mod nm;
 pub mod panel;
+pub(crate) mod previews;
 pub mod provider;
 
 /// The module's slot in the right region.
