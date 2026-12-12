@@ -12,10 +12,20 @@ pub(crate) fn pill() -> Color {
     oklcha(0.20, 0.012, 265.0, 0.86)
 }
 
+/// The pill's hairline: a point lighter than the fill, never white.
+pub(crate) fn border() -> Color {
+    oklcha(0.32, 0.014, 265.0, 0.72)
+}
+
 /// One muted tint per placeholder icon, so the row reads as five distinct squares.
 pub(crate) fn item(i: usize) -> Color {
     const HUES: [f32; 5] = [265.0, 210.0, 160.0, 25.0, 330.0];
     oklcha(0.70, 0.09, HUES[i % HUES.len()], 0.95)
+}
+
+/// The index inside a placeholder: near-white, legible on every tint above.
+pub(crate) fn label() -> Color {
+    oklcha(0.96, 0.004, 265.0, 0.92)
 }
 
 /// The fixed opaque backdrop the headless scene paints behind the transparent headroom, so the

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate the dock's snapshot and compare it with
+# Regenerate the dock's snapshots and compare them with
 # `crates/omn-dock/snapshots/SHA256SUMS`.
 #
 # Run it inside the development shell, because the binary needs the Wayland,
@@ -10,9 +10,15 @@
 #     scripts/verify-dock-snapshots.sh
 #     cd crates/omn-dock && ../../scripts/verify-dock-snapshots.sh
 #
-# The scene turns on a fixed opaque backdrop: the dock's headroom above the pill
-# is transparent in the live dock, and without a wallpaper behind it the capture
-# would be unreadable and its pixels under the transparent area unstable.
+# Every scene turns on a fixed opaque backdrop: the dock's headroom above the
+# pill is transparent in the live dock, and without a wallpaper behind it the
+# capture would be unreadable and its pixels under the transparent area unstable.
+#
+# The sizes are the scene's own worst-case surface (`Geometry::surface_w()` by
+# `Geometry::window_h()`), so the capture matches the live overlay exactly:
+# 15 items at 24 pt is 569.968 x 72.23232, the 20 pt scene is 474.97333 x
+# 60.1936, the 32 pt scene is 759.95733 x 96.30976, 5 items is 261.168 wide and
+# 30 items is 1033.168 wide.
 
 set -uo pipefail
 
@@ -31,9 +37,36 @@ run() {
   }
 }
 
-# The whole surface: the pill plus the transparent headroom over the fixed backdrop.
-run "$BIN" --scene dock-dark --snap "$SNAPSHOTS/dock-dark.png" \
-  --size 372x90 --scale 2 --theme dark --at 1.0
+shot() {
+  local name=$1 scene=$2 size=$3
+  run "$BIN" --scene "$scene" --snap "$SNAPSHOTS/$name.png" \
+    --size "$size" --scale 2 --theme dark --at 1.0
+}
+
+# 15 items at 24 pt: rest, the centre (item 8), near the left end (item 2) and
+# the last one. The two ends are where the bell is truncated by the surface.
+shot dock-dark    dock-dark     569.968x72.23232
+shot dock-rest    dock-rest     569.968x72.23232
+shot dock-near-end dock-near-end 569.968x72.23232
+shot dock-last    dock-last     569.968x72.23232
+
+# The size range around the 24 pt default.
+shot dock-small   dock-small    474.97333x60.1936
+shot dock-large   dock-large    759.95733x96.30976
+
+# The item-count range: five is shorter than the falloff, thirty is the AGS row.
+shot dock-5       dock-5        261.168x72.23232
+shot dock-5-rest  dock-5-rest   261.168x72.23232
+shot dock-30-rest dock-30-rest  1033.168x72.23232
+
+# The exit, on a controlled 1 ms clock at the default 120 ms grace and 150/200 ms tweens:
+# 0 and 60 ms still hold the peak, 120 ms is the last grace frame, then the row descends.
+shot dock-exit-0   dock-exit-0   569.968x72.23232
+shot dock-exit-60  dock-exit-60  569.968x72.23232
+shot dock-exit-120 dock-exit-120 569.968x72.23232
+shot dock-exit-180 dock-exit-180 569.968x72.23232
+shot dock-exit-240 dock-exit-240 569.968x72.23232
+shot dock-exit-300 dock-exit-300 569.968x72.23232
 
 if sha256sum -c --quiet "$SNAPSHOTS/SHA256SUMS"; then
   echo "dock snapshots: all identical"
