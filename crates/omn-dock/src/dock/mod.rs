@@ -12,7 +12,7 @@ pub(crate) mod view;
 #[cfg(test)]
 mod tests;
 
-use layout::Geometry;
+use layout::{Geometry, Pose};
 
 /// How the curve moves the row. A is the full macOS-like magnification (icons spread and the
 /// pill widens); B keeps every icon on its rest slot and only scales it in place.
@@ -22,11 +22,42 @@ pub(crate) enum Magnify {
     InPlace,
 }
 
+/// What the full row is anchored to while the pointer is inside.
+///
+/// [`Center`](Self::Center) is the step-2 behaviour: the pill widens symmetrically around the
+/// display's centre and both ends spread. [`Pointer`](Self::Pointer) is the macOS behaviour: the
+/// rest point under the pointer keeps its screen position, so the near side grows and the far
+/// side contracts when the bell is truncated at an end. The pointer mode has no ambient expansion
+/// (`1.0`); only the bell grows, and the rest row is the same in both modes.
+///
+/// TODO(config): `OMN_DOCK_ANCHOR` is temporary; the anchor will come from the dock's JSONC file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum Anchor {
+    /// The row is centred on the surface (the current default).
+    #[default]
+    Center,
+    /// The row is anchored to the pointer's rest position.
+    Pointer,
+}
+
+impl Anchor {
+    /// The ambient growth this anchor uses: AGS's 1.12 when centred, none when pointer-anchored.
+    pub(crate) fn ambient(self) -> f32 {
+        match self {
+            Self::Center => layout::EXPANSION,
+            Self::Pointer => 1.0,
+        }
+    }
+}
+
 /// The entry easing: the AGS `lerpIn 0.4` at 60 Hz reaches 90 % in 75 ms and 99 % in 150 ms.
 /// TODO(tune): replace the 99 % figure with the measured curve once the dock runs on hardware.
 pub(crate) fn anim_in() -> rune::Anim {
-    rune::Anim::new(rune::Curve::tween(0.150, rune::Easing::EASE_OUT))
+    rune::Anim::new(rune::Curve::tween(ENTRY_SECONDS, rune::Easing::EASE_OUT))
 }
+
+/// The entry duration, shared by the centred row's tweens and the pointer row's single gain.
+pub(crate) const ENTRY_SECONDS: f32 = 0.150;
 
 /// The exit timings, one per dock so a test can pin a different set from the live one.
 ///
@@ -260,8 +291,21 @@ pub(crate) struct Capture {
     pub(crate) band: [f32; 4],
 }
 
+/// An in-flight pointer-row gain ramp. `start` is the frame clock at which `advance` first saw
+/// it; until then the gain sits at `from`, so a move never snaps the row open on the event frame.
+#[derive(Clone, Copy, Debug)]
+struct Ramp {
+    from: f32,
+    to: f32,
+    start: Option<f64>,
+}
+
 /// The dock's whole state. One `Live` per icon's bell, one for the shared expansion, one for the
 /// pill and one for the input band, all driven by the pointer's x and the cosine curve.
+///
+/// The centred row tweens those `Live`s with their own springs. The pointer row instead animates
+/// one global gain, [`Self::gain`], and snaps every bound value from the continuous map each
+/// frame; that is why a move never starts a per-icon smoothing of its own.
 pub(crate) struct Dock {
     /// Set only by the headless scene: paint a fixed opaque backdrop behind the transparent
     /// headroom so the snapshot reads without a wallpaper. The live dock leaves it clear.
@@ -270,8 +314,17 @@ pub(crate) struct Dock {
     pub(crate) geometry: Geometry,
     /// Whether the row spreads and the pill widens, or icons only scale in place.
     pub(crate) mode: Magnify,
+    /// What the full row is anchored to while the pointer is inside.
+    pub(crate) anchor: Anchor,
     /// The pointer's x in surface points: the curve's only input. `None` rests the dock.
     pub(crate) pointer: Option<f32>,
+    /// The pointer row's single animated quantity: 0 draws the rest row, 1 the settled bell.
+    pub(crate) gain: f32,
+    /// The continuous map's anchor while the gain is above zero. It is the last pointer x and is
+    /// kept through the exit so the row contracts around where the pointer left.
+    pub(crate) anchor_x: Option<f32>,
+    /// The entry or exit ramp in flight, if any.
+    ramp: Option<Ramp>,
     /// The exit timings this dock runs with: grace, row return and base return.
     pub(crate) timing: Timing,
     /// The pill's fill and border style.
@@ -305,7 +358,11 @@ impl Dock {
             backdrop: false,
             geometry,
             mode,
+            anchor: Anchor::Center,
             pointer: None,
+            gain: 0.0,
+            anchor_x: None,
+            ramp: None,
             timing: Timing::DEFAULT,
             style: Style::default(),
             capture: None,
@@ -323,12 +380,14 @@ impl Dock {
         }
     }
 
-    /// The geometry the live dock starts with: the temporary size and count switches.
+    /// The geometry the live dock starts with: the temporary size, count and anchor switches.
     pub(crate) fn from_env(mode: Magnify) -> Self {
+        let anchor = anchor_from_env();
         Self::new(
-            Geometry::from_icon_size(icon_size()).with_items(items()),
+            Geometry::from_icon_size(icon_size(), anchor.ambient()).with_items(items()),
             mode,
         )
+        .with_anchor(anchor)
         .with_timing(timing_from_env())
         .with_style(Style::from_env())
     }
@@ -345,11 +404,52 @@ impl Dock {
         self
     }
 
+    /// The anchor the live dock starts with: the temporary `OMN_DOCK_ANCHOR` switch.
+    pub(crate) fn with_anchor(mut self, anchor: Anchor) -> Self {
+        self.anchor = anchor;
+        self
+    }
+
     /// Aim every bound value at the settled pose for `pointer`; `snap` lands immediately
-    /// (previews and tests), otherwise the tweens smooth it (the live pointer).
+    /// (previews and tests), otherwise the centred row tweens and the pointer row starts its
+    /// single gain ramp (the live pointer).
     pub(crate) fn aim(&mut self, pointer: Option<f32>, snap: bool) {
         self.pointer = pointer;
-        let pose = self.geometry.pose(pointer, self.mode);
+        if self.anchor == Anchor::Pointer {
+            // The internal sweep is a cost measurement, not a gesture: it pins the settled row.
+            let snap = snap || self.sweep;
+            match pointer {
+                Some(x) => {
+                    self.anchor_x = Some(x);
+                    if snap {
+                        self.gain = 1.0;
+                        self.ramp = None;
+                    } else if self.gain < 1.0 {
+                        self.begin(1.0);
+                    }
+                }
+                None => {
+                    if snap || self.gain == 0.0 {
+                        self.gain = 0.0;
+                        self.ramp = None;
+                        self.anchor_x = None;
+                    } else {
+                        // Keep the last anchor: the row contracts around where the pointer left.
+                        self.begin(0.0);
+                    }
+                }
+            }
+            self.apply_pointer();
+            return;
+        }
+
+        let pose = self.geometry.pose_with(pointer, self.mode, self.anchor);
+        self.apply_pose(pose, snap);
+    }
+
+    /// Write a pose into the bound `Live`s: `snap` lands each value at once, otherwise the
+    /// centred row's springs smooth them. The pointer row always snaps; its gain is the motion.
+    fn apply_pose(&mut self, pose: Pose, snap: bool) {
         for (live, value) in self.scales.iter().zip(&pose.bell) {
             write(live, *value, snap);
         }
@@ -361,6 +461,58 @@ impl Dock {
         write(&self.band, pose.band, snap);
         self.rises = pose.rises;
         self.slots = pose.slots;
+    }
+
+    /// Start a ramp toward `to` from the current gain, unless one is already heading there. A
+    /// reversal (re-entering during the exit) starts a fresh ramp from wherever the gain is.
+    fn begin(&mut self, to: f32) {
+        if self.ramp.map(|ramp| ramp.to) == Some(to) || self.gain == to {
+            return;
+        }
+        self.ramp = Some(Ramp {
+            from: self.gain,
+            to,
+            start: None,
+        });
+    }
+
+    /// Recompute every bound value from the current gain and map anchor, landing them at once.
+    fn apply_pointer(&mut self) {
+        let pose = match self.anchor_x {
+            Some(x) => self
+                .geometry
+                .pose_gain(Some(x), self.mode, Anchor::Pointer, self.gain),
+            None => self.geometry.pose(None, self.mode),
+        };
+        self.apply_pose(pose, true);
+    }
+
+    /// Advance the pointer row's ramp to `now` (the frame clock, in seconds) and apply the result.
+    /// Returns whether a ramp was in flight; `false` means the row is at rest and needs no wake.
+    fn advance(&mut self, now: f64) -> bool {
+        let Some(mut ramp) = self.ramp else {
+            return false;
+        };
+        let start = *ramp.start.get_or_insert(now);
+        self.ramp = Some(ramp);
+        let seconds = if ramp.to > ramp.from {
+            ENTRY_SECONDS
+        } else {
+            self.timing.out
+        };
+        let t = (((now - start) / seconds as f64).clamp(0.0, 1.0)) as f32;
+        let eased = rune::Easing::EASE_OUT.eval(t);
+        self.gain = ramp.from + (ramp.to - ramp.from) * eased;
+        let landed = t >= 1.0;
+        if landed {
+            self.gain = ramp.to;
+            self.ramp = None;
+            if self.gain == 0.0 {
+                self.anchor_x = None;
+            }
+        }
+        self.apply_pointer();
+        true
     }
 
     /// The pointer moved over the band: retarget the curve.
@@ -431,6 +583,22 @@ pub(crate) fn mode_from_env() -> Magnify {
     }
 }
 
+/// The anchor named by `value`: `pointer` (or `p`/`P`) opts in, and everything else keeps the
+/// centred default. The switch is read at startup, like the size and count.
+fn anchor_from_name(value: Option<&str>) -> Anchor {
+    match value.map(str::trim) {
+        Some("pointer" | "p" | "P") => Anchor::Pointer,
+        _ => Anchor::Center,
+    }
+}
+
+/// The anchor the live dock starts with. `OMN_DOCK_ANCHOR=center` (or unset) is the current
+/// behaviour until the pointer anchor is approved; `OMN_DOCK_ANCHOR=pointer` opts in.
+pub(crate) fn anchor_from_env() -> Anchor {
+    let value = std::env::var_os("OMN_DOCK_ANCHOR").map(|v| v.to_string_lossy().into_owned());
+    anchor_from_name(value.as_deref())
+}
+
 /// The state the live dock starts from: the environment's size and count.
 pub(crate) fn init() -> Dock {
     Dock::from_env(mode_from_env())
@@ -456,23 +624,33 @@ pub(crate) fn sweep_x(t: f64, first: f32, last: f32) -> Option<f32> {
 
 /// The internal sweep: no real mouse, one left-to-right pass at 60 Hz with a hold on each end,
 /// then rest. It is the cost measurement's driver and is off unless `OMN_DOCK_SWEEP` is set.
+///
+/// Without the sweep, the pointer row's single gain ramp is the only thing this poll drives: it
+/// wakes at 60 Hz while the entry or exit runs, and then returns `false` without asking for
+/// another frame, so the dock rests at zero frames and zero commits.
 pub(crate) fn poll(s: &mut Dock, now: f64, tx: &mut Tx) -> bool {
-    if !s.sweep || s.sweep_done {
+    if s.sweep && !s.sweep_done {
+        let start = *s.sweep_start.get_or_insert(now);
+        let first = s.item_center(0);
+        let last = s.item_center(s.geometry.items - 1);
+        return match sweep_x(now - start, first, last) {
+            Some(x) => {
+                s.move_pointer(x);
+                tx.wake_after(Duration::from_secs_f64(1.0 / 60.0));
+                true
+            }
+            None => {
+                s.rest();
+                s.sweep_done = true;
+                true
+            }
+        };
+    }
+    if s.anchor != Anchor::Pointer || !s.advance(now) {
         return false;
     }
-    let start = *s.sweep_start.get_or_insert(now);
-    let first = s.item_center(0);
-    let last = s.item_center(s.geometry.items - 1);
-    match sweep_x(now - start, first, last) {
-        Some(x) => {
-            s.move_pointer(x);
-            tx.wake_after(Duration::from_secs_f64(1.0 / 60.0));
-            true
-        }
-        None => {
-            s.rest();
-            s.sweep_done = true;
-            true
-        }
+    if s.ramp.is_some() {
+        tx.wake_after(Duration::from_secs_f64(1.0 / 60.0));
     }
+    true
 }

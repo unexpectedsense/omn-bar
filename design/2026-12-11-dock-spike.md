@@ -335,8 +335,9 @@ with fixed gaps and the row recentres; its tick loop runs at rest.
 ### What the dock keeps, drops and changes
 
 - **Keeps** the cosine shape, the three-slot radius and the peak `2.2`. It also keeps the `1.12`
-  expansion, so the tallest icon is `base * 2.2 * 1.12` (59.136 at base 24), not `base * 2.2`:
-  AGS's own `maxIconSize()` omits the expansion and its headroom is short by that factor.
+  expansion for the centred row, so the tallest icon is `base * 2.2 * 1.12` (59.136 at base 24),
+  not `base * 2.2`: AGS's own `maxIconSize()` omits the expansion and its headroom is short by
+  that factor. The opt-in pointer anchor has no ambient growth and peaks at `base * 2.2` (52.8).
 - **Keeps** the proportions as ratios of one icon: gap `4/24`, horizontal and top padding `7/24`,
   the `6/24` indicator strip under the row, radius `5/24`, bottom gap `0`. At base 24 they are
   exactly AGS's 4/7/7/6/5/0, and every measure scales with the one size switch.
@@ -353,9 +354,11 @@ with fixed gaps and the row recentres; its tick loop runs at rest.
   120 ms grace already delays the start and the row was still visibly drifting at 350 + 215 ms.
   The expansion is a nested scaler, so the 344 ms growth multiplies the 150 ms bell without either
   animation losing its own clock; on the way down it uses 200 ms.
-- **Pill:** AGS centres the content in a window sized for the worst case; the dock does the same.
-  The surface is `base * 1.12 * (n + 3.6) + (n - 1) * gap + 2 * pad` wide, the pill is centred and
-  widens symmetrically inside that slack, so no pointer position can outgrow the surface.
+- **Pill:** AGS centres the content in a window sized for the worst case; the dock does the same in
+  the default centred mode. The surface is `base * 1.12 * (n + 3.6) + (n - 1) * gap + 2 * pad`
+  wide, the pill is centred and widens symmetrically inside that slack, so no pointer position can
+  outgrow the surface. The opt-in pointer anchor sizes its own surface and slides the pill instead
+  (see “The pointer anchor”).
 - **Pure function:** the curve reads the pointer's x against the *rest* centres, never the drawn
   ones, so hit testing cannot feed back into the curve.
 - **Input band:** the union of the pill and every drawn icon, rise included. It opens instantly
@@ -380,8 +383,8 @@ Every length is a ratio of the icon size, defined at the top of `dock/layout.rs`
 | window | `headroom + icon + pad_top + pad_bottom` | 72.23232 |
 | rest pill, 15 items | `n * icon + (n - 1) * gap + 2 * pad` | 430 |
 | rest pill, 30 items | same | 850 |
-| surface, 15 items | `icon * 1.12 * (n + 3.6) + (n - 1) * gap + 2 * pad` | 569.968 |
-| surface, 30 items | same | 1033.168 |
+| surface, 15 items (centred) | `icon * 1.12 * (n + 3.6) + (n - 1) * gap + 2 * pad` | 569.968 |
+| surface, 30 items (centred) | same | 1033.168 |
 
 The surface is the worst case: the pill fills it exactly when the pointer is on the centre item
 and the whole bell fits. With 15 items the magnified pill is **569.968**, not 613.2: the 30-item
@@ -401,10 +404,79 @@ eDP-1 holds about 37 magnified or 45 rest items, the HDMI-A-1 about 40 or 48.
   overlap and the pill keeps its width. `OMN_DOCK_MAGNIFY=in-place` (or `b`) selects it.
 - `OMN_DOCK_ICON_SIZE` (16..=96, default 24) and `OMN_DOCK_ITEMS` (1..=60, default 15) are the
   temporary `TODO(config)` switches; out-of-range values clamp with a warning on stderr.
+- `OMN_DOCK_ANCHOR=pointer` selects the pointer anchor below; the default `center` keeps the
+  centred row and its approved captures. The mode is read once at start-up, so each mode sizes its
+  overlay for its own worst case.
 - `OMN_DOCK_SWEEP=1` runs a 4 s internal left-to-right sweep at 60 Hz, with a 0.25 s hold on each
   end, then rests. It crosses all 15 items, so both truncated ends are part of the measurement.
   A registered poll keeps an overlay on the monitor clock, so the runtime registers
-  `.poll(dock::poll)` only when the sweep is on. An idle dock owns no timer at all.
+  `.poll(dock::poll)` when the sweep is on or the anchor is `pointer`. The pointer poll returns
+  `false` without a wake once the gain settles, so at rest the dock still owns no timer work.
+
+### The pointer anchor
+
+The centred row is the approved behaviour; `OMN_DOCK_ANCHOR=pointer` is an opt-in alternative that
+keeps the rest point under the pointer fixed instead. The row is one continuous map, not a per-slot
+sampling: with the rest coordinate `u`, the pointer `p` and one global gain `g`, the bell is
+
+- `s(x) = 1 + A/2 (1 + cos(pi x / L))` for `|x| < L`, else `1`, with `A = max_scale - 1` and
+  `L = magnifyRadiusSlots * pitch` (`84` at 24 pt);
+- `s_g(x) = 1 + g (s(x) - 1)`, whose integral from 0 is
+  `I_g(x) = x + g A/2 (x + (L/pi) sin(pi x / L))` inside the falloff and
+  `x + sign(x) g A/2 L` beyond it;
+- every rest coordinate draws at `X(u) = p + I_g(u - p)`, so `X(p) = p` and the map is strictly
+  increasing (`I'_g = s_g >= 1`), hence no icon can reorder or overlap.
+
+An icon draws the post-image of its rest interval, `[X(iP), X(iP + base)]`: its width is the
+interval average of the bell, its centre the midpoint of that drawn interval, and the gap is the
+post-image of the rest gap, so gaps never shrink below 4 pt. The pill borders are the post-image of
+the first icon's rest left edge minus `pad_x` and the last one's rest right edge plus `pad_x`.
+
+The earlier rule — width sampled at each icon's *centre*, growth split by the pointer's position
+inside its slot — is rejected. It was memoryless but not continuous in the pointer: at 400 pt/s and
+60 fps in the full bell its borders moved up to **4.09 pt/frame** and the right border reversed
+**16** times, which is the visible sarandeo. The continuous map holds both borders perfectly still
+there (**0.0000 pt/frame, 0 reversals**) and moves them monotonically elsewhere; the end flanks
+reach `max_scale - 1 = 1.2x` the pointer speed, the exact `1x` bound only holds for
+`max_scale <= 2` (documented and asserted as `<= 1.2x`).
+
+Pointer mode has no ambient `1.12` growth. At 15 items and 24 pt that gives a `52.8` pointwise peak,
+a `6.336` rise, `28.136` headroom, a `65.136` window and a `430` rest row — the last is identical
+in both modes, so only the pointer-inside behaviour differs:
+
+| measure | centred | pointer |
+|---|---|---|
+| peak / rise | `24 × 2.2 × 1.12 = 59.136` / `7.09632` | `24 × 2.2 = 52.8` / `6.336` |
+| window | `72.23232` | `65.136` |
+| surface, 15 items | `569.968` | `530.8` |
+| surface, 30 items | `1033.168` | `950.8` |
+
+The full bell moves the first and last drawn edges out by the bell's whole area per side,
+`A/2 · L = 50.4`, so the full-bell pill is exactly `c − 265.4 .. c + 265.4`, width `530.8`:
+`430 + 2 × 50.4`. The surface is sized from that area, not from a per-pointer scan. At the item
+centres the display-relative pill is:
+
+| item | left | right | width |
+|---|---|---|---|
+| 4..=12 | `c − 265.4` | `c + 265.4` | `530.8` |
+| 3 / 13 | `c − 264.8372` / `c − 265.4` | `c + 265.4` / `c + 264.8372` | `530.2372` |
+| 2 / 14 | `c − 254.998` / `c − 265.4` | `c + 265.4` / `c + 254.998` | `520.398` |
+| 1 / 15 | `c − 229.1607` / `c − 265.4` | `c + 265.4` / `c + 229.1607` | `494.5607` |
+
+Only the near border contracts at an end; the far one stays at the full-bell edge. The mapped
+width is the interval average of the bell, so its peak is `52.32` (not the `52.8` pointwise peak)
+and the widest gap is `8.7976`; no icon is narrower than the rest `24`, and no gap narrower than
+the rest `4`.
+
+The motion is one gain, not per-icon smoothing. `aim` starts a 150 ms `EASE_OUT` ramp to `g = 1`
+on entry and, on exit, keeps the last pointer position and ramps to `g = 0` over
+`OMN_DOCK_OUT_MS` after the usual grace; only `g` is animated, the pointer is raw, and every
+bound value is snapped from the map each frame. That also removes the old per-icon springs: a
+headless release `Runtime` stepping 6,000 frames at 60 fps costs **63.6 µs/frame** for the pointer
+row, against **112.5 µs/frame** for the old sampled rule (earlier harness) and **102.9 µs/frame**
+for the centred row in the same current harness. The input band unions the live pill, icons and
+rise with the *rest* pill, so a pointer that enters on the 7 pt padding at either end stays armed
+while the near border slides away; at rest the band is exactly the pill.
 
 ### The way out
 
@@ -417,10 +489,12 @@ values; the live dock reads the three temporary `TODO(config)` switches:
 | `OMN_DOCK_OUT_MS` | 150 | 20..=2000 | bell and slide back to rest (99 %) |
 | `OMN_DOCK_BASE_OUT_MS` | 200 | 20..=2000 | shared 1.12 -> 1 expansion back to rest (99 %) |
 
-The entry (150 ms) is untouched. Rune's `Rect` binding has one animation for both directions, so
-the pill's rect still uses the 150 ms entry curve both ways and the band's rect is instant both
-ways; the grace lives entirely in the hover, which is why the whole rest waits, not just the input
-region.
+The entry (150 ms) is untouched. In the centred row Rune's `Rect` binding has one animation for
+both directions, so the pill's rect still uses the 150 ms entry curve both ways and the band's
+rect is instant both ways; the grace lives entirely in the hover, which is why the whole rest
+waits, not just the input region. In pointer mode the single gain eases back to `0` over
+`OMN_DOCK_OUT_MS` after the same grace, and there is no separate base return because there is no
+ambient expansion.
 
 Measured by `the_exit_reaches_ninety_percent_within_the_target`, on a controlled 1 ms clock, from
 `pointer_leave()` until icon 8's *drawn* scale (bell times expansion) is 90 % of the way from the
@@ -526,10 +600,10 @@ is the "debug snapshot of a live curve" risk above, met in practice.
 
 The scene table pins a fresh `Dock` rather than mutating one: the per-icon `Live`s are sized from
 the item count, and a scene that only swapped the geometry left a 30-item row writing past the 15
-`Live`s it had. `every_scene_resizes_the_row` now reads that invariant before any capture. Seventeen
+`Live`s it had. `every_scene_resizes_the_row` now reads that invariant before any capture. Twenty-five
 scenes are committed: 15 items at rest, on item 8, item 2 and item 15; 20 and 32 pt around the 24
-default; 5 items (rest and centre) plus the 30-item rest row; the six `dock-exit-*` frames; and
-`dock-glass`/`dock-blur`.
+default; 5 items (rest and centre) plus the 30-item rest row; the six `dock-exit-*` frames; the
+eight `dock-pointer-*` poses on the 530.8 wide surface; and `dock-glass`/`dock-blur`.
 
 An exit frame cannot use the snapped `Live`s (they would show the rest target), so its scene runs a
 real headless `Runtime` on a 1 ms clock and freezes the presented rects into `Dock::capture`; the

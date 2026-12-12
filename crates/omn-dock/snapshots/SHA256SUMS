@@ -13,5 +13,13 @@ a89eb016ad8c5f1d60a4a024f4241ca3afb491cd76cfcca282774076b4424f8b  crates/omn-doc
 6903b5c23fac6723c3f54f36abac45025960e0a05662bf2fff323de8a26d4e5f  crates/omn-dock/snapshots/dock-large.png
 390d0d085f74d9a4d8516d9ad3d4d104b8297543dc7d6c7924ff76c247dc0cc3  crates/omn-dock/snapshots/dock-last.png
 1cfe8dcbe4809a90afa7e91e0461b6a43e03a8f8b0d99e5c099ba4fe64106a7b  crates/omn-dock/snapshots/dock-near-end.png
+490ff302814161b295a741026aa59d00b9d7281f9131567a7f7db808d3dc6548  crates/omn-dock/snapshots/dock-pointer-13.png
+b75edbb473e10755d06f447f10742dc57315697024b6c3afd87fe638099b1196  crates/omn-dock/snapshots/dock-pointer-14.png
+dfbb695a9283d71903fb25e4a5731f52d6c3b603fd254de8d13f1b6b5d3e4160  crates/omn-dock/snapshots/dock-pointer-15.png
+2f00ff84097dfef2b86ca881b04c93668e367a2d0285d199bed24ec8a59c9c5c  crates/omn-dock/snapshots/dock-pointer-1.png
+a04e85c06979d7e4018f19f1f204b7b0ef939d2672fca781f47e0aeea3797a40  crates/omn-dock/snapshots/dock-pointer-2.png
+b9128552838e32df1997a207c273a5bc0567a227c4d0d88d2b844c60bf926841  crates/omn-dock/snapshots/dock-pointer-3.png
+51478bbcb37378af030778d3b0f8c35d43cb898fd21a2fead57ef090d1da8246  crates/omn-dock/snapshots/dock-pointer-5.png
+ea083e500872debcefbea54aa156b6c604151390212e1b7b881b14f2b7f94330  crates/omn-dock/snapshots/dock-pointer-8.png
 6b562bc93bb6747ba8b06b51af4435d2788be0cb02538ac27f1399f00c9a03a2  crates/omn-dock/snapshots/dock-rest.png
 e144667b5e41e08fdeaedcfcae07e4c3293fa60fc22e5b30c998a36085e6e357  crates/omn-dock/snapshots/dock-small.png

@@ -4,7 +4,7 @@ use rune::{Cx, El, Family, PointerEvent, TextStyle, Tx, el, text};
 
 use super::Dock;
 use super::theme;
-use super::{anim_band, anim_expansion, anim_in};
+use super::{Anchor, anim_band, anim_expansion, anim_in};
 
 /// The small index inside each placeholder square: the text-scale probe, and what makes the
 /// snapshot show which icon is which.
@@ -50,7 +50,14 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         .border(1.0, theme::border(s.style.glass))
         .radius(g.radius);
     if !frozen {
-        pill = pill.live_rect(s.pill.smooth_with(anim_in()).rest_with(s.timing.anim_out()));
+        pill = if s.anchor == Anchor::Pointer {
+            // The pointer row's gain is the motion; the rect is snapped from it every frame, so
+            // binding the live rect directly lets one global ramp drive it without a second
+            // spring (and without the per-icon smoothing the old rule was rejected for).
+            pill.live_rect(&s.pill)
+        } else {
+            pill.live_rect(s.pill.smooth_with(anim_in()).rest_with(s.timing.anim_out()))
+        };
     }
     root = root.child(pill);
 
@@ -64,7 +71,12 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
             .absolute(r[0], r[1])
             .w(r[2])
             .h(r[3])
-            .origin(0.5, 1.0);
+            .origin(0.5, 1.0)
+            // Rune snaps animated offsets to whole device pixels unless a scale or rotation is
+            // above them. The pointer anchor needs the exact fractional slot position: a snapped
+            // half-point would move the rest point under the pointer and open a gap in the row.
+            // The centred row and its approved captures keep the snap.
+            .pixel_snap(s.anchor != Anchor::Pointer);
         let mut expander = el()
             .key(format!("dock-expand-{i}"))
             .w_full()
@@ -95,6 +107,12 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
             slot = slot.offset(offset[0], offset[1]);
             expander = expander.scale(s.expansion.get());
             square = square.scale(s.scales[i].get());
+        } else if s.anchor == Anchor::Pointer {
+            // One global gain already carries the motion: bind the values the per-frame snap
+            // publishes, with no spring of their own. The expander is a constant 1 here.
+            slot = slot.live_offset(&s.offsets[i]);
+            expander = expander.scale(1.0);
+            square = square.live_scale(&s.scales[i]);
         } else {
             slot = slot.live_offset(
                 s.offsets[i]
@@ -136,7 +154,11 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         .on_hover_change(changed)
         .on_press_tx(pressed);
     if !frozen {
-        band = band.live_rect(s.band.smooth_with(anim_band()));
+        band = if s.anchor == Anchor::Pointer {
+            band.live_rect(&s.band)
+        } else {
+            band.live_rect(s.band.smooth_with(anim_band()))
+        };
     }
     root.child(band)
 }
@@ -144,12 +166,20 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
 fn moved(s: &mut Dock, p: PointerEvent, tx: &mut Tx) {
     s.move_pointer(p.window_x);
     tx.live_only();
+    // The pointer row's gain is frame-driven: ask for the poll round that starts or continues
+    // the ramp in this same frame. A poll with no ramp is quiet.
+    if s.anchor == Anchor::Pointer {
+        tx.request_poll();
+    }
 }
 
 fn changed(s: &mut Dock, inside: bool, tx: &mut Tx) {
     if !inside {
         s.rest();
         tx.live_only();
+        if s.anchor == Anchor::Pointer {
+            tx.request_poll();
+        }
     }
 }
 

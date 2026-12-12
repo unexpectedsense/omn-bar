@@ -74,6 +74,20 @@ shot dock-exit-180 dock-exit-180 569.968x72.23232
 shot dock-exit-240 dock-exit-240 569.968x72.23232
 shot dock-exit-300 dock-exit-300 569.968x72.23232
 
+# The opt-in pointer anchor (`OMN_DOCK_ANCHOR=pointer`), 15 items at 24 pt on its own
+# `530.8 x 65.136` surface: no ambient expansion, the rest row is still 430 wide, and the
+# continuous map keeps the rest point under the pointer fixed, so the pill fills the surface
+# across the full bell and only the near border contracts on the end items.
+# Items 8/5/3 are the full 530.8; item 2 is 520.398, item 1 is 494.5607; 15/14/13 mirror them.
+shot dock-pointer-8  dock-pointer-8  530.8x65.136
+shot dock-pointer-5  dock-pointer-5  530.8x65.136
+shot dock-pointer-3  dock-pointer-3  530.8x65.136
+shot dock-pointer-2  dock-pointer-2  530.8x65.136
+shot dock-pointer-1  dock-pointer-1  530.8x65.136
+shot dock-pointer-15 dock-pointer-15 530.8x65.136
+shot dock-pointer-14 dock-pointer-14 530.8x65.136
+shot dock-pointer-13 dock-pointer-13 530.8x65.136
+
 if sha256sum -c --quiet "$SNAPSHOTS/SHA256SUMS"; then
   echo "dock snapshots: all identical"
 else

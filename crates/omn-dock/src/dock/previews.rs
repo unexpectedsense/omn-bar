@@ -1,13 +1,16 @@
 //! The headless states `--scene` renders.
 //!
-//! The live dock has one geometry (from `OMN_DOCK_ICON_SIZE` and `OMN_DOCK_ITEMS`); these scenes
-//! pin the icon size, the item count and the pointer, and snap the `Live`s, so a capture never
-//! depends on `--at` or on an animation still running. `dock-dark` is the golden the verify
-//! script checks; the others show the full bell, the truncated bells at the ends, both rest
-//! states, the size range, the opt-in glass and the exit sequence. The six `dock-exit-*` scenes
-//! run the real runtime on a 1 ms clock and freeze the presented frame at 0, 60, 120, 180, 240
-//! and 300 ms after the pointer leaves. `dock-glass` and `dock-blur` pin the white 18 % fill; the
-//! compositor blur itself has no pixels in a headless frame, so the two are identical.
+//! The live dock has one geometry (from `OMN_DOCK_ICON_SIZE`, `OMN_DOCK_ITEMS` and
+//! `OMN_DOCK_ANCHOR`); these scenes pin the icon size, the item count, the anchor and the pointer,
+//! and snap the `Live`s, so a capture never depends on `--at` or on an animation still running.
+//! `dock-dark` is the golden the verify script checks; the others show the full bell, the
+//! truncated bells at the ends, both rest states, the size range, the opt-in glass and the exit
+//! sequence. The eight `dock-pointer-*` scenes are the pointer-anchored row at items 8, 5, 3, 2
+//! and 1 and the mirrored 15, 14 and 13; they use the smaller pointer-mode surface. The six
+//! `dock-exit-*` scenes run the real runtime on a 1 ms clock and freeze the presented frame at 0,
+//! 60, 120, 180, 240 and 300 ms after the pointer leaves. `dock-glass` and `dock-blur` pin the
+//! white 18 % fill; the compositor blur itself has no pixels in a headless frame, so the two are
+//! identical.
 //!
 //! Each scene is captured with its own surface size (`--size`), which the verify script and the
 //! doc comment keep in sync with [`Geometry`]:
@@ -19,7 +22,7 @@
 
 use super::layout::Geometry;
 use super::view::view;
-use super::{Capture, Dock, Magnify, Timing};
+use super::{Anchor, Capture, Dock, Magnify, Timing};
 
 use rune::{Env, Runtime};
 
@@ -27,7 +30,10 @@ use rune::{Env, Runtime};
 /// and the pointer over icon `focus` (or at rest).
 fn scene(s: &mut Dock, icon: f32, items: usize, mode: Magnify, focus: Option<usize>) {
     // A new Dock, not a mutated one: the per-icon `Live`s are sized from the item count.
-    *s = Dock::new(Geometry::from_icon_size(icon).with_items(items), mode);
+    *s = Dock::new(
+        Geometry::from_icon_size(icon, Anchor::Center.ambient()).with_items(items),
+        mode,
+    );
     s.backdrop = true;
     // A capture must not be driven by the internal sweep, even if it is enabled in the env.
     s.sweep = false;
@@ -76,6 +82,51 @@ fn dock_30_rest(s: &mut Dock) {
     scene(s, 24.0, 30, Magnify::Full, None);
 }
 
+/// The pointer-anchored row at 15 items and 24 pt: the same rest geometry as the centred scenes,
+/// with no ambient expansion. The scene snaps the pointer to `focus`'s rest centre.
+fn pointer_scene(s: &mut Dock, focus: usize) {
+    *s = Dock::new(
+        Geometry::from_icon_size(24.0, Anchor::Pointer.ambient()).with_items(15),
+        Magnify::Full,
+    )
+    .with_anchor(Anchor::Pointer);
+    s.backdrop = true;
+    s.sweep = false;
+    s.settle(Some(s.item_center(focus)));
+}
+
+fn dock_pointer_8(s: &mut Dock) {
+    pointer_scene(s, 7);
+}
+
+fn dock_pointer_5(s: &mut Dock) {
+    pointer_scene(s, 4);
+}
+
+fn dock_pointer_3(s: &mut Dock) {
+    pointer_scene(s, 2);
+}
+
+fn dock_pointer_2(s: &mut Dock) {
+    pointer_scene(s, 1);
+}
+
+fn dock_pointer_1(s: &mut Dock) {
+    pointer_scene(s, 0);
+}
+
+fn dock_pointer_15(s: &mut Dock) {
+    pointer_scene(s, 14);
+}
+
+fn dock_pointer_14(s: &mut Dock) {
+    pointer_scene(s, 13);
+}
+
+fn dock_pointer_13(s: &mut Dock) {
+    pointer_scene(s, 12);
+}
+
 /// The opt-in glass: the same pose as `dock-dark`, with the white 18 % fill and its hairline.
 /// `OMN_DOCK_GLASS=1` draws exactly this against the desktop.
 fn dock_glass(s: &mut Dock) {
@@ -94,7 +145,7 @@ fn dock_blur(s: &mut Dock) {
 /// with a 1 ms clock — the same animation and hover-delay machinery the shipped dock runs — and
 /// the presented rects are frozen into a [`Capture`], so the snapshot is that frame, not a guess.
 fn exit_scene(s: &mut Dock, ms: u32) {
-    let g = Geometry::from_icon_size(24.0).with_items(15);
+    let g = Geometry::from_icon_size(24.0, Anchor::Center.ambient()).with_items(15);
     let mut live = Dock::new(g, Magnify::Full).with_timing(Timing::DEFAULT);
     live.sweep = false;
     let x = live.item_center(7);
@@ -183,6 +234,14 @@ pub(crate) const SCENES: &[(&str, fn(&mut Dock))] = &[
     ("dock-5", dock_5),
     ("dock-5-rest", dock_5_rest),
     ("dock-30-rest", dock_30_rest),
+    ("dock-pointer-8", dock_pointer_8),
+    ("dock-pointer-5", dock_pointer_5),
+    ("dock-pointer-3", dock_pointer_3),
+    ("dock-pointer-2", dock_pointer_2),
+    ("dock-pointer-1", dock_pointer_1),
+    ("dock-pointer-15", dock_pointer_15),
+    ("dock-pointer-14", dock_pointer_14),
+    ("dock-pointer-13", dock_pointer_13),
     ("dock-glass", dock_glass),
     ("dock-blur", dock_blur),
     ("dock-exit-0", dock_exit_0),
