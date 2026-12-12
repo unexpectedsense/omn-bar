@@ -1,7 +1,7 @@
 # A magnified dock: does Rune support it?
 
 Date: 2026-12-11
-Status: research complete; step 2 (a minimal `omn-dock`) awaits approval
+Status: research complete; steps 2 and 3 built and measured at 15 items and 24 pt
 
 ## Question
 
@@ -40,7 +40,7 @@ resize. The pill's own shape can follow with `live_rect`.
 | 3 | Per-item scale/offset, no relayout | Yes — `live_scale`, `live_offset`, `live_rect` |
 | 4 | Animation that stops drawing at rest | Yes — the overlay loop idles when clean |
 | 5 | Fixed surface, transparent overhang | Yes — the bar's `TIP_ROOM` shape |
-| 6 | Cost per frame and while idle | Not measured yet; plan below |
+| 6 | Cost per frame and while idle | Measured in step 3 at 15 items: 0.00 % idle, 60 fps sweep, 37.5 % of one core for two displays |
 | 7 | Reuse the bar's runtime | No — `omn-bar` is a binary; extraction needed |
 | 8 | Does the dock widen? | Yes — live geometry, or `ContentSizing::Fit` |
 
@@ -165,31 +165,27 @@ A root element with no `.fill()` draws nothing, i.e. transparent, as the bar's t
 
 ### 6. Cost and frame rate
 
-**Not measured yet for a dock; not measurable on the pinned build from today's evidence.** One
-honest observation is available: the *packaged* bar (`/etc/profiles/.../bin/omn-bar`, a different
+**Measured in step 3 (the numbers are under *Cost of the curve*).** At research time no dock
+existed yet, so the only honest observation was the packaged bar (`/etc/profiles/.../bin/omn-bar`, a different
 build than this checkout) averages 12.7 % of one core over 10 s, but spends it in bursts of
 roughly 0.6–0.8 s at 50–70 % of a core every ~3 s, and 0 % between them (100 ms buckets). The
 period matches `usage::service::provider::CPU_INTERVAL = 3_000 ms`, so those bursts are the usage
 provider's sample redrawing the bar, not an idle loop: Rune itself rests (question 4). That is a
 warning about *what* triggers a repaint, not about a frame's price.
 
-What step 2 must measure, on `omn-dock` at the pinned rev:
+Measured on the built dock at 15 items (see *Cost of the curve*):
 
-- idle: CPU over 10 s with the pointer away (expect 0.0 %; step 2's dock has no timer);
-- sweep: CPU and frames over a scripted left-to-right pointer sweep, both at rest width and with
-  the widest overhang, on a 2× display;
-- commits: `FrameStats` count for a fixed set of `Live` updates, to confirm the view is not
-  re-run per pointer move (the debug check for `live_only` should stay silent).
+- idle: 0.00 % of one core over 5 s with the pointer away, and no commits after start-up;
+- sweep: 60.0 fps on both displays, 37.5 % of one core for the two overlays;
+- commits: the 60 Hz poll wakes exactly one frame per surface and the view is not re-run per
+  pointer move (`tx.live_only()`).
 
-Budget to agree before merging: no measurable idle CPU, and a sweep that holds 60 fps on the
-workstation. If a sweep cannot hold 60 fps, drop to B (no slide, no pill growth) before dropping
-magnification entirely.
+The idle budget and the 60 fps budget both hold, so the live dock stays at A. Two costs are
+inherent to A and were part of the measurement:
 
-Two costs are inherent to A and belong in the measurement:
-
-- text/icon rasterisation under scaling (bucketed at `2^(1/4)` while moving, crisp at rest);
+- text rasterisation under scaling (Rune buckets it while a value moves and redraws crisp at rest);
 - hit regions and drawn rects change every frame, so the overlay's input region is reconfigured
-  while the curve moves (Rune already diffs it; the wl call is per changed frame).
+  while the curve moves (Rune diffs it; the wl call is per changed frame).
 
 ### 7. Sharing the runtime with `omn-bar`
 
@@ -312,3 +308,261 @@ Repository evidence:
 - `crates/omn-bar/src/bar/layout.rs:7-14` — `SURFACE`, `TIP_ROOM`, `WINDOW_H`;
 - `crates/omn-bar/src/bar/motion.rs` — `Anim::new(Curve::tween(0.11, Easing::EASE_OUT))`;
 - `crates/omn-bar/src/runtime/mod.rs` — `run_windows_with`, one overlay per display, `poll`.
+
+## Step 2: the minimal dock
+
+Built and committed (`866e5bf`, `026fcbc`, `efa98fb`): `crates/omn-dock` as a workspace member,
+one bottom overlay per display, a pill with five placeholder squares, a transparent headroom, a
+`dock-dark` scene and `scripts/verify-dock-snapshots.sh`, and no magnification.
+
+## Step 3: the curve
+
+### What the AGS dock does
+
+The reference (`omynix-dock`) magnifies with a cosine falloff measured in slots:
+
+```
+slot(d) = 1 + (max - 1) * 0.5 * (1 + cos(pi * d / R))    R = 3 slots, max = 2.2
+```
+
+with `base 24`, `gap 4`, `baseExpansionFactor 1.12`, rise `0.12` with curve `1.5`, lerps in
+`0.4`, out `0.3` and base `0.2`, glass padding `7`, a 1 px white border, `REST_DESCEND_MS 350`,
+and a real row of **30 entries** (28 pinned plus Settings and Cookies). Its effective glass radius
+is **5**: `~/.config/omn-dock-ags/theme/omn-dock-ags-vars.css` overrides the config's
+`glassRadius 6`, and `showGlass`/`glassColor` are merged but never read. Widths are cumulative
+with fixed gaps and the row recentres; its tick loop runs at rest.
+
+### What the dock keeps, drops and changes
+
+- **Keeps** the cosine shape, the three-slot radius and the peak `2.2`. It also keeps the `1.12`
+  expansion, so the tallest icon is `base * 2.2 * 1.12` (59.136 at base 24), not `base * 2.2`:
+  AGS's own `maxIconSize()` omits the expansion and its headroom is short by that factor.
+- **Keeps** the proportions as ratios of one icon: gap `4/24`, horizontal and top padding `7/24`,
+  the `6/24` indicator strip under the row, radius `5/24`, bottom gap `0`. At base 24 they are
+  exactly AGS's 4/7/7/6/5/0, and every measure scales with the one size switch.
+- **Keeps the explicit rise**, `0.12 * width * t^1.5` with
+  `t = clamp((scale - 1.12) / (1.12 * 1.2), 0, 1)`. Icons scale about their bottom edge and also
+  offset upward by that rise; the headroom uses the real peak plus it.
+- **Drops the per-frame lerps** for time-based tweens: 150 ms in, 150 ms out, 200 ms for the
+  shared expansion on the way out and 344 ms on the way in. AGS applies
+  `x += (target - x) * (1 - (1 - k)^(dt / 16.667))`, which is a first-order filter normalised to
+  60 Hz; two retargets mid-flight compose path-dependently and a 120 Hz display would need the same
+  correction. `Curve::tween` is a deterministic function of the time since the last retarget:
+  150 ms EASE_OUT reaches 90 % in 75 ms and 99 % in 150 ms at any refresh, matching AGS's
+  `lerpIn 0.4`; the exit uses the same 150 ms instead of `lerpOut 0.3`'s 215 ms, because the
+  120 ms grace already delays the start and the row was still visibly drifting at 350 + 215 ms.
+  The expansion is a nested scaler, so the 344 ms growth multiplies the 150 ms bell without either
+  animation losing its own clock; on the way down it uses 200 ms.
+- **Pill:** AGS centres the content in a window sized for the worst case; the dock does the same.
+  The surface is `base * 1.12 * (n + 3.6) + (n - 1) * gap + 2 * pad` wide, the pill is centred and
+  widens symmetrically inside that slack, so no pointer position can outgrow the surface.
+- **Pure function:** the curve reads the pointer's x against the *rest* centres, never the drawn
+  ones, so hit testing cannot feed back into the curve.
+- **Input band:** the union of the pill and every drawn icon, rise included. It opens instantly
+  and its "outside" is delayed by 120 ms (`hover_delays`), so a flick onto a magnified icon, or a
+  re-entry above the pill, does not collapse the curve.
+- **Zone:** the pill is reserved (`PILL_H`); the headroom stays click-through and unreserved.
+
+### Geometry: one size, AGS proportions
+
+Every length is a ratio of the icon size, defined at the top of `dock/layout.rs`:
+
+| measure | ratio | at base 24 |
+|---|---|---|
+| icon | `1` | 24 |
+| gap | `4/24` | 4 |
+| horizontal and top padding | `7/24` | 7 |
+| indicator strip under the row | `6/24` | 6 |
+| radius | `5/24` | 5 |
+| peak | `maxScale * expansion = 2.464` | 59.136 |
+| rise at the peak | `0.12 * peak` | 7.09632 |
+| headroom | `peak + rise - (icon + pad_top)` | 35.23232 |
+| window | `headroom + icon + pad_top + pad_bottom` | 72.23232 |
+| rest pill, 15 items | `n * icon + (n - 1) * gap + 2 * pad` | 430 |
+| rest pill, 30 items | same | 850 |
+| surface, 15 items | `icon * 1.12 * (n + 3.6) + (n - 1) * gap + 2 * pad` | 569.968 |
+| surface, 30 items | same | 1033.168 |
+
+The surface is the worst case: the pill fills it exactly when the pointer is on the centre item
+and the whole bell fits. With 15 items the magnified pill is **569.968**, not 613.2: the 30-item
+increase (183.168) includes **2.88 pt of ambient expansion per item**, so the increase is
+`2.88 * n + 96.768`. At 15 that is 139.968 over 430. At the ends the bell is truncated by the
+surface and the pill is narrower, so the centre is the bound.
+
+At rest the 30-item row is 850 pt wide and the 15-item row 430. Magnified, 1033.168 fits the
+1280 pt eDP-1 with 123.4 pt a side and the 1366 pt HDMI-A-1 with 166.4 pt; without scrolling the
+eDP-1 holds about 37 magnified or 45 rest items, the HDMI-A-1 about 40 or 48.
+
+### Modes and switches
+
+- `Magnify::Full` (level A): the row packs and recentres, icons slide with `live_offset`, the
+  pill widens. This is the live dock.
+- `Magnify::InPlace` (level B): icons stay on their rest slots and only scale; drawn rects
+  overlap and the pill keeps its width. `OMN_DOCK_MAGNIFY=in-place` (or `b`) selects it.
+- `OMN_DOCK_ICON_SIZE` (16..=96, default 24) and `OMN_DOCK_ITEMS` (1..=60, default 15) are the
+  temporary `TODO(config)` switches; out-of-range values clamp with a warning on stderr.
+- `OMN_DOCK_SWEEP=1` runs a 4 s internal left-to-right sweep at 60 Hz, with a 0.25 s hold on each
+  end, then rests. It crosses all 15 items, so both truncated ends are part of the measurement.
+  A registered poll keeps an overlay on the monitor clock, so the runtime registers
+  `.poll(dock::poll)` only when the sweep is on. An idle dock owns no timer at all.
+
+### The way out
+
+The exit is a grace plus two returns. `Timing` holds one set per dock, so a test can pin the old
+values; the live dock reads the three temporary `TODO(config)` switches:
+
+| switch | default | range | role |
+|---|---|---|---|
+| `OMN_DOCK_EXIT_DELAY_MS` | 120 | 0..=1000 | input band armed and row held after the pointer leaves |
+| `OMN_DOCK_OUT_MS` | 150 | 20..=2000 | bell and slide back to rest (99 %) |
+| `OMN_DOCK_BASE_OUT_MS` | 200 | 20..=2000 | shared 1.12 -> 1 expansion back to rest (99 %) |
+
+The entry (150 ms) is untouched. Rune's `Rect` binding has one animation for both directions, so
+the pill's rect still uses the 150 ms entry curve both ways and the band's rect is instant both
+ways; the grace lives entirely in the hover, which is why the whole rest waits, not just the input
+region.
+
+Measured by `the_exit_reaches_ninety_percent_within_the_target`, on a controlled 1 ms clock, from
+`pointer_leave()` until icon 8's *drawn* scale (bell times expansion) is 90 % of the way from the
+peak `2.464` back to `1`:
+
+| timing | grace | out / base out | to 90 % |
+|---|---|---|---|
+| new default | 120 ms | 150 / 200 ms | **232 ms** |
+| old grace, new curves | 350 ms | 150 / 200 ms | 462 ms |
+| original | 350 ms | 215 / 344 ms | 514 ms |
+
+The 232 ms figure leaves 68 ms of margin under the 300 ms target. The original 560-700 ms estimate
+was the time to *fully* quiet (99 %): 90 % arrives midway through both tweens, hence the measured
+514 ms. The input region stays armed for exactly the grace: `the_band_disarms_on_the_grace_boundary`
+steps a 1 ms clock and finds the pointer released on the 120th millisecond, with the band's rect at
+its rest target that frame (`Anim::INSTANT`), so it stops taking clicks 120 ms after the pointer
+leaves. The row keeps descending after the region has closed.
+
+The anti-flicker worst case is a pointer that enters and leaves through the top of the surface,
+where the peak band ends exactly at `y = 0`. `anti_flicker_holds_up_to_the_default_grace` runs five
+20-200 ms leave/re-enter cycles at that edge:
+
+| grace | jitter covered with no disarm | first disarm |
+|---|---|---|
+| 120 ms | 20-100 ms (zero disarms) | exactly 120 ms |
+| 350 ms | 20-200 ms (zero disarms) | > 200 ms |
+
+A gap of exactly 120 ms is the boundary, not a flicker: the leave timer and the re-entry land on
+the same millisecond, so either ordering is defensible; there is no arm/disarm chatter, and every
+gap over the grace disarms once per cycle. Covering 200 ms absences needs a grace above 200 ms
+(220 ms leaves a frame of margin); the default keeps the snappier 120 ms and accepts that a
+pointer gone longer than that restarts from rest, which is the honest trade. A shorter lateral
+delay would need either two hit regions (pill + headroom) with different `hover_delays` or a
+custom timer in state, because `hover_delays` is a static element property that never sees where
+the pointer left; the gain over 120 ms does not pay for the extra wake and the second region.
+
+Six snapshots (`dock-exit-0`, `-60`, `-120`, `-180`, `-240`, `-300`) freeze the real runtime with a
+1 ms clock. At 0 and 60 ms the row is still at the peak (the images are byte-identical), 120 ms is
+the last grace frame, then it descends; at 300 ms it is at rest.
+
+### Cost of the curve
+
+Measured on the release build (`target/release/omn-dock`, opt-level 3) at 15 items and 24 pt, mode
+A, with niri and the packaged bar running. The CPU is `/proc/<pid>/stat` ticks for the **whole
+process**: both overlays, not per surface. The first 3.6 s sample read 37.5 %; three 5 s samples
+per point later gave a median of 26.2 % for the same two-display case, so treat the absolute number
+as load-dependent (±20 %) and the comparisons as the signal. Each sample starts 0.8 s after launch
+and lasts 5 s.
+
+| profile | displays | items | CPU, one core | CPU per frame |
+|---|---|---|---|---|
+| release | eDP-1 (scale 1.5) | 5 | 11.4 % | 1.9 ms |
+| release | eDP-1 | 15 | 19.4 % | 3.2 ms |
+| release | eDP-1 | 30 | 21.6 % | 3.6 ms |
+| release | both (eDP-1 1.5 + HDMI-A-1 1) | 5 | 22.0 % | 3.7 ms |
+| release | both | 15 | 26.2 % | 4.4 ms |
+| release | both | 30 | 31.2 % | 5.2 ms |
+| debug | both | 15 | 94.0 % | 15.7 ms |
+
+The two-display figure is a worst case: the internal sweep drives both docks, while a real pointer
+is only over one display, so the other dock stays at rest. A per-frame price of 3-5 ms against the
+16.7 ms budget sounds cheaper than 26-37 % of a core because it is paid every frame for as long as
+the pointer moves. At rest the overlay commits nothing and registers no poll: idle is 0.00 % (9 -> 9
+ticks over 5 s) and the post-sweep rest is 0.00 %.
+
+The sweep produced one commit per surface per frame, 30 per half second on each = 60.0 fps, and its
+per-half-second histogram is flat from the first item to the last. `WAYLAND_DEBUG=client` shows one
+`damage_buffer` per commit; after start-up's full-surface damage they are about `469x102` at a
+moving x offset on the scale-1.5 output, whose buffer is `855x108`. The damage is not the whole
+width (the resting ends are left out) but it is nearly the whole height, because the magnified icons
+rise into the transparent headroom. Rune tracks the changed band; the buffer itself is always the
+full worst-case surface.
+
+The cost is mostly fixed per animated frame, not per square. Going from 5 to 30 items (6x the icons
+and a 4x wider surface) costs 1.9x on one display, so the Vulkan present, the surface commit and
+the layout pass dominate; the extra `Live` tracks and glyphs are a smaller share. Text is the
+placeholder's, not the real dock's.
+
+**What could be avoided, without changing a drawn pixel** (not implemented):
+
+- Bind only the icons inside the cosine bell. The rest ends are exactly at `1.0` and Rune already
+  leaves them out of the damage, yet the view binds all 15 icons twice (slide + bell) and steps 31
+  tracks every frame. A static end plus a live bell would cut that to about 9 tracks and 7 hit
+  rectangles. From the 5 vs 15 slope, expect roughly 20-30 % of the one-display sweep CPU
+  (~0.5-1 ms/frame); it must be measured, and the first icon entering the bell has to start from
+  rest without a snap.
+- Do not count both displays in the measurement: in real use only the dock under the pointer
+  animates. This is a measurement fix, not a dock change, and it halves the reported number.
+- A per-frame cap at 30 fps while the row moves sub-pixel distances would save the last frames of
+  the exit, but it changes how the motion looks, so it is not on the table.
+
+These are `wl_surface.commit` counts from `WAYLAND_DEBUG=client` and `/proc/<pid>/stat` ticks
+sampled around each phase. The mouse was never moved: the sweep is driven inside the process. The
+packaged bar and `omn-dock-ags` were not touched.
+
+### Snapshot lesson
+
+A headless `--snap` renders a single frame, and a `Live` snapped before the tree attaches only
+reaches the paint on the next frame: the first captures of every scene came out at rest. The
+scenes therefore mark themselves with `backdrop`, and the view paints the settled pose directly
+for a captured scene (plain `scale`/`offset`/rects) while the live dock keeps the bindings. This
+is the "debug snapshot of a live curve" risk above, met in practice.
+
+The scene table pins a fresh `Dock` rather than mutating one: the per-icon `Live`s are sized from
+the item count, and a scene that only swapped the geometry left a 30-item row writing past the 15
+`Live`s it had. `every_scene_resizes_the_row` now reads that invariant before any capture. Seventeen
+scenes are committed: 15 items at rest, on item 8, item 2 and item 15; 20 and 32 pt around the 24
+default; 5 items (rest and centre) plus the 30-item rest row; the six `dock-exit-*` frames; and
+`dock-glass`/`dock-blur`.
+
+An exit frame cannot use the snapped `Live`s (they would show the rest target), so its scene runs a
+real headless `Runtime` on a 1 ms clock and freezes the presented rects into `Dock::capture`; the
+view paints that pose directly. The frame is the genuine animated state, not a second easing
+implementation. `the_exit_scenes_descend_from_the_peak_to_rest` guards the sequence, and the
+0/60 ms captures are byte-identical because the 120 ms grace holds the peak.
+
+### Glass and blur
+
+Two opt-in switches (`TODO(config)`) change the pill's fill without touching geometry:
+
+| switch | fill | border | compositor |
+|---|---|---|---|
+| unset | dark panel, `oklcha(0.20, 0.012, 265, 0.86)` | `oklcha(0.32, …, 0.72)` | none |
+| `OMN_DOCK_GLASS=1` | white at 18 % | white at 30 %, 1 pt | none |
+| `OMN_DOCK_BLUR=1` | white at 18 % | white at 30 %, 1 pt | `WindowBackdrop::Blur` |
+
+The blur request goes through Rune's Wayland backdrop (`ext_background_effect_v1`, with
+`org_kde_kwin_blur_manager` as the fallback). niri 26.04 advertises the protocol, and
+`WAYLAND_DEBUG=client` shows the dock requesting `set_blur_region` on both layer surfaces. niri
+applies the effect only to a namespace whose `layer-rule` sets `blur true` (the user's rules
+already do this for `walker` and `waybar`), so without a matching rule the request is accepted and
+invisible. The rule is below; it is **not applied** (the user's `rules.kdl` is untouched):
+
+```kdl
+// Not applied. The dock's layer namespace is `omn-dock`; enable only after a visual check.
+layer-rule {
+    match namespace="^omn-dock$"
+    blur true
+}
+```
+
+`dock-glass` and `dock-blur` snapshots pin the fill against the fixed snapshot backdrop. A headless
+frame has no compositor behind it, so the blur itself has no pixels: the two PNGs are byte-identical
+and `dock-blur` documents the fill the blur sits behind, not a simulated blur.
+
