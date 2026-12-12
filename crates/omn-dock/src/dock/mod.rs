@@ -74,6 +74,48 @@ impl Default for Timing {
     }
 }
 
+/// The pill's drawing style. `OMN_DOCK_GLASS=1` paints the white 18 % glass with its 1 pt
+/// border; `OMN_DOCK_BLUR=1` adds the compositor blur and implies the same fill, because blur
+/// behind an opaque pill would never show.
+///
+/// TODO(config): both switches are temporary; they will come from the dock's JSONC file.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Style {
+    /// White glass instead of the dark temporary panel.
+    pub(crate) glass: bool,
+}
+
+impl Style {
+    /// The style from the environment: either switch turns the glass fill on.
+    pub(crate) fn from_env() -> Self {
+        Self {
+            glass: glass_enabled() || blur_enabled(),
+        }
+    }
+}
+
+/// Read a boolean switch. Unset, empty, `0`, `false`, `no` and `off` are all "off"; the four
+/// conventional spellings of true are "on".
+fn flag_from_env(var: &str) -> bool {
+    match std::env::var_os(var) {
+        None => false,
+        Some(raw) => {
+            let raw = raw.to_string_lossy();
+            matches!(raw.trim(), "1" | "true" | "yes" | "on")
+        }
+    }
+}
+
+/// `OMN_DOCK_GLASS=1`: white 18 % glass and a 1 pt border, no compositor blur.
+pub(crate) fn glass_enabled() -> bool {
+    flag_from_env("OMN_DOCK_GLASS")
+}
+
+/// `OMN_DOCK_BLUR=1`: the glass fill plus Rune's Wayland backdrop blur.
+pub(crate) fn blur_enabled() -> bool {
+    flag_from_env("OMN_DOCK_BLUR")
+}
+
 /// Read a duration switch in milliseconds and return it in seconds, clamped. A bad value warns
 /// and keeps `default`; the live dock must never refuse to start over a tuning knob.
 fn ms_from_env(var: &str, default: f32, min: f32, max: f32) -> f32 {
@@ -232,6 +274,8 @@ pub(crate) struct Dock {
     pub(crate) pointer: Option<f32>,
     /// The exit timings this dock runs with: grace, row return and base return.
     pub(crate) timing: Timing,
+    /// The pill's fill and border style.
+    pub(crate) style: Style,
     /// A frozen pose from a real exit sequence, painted verbatim by the view. Only the exit
     /// snapshots set it; the live dock and the settled scenes leave it `None`.
     pub(crate) capture: Option<Capture>,
@@ -263,6 +307,7 @@ impl Dock {
             mode,
             pointer: None,
             timing: Timing::DEFAULT,
+            style: Style::default(),
             capture: None,
             scales: pose.bell.iter().map(|s| Live::new(*s)).collect(),
             expansion: Live::new(pose.expansion),
@@ -285,11 +330,18 @@ impl Dock {
             mode,
         )
         .with_timing(timing_from_env())
+        .with_style(Style::from_env())
     }
 
     /// The exit timings the live dock starts with: the temporary `OMN_DOCK_*_MS` switches.
     pub(crate) fn with_timing(mut self, timing: Timing) -> Self {
         self.timing = timing;
+        self
+    }
+
+    /// The pill style the live dock starts with: the temporary `OMN_DOCK_GLASS`/`_BLUR` switches.
+    pub(crate) fn with_style(mut self, style: Style) -> Self {
+        self.style = style;
         self
     }
 

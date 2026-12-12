@@ -4,9 +4,10 @@
 //! pin the icon size, the item count and the pointer, and snap the `Live`s, so a capture never
 //! depends on `--at` or on an animation still running. `dock-dark` is the golden the verify
 //! script checks; the others show the full bell, the truncated bells at the ends, both rest
-//! states, the size range and the exit sequence. The six `dock-exit-*` scenes run the real runtime
-//! on a 1 ms clock and freeze the presented frame at 0, 60, 120, 180, 240 and 300 ms after the
-//! pointer leaves.
+//! states, the size range, the opt-in glass and the exit sequence. The six `dock-exit-*` scenes
+//! run the real runtime on a 1 ms clock and freeze the presented frame at 0, 60, 120, 180, 240
+//! and 300 ms after the pointer leaves. `dock-glass` and `dock-blur` pin the white 18 % fill; the
+//! compositor blur itself has no pixels in a headless frame, so the two are identical.
 //!
 //! Each scene is captured with its own surface size (`--size`), which the verify script and the
 //! doc comment keep in sync with [`Geometry`]:
@@ -73,6 +74,20 @@ fn dock_5_rest(s: &mut Dock) {
 
 fn dock_30_rest(s: &mut Dock) {
     scene(s, 24.0, 30, Magnify::Full, None);
+}
+
+/// The opt-in glass: the same pose as `dock-dark`, with the white 18 % fill and its hairline.
+/// `OMN_DOCK_GLASS=1` draws exactly this against the desktop.
+fn dock_glass(s: &mut Dock) {
+    scene(s, 24.0, 15, Magnify::Full, Some(7));
+    s.style.glass = true;
+}
+
+/// `OMN_DOCK_BLUR=1`: the same glass fill plus `WindowBackdrop::Blur`. The compositor blur is not
+/// part of a headless frame, so this PNG is byte-identical to `dock-glass`; it pins the fill the
+/// blur sits behind, not a simulated blur.
+fn dock_blur(s: &mut Dock) {
+    dock_glass(s);
 }
 
 /// Capture the real exit sequence at `ms` after the pointer leaves. A live `Runtime` is stepped
@@ -168,6 +183,8 @@ pub(crate) const SCENES: &[(&str, fn(&mut Dock))] = &[
     ("dock-5", dock_5),
     ("dock-5-rest", dock_5_rest),
     ("dock-30-rest", dock_30_rest),
+    ("dock-glass", dock_glass),
+    ("dock-blur", dock_blur),
     ("dock-exit-0", dock_exit_0),
     ("dock-exit-60", dock_exit_60),
     ("dock-exit-120", dock_exit_120),

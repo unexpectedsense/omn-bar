@@ -20,15 +20,20 @@
 //! expansion in 200 ms. Only the pill is reserved
 //! (`exclusive_zone(ExclusiveZone::Reserve(PILL_H))`).
 //!
-//! Five temporary switches stand in for the future config (`TODO(config)`):
-//! `OMN_DOCK_ICON_SIZE` (16..=96, default 24), `OMN_DOCK_ITEMS` (1..=60, default 15),
-//! `OMN_DOCK_EXIT_DELAY_MS` (0..=1000, default 120), `OMN_DOCK_OUT_MS` (20..=2000, default 150)
-//! and `OMN_DOCK_BASE_OUT_MS` (20..=2000, default 200), all clamped with a warning on stderr.
+//! Five tuning switches and two style switches stand in for the future config
+//! (`TODO(config)`): `OMN_DOCK_ICON_SIZE` (16..=96, default 24), `OMN_DOCK_ITEMS` (1..=60,
+//! default 15), `OMN_DOCK_EXIT_DELAY_MS` (0..=1000, default 120), `OMN_DOCK_OUT_MS` (20..=2000,
+//! default 150) and `OMN_DOCK_BASE_OUT_MS` (20..=2000, default 200), all clamped with a warning on
+//! stderr. `OMN_DOCK_GLASS=1` paints a white 18 % glass with a 1 pt white hairline; `OMN_DOCK_BLUR=1`
+//! paints the same glass and asks the compositor for a blurred backdrop (Rune's Wayland backdrop;
+//! niri needs a layer rule for it, which the design note documents and does not apply).
 //!
 //! ```sh
 //! cargo run -p omn-dock
 //! OMN_DOCK_ICON_SIZE=24 OMN_DOCK_ITEMS=15 cargo run -p omn-dock
 //! OMN_DOCK_EXIT_DELAY_MS=120 OMN_DOCK_OUT_MS=150 OMN_DOCK_BASE_OUT_MS=200 cargo run -p omn-dock
+//! OMN_DOCK_GLASS=1 cargo run -p omn-dock
+//! OMN_DOCK_BLUR=1 cargo run -p omn-dock
 //! cargo run -p omn-dock -- --scene dock-dark --snap crates/omn-dock/snapshots/dock-dark.png \
 //!   --size 569.968x72.23232 --scale 2 --theme dark --at 1.0
 //! scripts/verify-dock-snapshots.sh

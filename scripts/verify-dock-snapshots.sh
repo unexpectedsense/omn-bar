@@ -59,6 +59,12 @@ shot dock-5       dock-5        261.168x72.23232
 shot dock-5-rest  dock-5-rest   261.168x72.23232
 shot dock-30-rest dock-30-rest  1033.168x72.23232
 
+# The opt-in glass, at the same pose as dock-dark: `OMN_DOCK_GLASS=1` is this fill, and
+# `OMN_DOCK_BLUR=1` sits the same fill over the compositor blur (not part of a headless frame,
+# so dock-blur is byte-identical to dock-glass and pins the fill, not a simulated blur).
+shot dock-glass   dock-glass    569.968x72.23232
+shot dock-blur    dock-blur     569.968x72.23232
+
 # The exit, on a controlled 1 ms clock at the default 120 ms grace and 150/200 ms tweens:
 # 0 and 60 ms still hold the peak, 120 ms is the last grace frame, then the row descends.
 shot dock-exit-0   dock-exit-0   569.968x72.23232

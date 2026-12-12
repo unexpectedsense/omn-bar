@@ -6,15 +6,23 @@
 
 use rune::{Color, oklcha};
 
-/// The pill's glass: dark and slightly translucent, whatever the system theme. Step 2 has no
-/// theme handling.
-pub(crate) fn pill() -> Color {
-    oklcha(0.20, 0.012, 265.0, 0.86)
+/// The pill's fill: dark and slightly translucent normally, or white 18 % for the opt-in glass
+/// (`OMN_DOCK_GLASS=1` / `OMN_DOCK_BLUR=1`). Step 2 has no theme handling.
+pub(crate) fn pill(glass: bool) -> Color {
+    if glass {
+        oklcha(1.0, 0.0, 0.0, 0.18)
+    } else {
+        oklcha(0.20, 0.012, 265.0, 0.86)
+    }
 }
 
-/// The pill's hairline: a point lighter than the fill, never white.
-pub(crate) fn border() -> Color {
-    oklcha(0.32, 0.014, 265.0, 0.72)
+/// The pill's hairline: white 30 % over glass, a point lighter than the dark fill otherwise.
+pub(crate) fn border(glass: bool) -> Color {
+    if glass {
+        oklcha(1.0, 0.0, 0.0, 0.30)
+    } else {
+        oklcha(0.32, 0.014, 265.0, 0.72)
+    }
 }
 
 /// One muted tint per placeholder icon, so the row reads as five distinct squares.

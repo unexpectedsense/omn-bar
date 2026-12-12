@@ -2,7 +2,8 @@
 
 use rune::{
     Align, AnyWindowSpec, App, AppSpec, Display, DisplayTarget, ExclusiveZone, OverlayHandle,
-    OverlayInput, OverlayOptions, OverlaySpec, RunOptions, ScreenEdge, WaylandLayer, WindowSpec,
+    OverlayInput, OverlayOptions, OverlaySpec, RunOptions, ScreenEdge, WaylandLayer,
+    WindowBackdrop, WindowSpec,
 };
 
 use crate::dock::layout::Geometry;
@@ -24,6 +25,7 @@ fn overlay(
     geometry: Geometry,
     mode: Magnify,
     timing: dock::Timing,
+    style: dock::Style,
 ) -> OverlayHandle<Dock> {
     let spec = OverlaySpec {
         name: "omn-dock",
@@ -49,6 +51,15 @@ fn overlay(
     .exclusive_zone(ExclusiveZone::Reserve(
         (geometry.pill_h() + geometry.bottom_gap) as u32,
     ));
+    // `OMN_DOCK_BLUR=1`: ask the compositor for a blurred backdrop behind the translucent glass
+    // (`ext_background_effect_v1`, with the KDE blur fallback). niri 26.04 advertises the protocol
+    // and receives `set_blur_region`, but only blurs a namespace whose `layer-rule` enables it; the
+    // dock's namespace is `omn-dock`, and the block is documented in the design note, not applied.
+    let spec = if dock::blur_enabled() {
+        spec.window_backdrop(WindowBackdrop::Blur)
+    } else {
+        spec
+    };
     // The pointer drives the curve through `.hit()` handlers, so the live dock registers no
     // poll at all and rests between gestures. Only the cost measurement's internal sweep needs
     // one, and a registered poll keeps the overlay on the monitor clock, so it stays opt-in.
@@ -57,7 +68,12 @@ fn overlay(
     } else {
         spec
     };
-    let handle = app.overlay(spec, Dock::new(geometry, mode).with_timing(timing));
+    let handle = app.overlay(
+        spec,
+        Dock::new(geometry, mode)
+            .with_timing(timing)
+            .with_style(style),
+    );
     handle.show();
     handle
 }
@@ -68,6 +84,7 @@ pub(crate) fn run() {
         let geometry = Geometry::from_icon_size(dock::icon_size()).with_items(dock::items());
         let mode = dock::mode_from_env();
         let timing = dock::timing_from_env();
+        let style = dock::Style::from_env();
         let mut app = App::new(AppSpec {
             scenes: dock::previews::SCENES,
             ..AppSpec::new(
@@ -81,7 +98,7 @@ pub(crate) fn run() {
         // Kept for the closure's lifetime; step 2 has no live updates to deliver.
         let _docks: Vec<OverlayHandle<Dock>> = displays
             .iter()
-            .map(|display| overlay(&mut app, display, geometry, mode, timing))
+            .map(|display| overlay(&mut app, display, geometry, mode, timing, style))
             .collect();
         let windows: Vec<AnyWindowSpec> = vec![WindowSpec::from_app("omn-dock", app).into()];
         windows

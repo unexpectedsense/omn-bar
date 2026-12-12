@@ -804,6 +804,38 @@ fn the_exit_scenes_descend_from_the_peak_to_rest() {
 }
 
 #[test]
+fn the_glass_style_is_white_18_and_a_white_hairline() {
+    let glass = theme::pill(true);
+    assert!(close(glass.a, 0.18), "white at 18 %, got {}", glass.a);
+    assert!(
+        close(glass.r, 1.0) && close(glass.g, 1.0) && close(glass.b, 1.0),
+        "the glass fill is white"
+    );
+    assert_ne!(
+        theme::pill(false),
+        glass,
+        "the dark panel stays the default"
+    );
+    assert!(
+        close(theme::border(true).a, 0.30),
+        "the glass hairline is white at 30 %"
+    );
+
+    // Both opt-in scenes paint the glass, and the blur scene is a headless copy of the fill.
+    let mut dock = Dock::default();
+    for name in ["dock-glass", "dock-blur"] {
+        let scene = previews::SCENES
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, scene)| *scene)
+            .unwrap_or_else(|| panic!("the {name} scene exists"));
+        scene(&mut dock);
+        assert!(dock.style.glass, "{name} paints the glass fill");
+        assert!(dock.backdrop, "{name} keeps the fixed snapshot backdrop");
+    }
+}
+
+#[test]
 fn every_scene_resizes_the_row() {
     for (name, scene) in previews::SCENES {
         let mut dock = Dock::default();

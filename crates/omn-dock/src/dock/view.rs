@@ -33,8 +33,9 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
     let frozen = settled || capture.is_some();
 
     // The pill behind the row. Its live rect widens with the curve in full mode and stays at rest
-    // in place mode; the border is a point lighter than the fill. The radius is AGS's 5/24, so
-    // the shape is a rounded rectangle, not a capsule.
+    // in place mode; the fill is the dark panel or the opt-in white glass, and the hairline is a
+    // point lighter than either. The radius is AGS's 5/24, so the shape is a rounded rectangle,
+    // not a capsule.
     let pill_rect = match capture {
         Some(c) => c.pill,
         None if settled => s.pill.get(),
@@ -45,8 +46,8 @@ pub(crate) fn view(s: &Dock, _cx: &mut Cx<Dock>) -> El {
         .absolute(pill_rect[0], pill_rect[1])
         .w(pill_rect[2])
         .h(pill_rect[3])
-        .fill(theme::pill())
-        .border(1.0, theme::border())
+        .fill(theme::pill(s.style.glass))
+        .border(1.0, theme::border(s.style.glass))
         .radius(g.radius);
     if !frozen {
         pill = pill.live_rect(s.pill.smooth_with(anim_in()).rest_with(s.timing.anim_out()));
